@@ -1,0 +1,18 @@
+#!/bin/sh
+# ./install: puts Bloodline.app into Applications, and the skill where agents look for it. ./install --app does only the first.
+#
+# Both need this folder, so leave it where it is.
+set -e
+cd "$(dirname "$0")"
+to=/Applications/Bloodline.app
+[ -d target/Bloodline.app ] || { echo "Run ./setup first." >&2; exit 1; }
+if [ -e "$to" ] && ! grep -q dev.bloodline.editor "$to/Contents/Info.plist"; then echo "$to is something else, so it stays." >&2; exit 1; fi
+rm -rf "$to.new" && cp -R target/Bloodline.app "$to.new" && rm -rf "$to" && mv "$to.new" "$to"
+echo "Bloodline is in Applications."
+[ "$1" != --app ] || exit 0
+# ~/.agents/skills is for ChatGPT and Codex, the other for Claude Code. They're links, so they're always up to date.
+for dir in "$HOME/.agents/skills" "$HOME/.claude/skills"; do
+    [ "$dir" = "$HOME/.agents/skills" ] || [ -d "$HOME/.claude" ] || continue
+    if [ -e "$dir/bloodline" ] && [ ! -L "$dir/bloodline" ]; then echo "$dir/bloodline is there already, so it stays."; continue; fi
+    mkdir -p "$dir"; ln -sfn "$PWD/skills/bloodline" "$dir/bloodline"; echo "The skill is in $dir."
+done

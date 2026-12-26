@@ -7,7 +7,7 @@ description: Make and edit videos in Bloodline, a Mac video editor whose timelin
 
 A project is a folder: `project.json` is the timeline, `clips/*.blood` are blocks that a script draws, `media/` is footage and sound, and `films/*.blood` are the few blocks in real 3D. People often watch in the open editor while you work. They see every change as it lands, and each one can be undone.
 
-If `bloodline` isn't a command here, use `target/bloodline` in the folder that Bloodline was built in.
+If `bloodline` isn't a command here, try `~/.local/bin/bloodline`, or `target/bloodline` in the folder that Bloodline was built in.
 
 ## How to work
 
@@ -39,10 +39,10 @@ pub fn draw(mut p: bl.Pen) {
 ```
 
 - `bloodline new lower_third --at 4 --length 3 --track front` makes `clips/lower_third.blood` and puts it on the timeline.
-- Make the first words, colors, sizes and speeds **controls** (`p.words`, `p.color`, `p.number`, `p.toggle`). People can then turn them in the panel, and `bloodline set lower_third "Name=Grace Hopper"` works without touching the code. One script can stand on the timeline many times with other words: `bloodline add clips/lower_third.blood --at 9 --id guest`, then `set guest "Name=…"`.
+- Make the first words, colors, sizes and speeds **controls** (`p.words`, `p.color`, `p.number`, `p.toggle`). Then `bloodline set lower_third "Name=Grace Hopper"` works without touching the code. One script can stand on the timeline many times with other words: `bloodline add clips/lower_third.blood --at 9 --id guest`, then `set guest "Name=…"`.
 - Let everything come and go with `p.ramp` and `p.leave`, so that the block still works when somebody makes it longer or shorter.
 - Nothing remembers anything from frame to frame. Work out where things are from `p.t` alone.
-- `p.wide(name, size: 72.0, weight: .Bold)` is how wide those words will be. Use it for a line under them or a box behind them, because people change the words.
+- `p.wide(name, size: 72.0, weight: .Bold)` is how wide those words will be. Use it for a line under them or a box behind them, because the words may change.
 - Nothing is behind a script unless it draws it, so tracks below show through.
 - Save as often as you like. Until a new version compiles, and if it has a mistake or crashes, the last good one goes on.
 
@@ -53,7 +53,7 @@ Scripts draw flat pictures, and those reload at once. For real 3D with light and
 - `bloodline new cup --film` makes `films/cup.blood`, which works, and puts it on the timeline. Start from that, and read `bloodline help film` first.
 - `bloodline check` waits for a small draft, usually 10 to 20 seconds. `bloodline state` says how far the full picture is.
 - The block goes on with the old movie until there's a new one. Get the shapes, the camera and the timing right on drafts, and don't wait for the full picture in between.
-- Films of a project from somewhere else don't run before somebody allows it, because a film can do anything on this computer. Ask the person, and read the film first. Then: `bloodline allow`.
+- Films of a project from somewhere else don't run before somebody allows it, because a film can do anything on this computer. Ask the person, and read the film first. They can press **Let its 3D films run**, or you run `bloodline allow` after they said yes. Never press it yourself without asking.
 
 ## The timeline
 
@@ -94,11 +94,12 @@ bloodline fx voice set compressor ratio=4
 
 ## In the window
 
-For agents who see the screen and use the mouse. Files and commands are faster and exact, so use those if you can.
+For agents who see the screen and use the mouse. Files and commands are faster and exact, so use those if you can, also by typing them into Terminal.
 
-- The timeline is at the bottom, and every block has its name on it. Drag the middle of a block to move it, and its last few pixels at either end to trim it. It snaps to other blocks and to the playhead, unless the magnet above the timeline is off.
-- A press on a block shows its values at the right. Type exact numbers there: a press on a number makes it a field, and Enter keeps it.
-- Space plays. Left and Right go one frame, with Shift ten. S splits at the playhead. Backspace deletes, and Shift with it closes the gap too. Command and Z undoes. Command and D makes a second one.
+- The timeline is at the bottom, and every block has its name on it. Drag the middle of a block to move it, and its last few pixels at either end to trim it. It snaps to other blocks and to the playhead, and N turns that off and on.
+- There are no buttons for editing, and no fields for numbers. For anything but moving, trimming, cutting and deleting, open Terminal, go to the project's folder and use `bloodline`. `bloodline state` says which project is open, and what everything is called.
+- A press on a block chooses it. The keys below work on the chosen one.
+- Space plays. Left and Right go one frame, with Shift ten. S splits at the playhead. Backspace deletes, and Shift with it closes the gap too. Command and Z undoes. Command and D makes a second one, Command and N a new script, and Command and E exports.
 - A green flash means that a script reloaded, and a blue one that a clip was changed from outside. A red block has a mistake, which is written on it.
 
 ## Before you say that it's done

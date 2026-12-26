@@ -8,7 +8,7 @@ Compiled together with Bloodshot, a change to a script took 2 to 4 seconds. So a
 2. A small process beside the editor (`native/clip_host.c`) loads the new version while it runs, straight into memory (`native/load_mac.h`), and answers with shapes from then on.
 3. The block flashes. If the script doesn't compile, crashes, or never finishes, the version before goes on, and the block says why.
 
-A script is a function of time and its controls, and nothing else. So the editor can jump anywhere, and a control that somebody drags compiles nothing.
+A script is a function of time and its controls, and nothing else. So the editor can jump anywhere, and setting a control compiles nothing.
 
 ## 3D films
 
@@ -21,6 +21,10 @@ Films compile in a second copy of Bloodshot, `vendor/films`, because Blood can't
 `project.json` is small and made to be written by hand or by an agent. The editor takes over what somebody else writes there, as one step that can be undone, and flashes what changed. If the file is broken, the editor keeps what it had and says where the mistake is.
 
 What can be made again lies in `~/Library/Caches/Bloodline`, never in the project's folder.
+
+## The window
+
+It has no buttons for editing, because agents do that. It shows the timeline and plays it. Blocks can still be dragged and keys still work, for agents that use the screen. The one button besides those for playing lets a project's 3D films run, which has to be a person's decision.
 
 ## Commands
 
@@ -45,7 +49,7 @@ On a MacBook with an M4 Pro, macOS 15.4, with other programs open:
 | The example in a real window, 1080p at 60 frames a second | 721 frames shown in 12 s, none missed |
 | Processor while nothing happens | about 1.5% |
 | 3D film of 3 s at 1080p | draft after 13 s, all of it after about 3 minutes |
-| Install from nothing | 38 s |
+| Install from nothing | 144 s, or 38 s if Blood has compiled it before |
 
 The tests run in a hidden window. That one waits for the graphics card after every frame, which a real one doesn't, so it misses up to 5% where a real one misses none.
 

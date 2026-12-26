@@ -521,7 +521,7 @@ Movement   p.ramp(from, lasts): 0 before, 1 after.   p.leave(lasts): 1, and down
            bl.ease(u) both ends soft   bl.out(u) arrives   bl.into(u) leaves   bl.back(u) overshoots   bl.mix(a, b, u)
            bl.sin(x)   bl.cos(x)   bl.random(n) from 0 to 1, always the same for the whole number n   bl.wander(x, n) wanders smoothly from 0 to 1
 Controls   p.number("Speed", start, from, to)   p.color("Accent", 0xff4d2e)   p.words("Title", "Hello")   p.toggle("Shadow", true)
-           Each one shows up in the editor's panel and answers what people have set there. Call them in every frame, at the top.
+           `bloodline set <clip> "Title=Hello"` changes one without touching the code, for that clip alone. Call them in every frame, at the top.
 
 Blood in short
   let x = 1.0        variables can be changed: x += 0.5. Numbers with a point are f32 here; 1 is a whole number. i.to_f32() turns one into the other.

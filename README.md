@@ -4,9 +4,9 @@ A small video editor for the Mac where any block on the timeline can be a script
 
 ![The editor: a title over a timeline with four tracks](docs/editor.jpg)
 
-- **Edit as usual.** Tracks, clips, trimming, snapping, undo, playback with sound, export to mp4.
-- **Or write the clip.** Scripts are [Blood](https://blood-lang.org), a fast new language. If one has a mistake, the last good version goes on, and the block says what's wrong and in which line.
-- **Work with agents.** They edit the scripts, run commands or drag the blocks with the mouse. You see every change as it happens, and can undo it.
+- **Your agent edits, you watch.** There are no editing buttons. Agents write the scripts, run commands, or drag the blocks with the mouse. You see every change as it happens, and play it whenever you like.
+- **Everything an editor needs.** Tracks, clips, trimming, snapping, undo, playback with sound, export to mp4.
+- **Blocks are code.** Scripts are [Blood](https://blood-lang.org), a fast new language. If one has a mistake, the last good version goes on, and the block says what's wrong and in which line.
 - **Mix the sound.** Compressor, EQ, ducking, noise gate, reverb, loudness and more, on every clip, every track and the whole video.
 - **3D in the background.** A block can also be a whole [Bloodshot](https://github.com/anomalyco/bloodshot) film with real light and reflections. A draft is there after 10 to 20 seconds, and the full picture when it's done.
 
@@ -18,10 +18,11 @@ You need a Mac with Apple silicon, macOS 15 and Xcode's command line tools (`xco
 git clone https://github.com/iway1/bloodline.git
 cd bloodline
 ./setup
+./install
 bloodline example
 ```
 
-`./setup` fetches Bloodshot and Blood into this folder and builds everything, which takes about a minute. `target/Bloodline.app` is the same editor to double-click. Leave the folder where it is: the editor compiles your scripts with what's in it.
+`./setup` fetches Bloodshot and Blood into this folder and builds everything, which takes one to three minutes. `./install` puts Bloodline into Applications and the skill where your agents find it. Leave the folder where it is: the editor compiles your scripts with what's in it.
 
 ## Make something
 
@@ -30,7 +31,7 @@ bloodline create my-video
 bloodline my-video
 ```
 
-Press **Script** for a new block, then **Open code**. Every time you save, the block reloads. A script is one function that draws one moment:
+`bloodline new hello` makes a new block and its script, `clips/hello.blood`. Every time that's saved, the block reloads. A script is one function that draws one moment:
 
 ```blood
 namespace hello
@@ -42,7 +43,7 @@ pub fn draw(mut p: bl.Pen) {
 }
 ```
 
-`p.words`, `p.color`, `p.number` and `p.toggle` show up as controls beside the video, so you can change those without the code. `bloodline help script` lists everything that a script can draw.
+`p.words`, `p.color`, `p.number` and `p.toggle` can be changed without the code: `bloodline set hello "Words=Good morning"`. `bloodline help script` lists everything that a script can draw.
 
 | Key | |
 |---|---|
@@ -54,12 +55,11 @@ pub fn draw(mut p: bl.Pen) {
 
 ## For agents
 
-Every new project has an `AGENTS.md`, so an agent that works in its folder knows what to do. To teach yours for good, copy the skill:
+Every new project has an `AGENTS.md`, so an agent that works in its folder knows what to do. `./install` links [the skill](skills/bloodline/SKILL.md) into `~/.agents/skills` for ChatGPT and Codex, and into `~/.claude/skills` for Claude Code.
 
-```sh
-cp -R skills/bloodline ~/.claude/skills/      # Claude Code
-cp -R skills/bloodline ~/.codex/skills/       # Codex
-```
+OpenAI doesn't say whether Skydive reads skills. So tell it once, in ChatGPT under Settings, Integrations, Skydive, Custom instructions:
+
+> To edit a video in Bloodline, first run `bloodline help` in Terminal, and make every change with that command. Read ~/.agents/skills/bloodline/SKILL.md for how to work.
 
 Then ask for what you want: "Open with a title that slides in, cut the walk to three seconds, and duck the music under the voice."
 

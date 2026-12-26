@@ -258,18 +258,19 @@ def test_keys(e):
     e.poke("key", "back"); assert len(e.state()["project"]["clips"]) == 1, "Backspace doesn't delete"
     e.poke("key", "z", "cmd"); e.poke("key", "z", "cmd"); assert len(e.state()["project"]["clips"]) == 1 and e.clip("title")["length"] == 4
 
-def test_typing(e):
-    """Exact numbers can be typed in the panel. Letters there don't cut or play anything."""
-    e.do("select", "title"); e.do("seek", 1)
-    def into(label, words, key="enter"):
-        x, y, w, h = e.where(label); e.poke("down", x + w - 6, y + h / 2); e.poke("up", x + w - 6, y + h / 2); e.poke("key", "a", "cmd"); e.poke("text", words); e.poke("key", key)
-    into("Across, to type", "-120.5"); assert e.clip("title")["x"] == -120.5
-    into("Start, in seconds", "1.5"); is_near("start", e.clip("title")["start"], 1.5)
-    into("Length, in seconds", "0:02.15"); is_near("length", e.clip("title")["length"], 2.5)
-    into("Down, to type", "77", "escape"); assert "y" not in e.clip("title"), "Escape keeps it"
-    into("Name of the clip", "spine"); assert e.clip("spine") and e.state()["selected"] == "spine"
-    e.poke("key", "z", "cmd"); assert e.clip("title") and e.clip("title")["length"] == 2.5, "one step back is one field"
-    e.do("select", "title"); into("Across, to type", "5", "tab"); assert e.clip("title")["x"] == 5, "leaving the field loses it"
+def test_no_buttons(e):
+    """Agents edit. The window has nothing to press for that, apart from the blocks themselves."""
+    e.do("select", "title"); e.where("Play")
+    for label in ("New script", "Add files", "Export as a movie", "Cut at the playhead", "Remove", "Duplicate", "Undo", "Redo", "Add an effect", "New track", "Hide T1", "Mute T1", "Open the code", "Name of the clip", "Let this project's films run"):
+        assert "Nothing here is called" in e.refuse("where", label), f"there's still something called {label}"
+
+def test_app_elsewhere(e):
+    """The app works from any folder, and macOS accepts how it's signed."""
+    app = e.dir + "/Else.app"; subprocess.run(["cp", "-R", ROOT + "/target/Bloodline.app", app], check=True)
+    subprocess.run(["codesign", "--verify", "--deep", "--strict", app], check=True)
+    r = subprocess.run([app + "/Contents/MacOS/bloodline", "check", "--project", e.dir], capture_output=True, text=True); assert r.returncode == 0, r.stdout + r.stderr
+    e.do("close"); e.window.wait(10); e.window.stdout.close(); e.window = None
+    r = subprocess.run([app + "/Contents/MacOS/bloodline", "check", "--project", e.dir], capture_output=True, text=True, timeout=60); assert "All is well" in r.stdout, r.stdout + r.stderr
 
 def test_scrub(e):
     s = e.state()["zoom"]; e.drag(148 + 1 * s, 621, 1 * s, 0); is_near("playhead", e.state()["playhead"], 2, 0.04)

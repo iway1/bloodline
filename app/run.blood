@@ -5,14 +5,15 @@ namespace bloodline
 pub struct Home { dir: str, root: str, work: str, door: str, name: str }
 
 /// Finds the folder with this program's other parts, and a place outside the project for what can be made again.
-pub fn home_of(dir: str) -> Home needs { Mac, std.sys.Env } {
+pub fn home_of(dir: str) -> Home needs { std.sys.Fs, Mac, std.sys.Env } {
     let room: Vec<u8> = Vec.filled<u8>(4096, 0u8)
     let n = Mac.self_path(mut room)
     let me: str = std.text.from_utf8_slice(room[0..n]) ?? ""
-    // It can be called through a link, and it lies deeper when it's an app: target/Bloodline.app/Contents/MacOS.
+    // It can be called through a link. An app lies somewhere else, so ./build writes into it where this folder is.
     me = real_of(me) ?? me.clone()
     let root = me.clone()
     for _ in 0..6 { root = std.path.parent(root) catch { _ => break }; if Mac.stamp("$root/bl/bl.blood") != 0i64 { break } }
+    if read_text("${std.path.parent(std.path.parent(me) ?? "/") ?? "/"}/Resources/root") is .Some(at) { root = at.trim().clone() }
     let hash: u64 = 14695981039346656037
     for i in 0..dir.len() { hash = (hash ^ dir.byte(i).to_u64()).wrapping_mul(1099511628211) }
     let caches = "${caches_dir()}/$hash"
@@ -123,7 +124,6 @@ pub fn edit(home: Home, quiet: bool, hidden: bool) needs { std.sys.Fs, std.sys.C
     let last_change = u.now
     let rev = u.e.rev
     let still_ns: u64 = 0
-    let field = ui.Id.none()
     u.act(.Fit)
     loop {
         u.now = std.sys.Clock.now()
@@ -235,11 +235,8 @@ pub fn edit(home: Home, quiet: bool, hidden: bool) needs { std.sys.Fs, std.sys.C
                 .New => {
                     let why: Option<str> = try { let _ = u.command(words_of(["new", "scene"]))?; .None } catch { Oops { said } => .Some(said.clone()) }
                     if why is .Some(s) { u.tell(s, true) }
-                    else if u.e.p.clip(u.pick) is .Some(i) { let src = u.e.p.clips[i].src.clone(); u.tell("$src is there. Every time you save it, the block reloads.", false); u.wishes.push(.Code { src }) }
+                    else if u.e.p.clip(u.pick) is .Some(i) { u.tell("${u.e.p.clips[i].src} is there. Every time it's saved, the block reloads.", false) }
                 }
-                .Import => { let n = Mac.pick(mut ask, 0u32); if n > 0 { bring_all(mut u, std.text.from_utf8_slice(ask[0..n]) ?? "", u.at, "") } }
-                .Code { src } => { if !hidden { Mac.reveal("${u.dir}/$src", 0u32) } }
-                .Reveal { src } => { if !hidden { Mac.reveal("${u.dir}/$src", 1u32) } }
                 .Export => {
                     if u.exporting.is_some() { continue }
                     let why: Option<str> = try { u.save()?; .None } catch { Oops { said } => .Some(said.clone()) }
@@ -325,9 +322,6 @@ pub fn edit(home: Home, quiet: bool, hidden: bool) needs { std.sys.Fs, std.sys.C
         let wait: u64 = if u.playing { std.num.clamp<f64>(early / RATE * 1000.0, 0.0, 2.0).to_u64() } else if moving || waiting.len() > 0 { 2 } else if d.settled() { 8 } else { 1 }
         let on = sh.poll_inputs_with(wait, mut ev, mut scene, mut u, ui.OutlineText {}, { u, mut v => draw(u, mut v) }, { mut u, move m, move c => u.on(move m); c })
         if !on { break }
-        if u.leave { u.leave = false; scene.eph.focus = ui.Id.none(); scene.eph.caret = .None; scene.invalidate() }
-        // A press somewhere else is as good as Enter.
-        if u.typing.is_some() { if field.is_none() { field = scene.focused() } else if scene.focused() != field { field = ui.Id.none(); u.keep(); scene.invalidate() } } else { field = ui.Id.none() }
         let kind = scene.step_host_with(u, mut sh) { u, mut v => draw(u, mut v) }
         if !(kind is .Idle) || sh.has_pending_submit() { let _ = sh.present(mut scene, kind, scene.wants_frame()) }
     }
@@ -344,7 +338,7 @@ priv fn ui.Window.show(mut sh: ui.Window, slot: u32, px: [u8], w: u32, h: u32) n
     let _ = sh.upload_external(s, px, w.to_u64(), h.to_u64(), .Bgra8)
 }
 
-/// Puts files that somebody dropped or picked on the timeline, one after the other.
+/// Puts files that somebody dropped on the timeline, one after the other.
 priv fn bring_all(mut u: Ui, names: str, at: f64, track: str) needs { Mac, std.sys.Fs } {
     let t = at
     for name in names.split("\n") {

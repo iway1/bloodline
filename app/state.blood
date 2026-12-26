@@ -12,26 +12,14 @@ pub enum Msg {
     Scroll { dx: f32, dy: f32, zoom: bool, x: f32 }
     Choose { id: str }
     Do { what: Act }
-    /// A knob in the panel is turned, by dragging or with the arrow keys.
-    Turn { who: str, name: str, ev: ui.DragEvent, wide: f32 }
-    Nudge { who: str, name: str, by: f64 }
-    Usual { who: str, name: str }
-    Write { who: str, name: str, text: str }
-    /// Something is typed into a field for a number, a time or a name. Enter keeps it, and so does a press somewhere else. Escape doesn't.
-    Type { who: str, name: str, text: str }
-    Keep
-    Drop
-    Flip { who: str, name: str }
-    AddEffect { who: str, kind: str }
-    DropEffect { who: str, n: u64 }
     Tall { ev: ui.DragEvent }
 }
 
 @derive(Copy, Eq)
-pub enum Act { Play, First, Last, Back, On, BackMore, OnMore, Split, Delete, CloseGap, Twice, Undo, Redo, In, Out, Fit, New, Import, Export, Code, Reveal, Effects, Nothing, Front, Rear, Snap, Allow }
+pub enum Act { Play, First, Last, Back, On, BackMore, OnMore, Split, Delete, CloseGap, Twice, Undo, Redo, In, Out, Fit, New, Export, Nothing, Snap, Allow }
 
 /// What the window asks of the part that can reach files and other programs.
-pub enum Wish { Allow, New, Import, Export, Code { src: str }, Reveal { src: str }, Seek }
+pub enum Wish { Allow, New, Export, Seek }
 
 @derive(Copy, Eq)
 pub enum Part { All, Start, End }
@@ -41,9 +29,6 @@ pub struct Held { id: str, part: Part, start: f64, length: f64, track: str, row:
 
 @derive(Copy)
 pub struct Flash { ns: u64, code: bool }
-
-/// What stands in a field that somebody is typing in. `live`: the clip has some of it already.
-pub struct Typing { who: str, name: str, text: str, live: bool = false }
 
 pub struct FileNote { src: str, bad: str }
 
@@ -57,7 +42,7 @@ pub struct Ui {
     /// Where the playhead is, in seconds.
     at: f64 = 0.0
     playing: bool = false
-    /// The clip or the track that the panel shows. Nothing: the video.
+    /// The clip or the track that's chosen.
     pick: str = ""
     /// Points for each second, and the second at the left end.
     zoom: f64 = 90.0
@@ -66,7 +51,7 @@ pub struct Ui {
     tall: f32 = 330.0
     tall0: f32 = 330.0
     held: Option<Held> = .None
-    /// Where a knob or the picture was when it was taken.
+    /// Where the picture was when it was taken.
     hold0: f64 = 0.0
     hold1: f64 = 0.0
     snap: bool = true
@@ -81,11 +66,6 @@ pub struct Ui {
     said: str = ""
     said_ns: u64 = 0
     bad: bool = false
-    typing: Option<Typing> = .None
-    /// The keyboard goes back from the field to the timeline.
-    leave: bool = false
-    /// Is the list of effects open?
-    adding: bool = false
     /// How far an export is, from 0 to 1.
     exporting: Option<f64> = .None
     wishes: Vec<Wish> = []
@@ -108,7 +88,6 @@ pub struct Ui {
 }
 
 pub const HEAD: f32 = 148.0
-pub const PANEL: f32 = 304.0
 pub const BAR: f32 = 48.0
 pub const TOOLS: f32 = 38.0
 pub const RULER: f32 = 26.0
@@ -138,15 +117,11 @@ pub fn Ui.x_of(u: Ui, t: f64) -> f64 { (t - u.left) * u.zoom }
 
 pub fn Ui.on(mut u: Ui, move m: Msg) {
     // From the press to the release, everything is one step back.
-    let grip: Option<ui.DragKind> = match m { .Block { ev, .. } => .Some(ev.kind), .Place { ev, .. } => .Some(ev.kind), .Turn { ev, .. } => .Some(ev.kind), _ => .None }
+    let grip: Option<ui.DragKind> = match m { .Block { ev, .. } => .Some(ev.kind), .Place { ev, .. } => .Some(ev.kind), _ => .None }
     if grip is .Some(k) { if k is .Start { u.e.holding = true; u.e.tag = "" } }
     defer { if grip is .Some(k) { if k is .End | .Cancel { u.e.holding = false; u.e.tag = "" } } }
-    if !(m is .Type | .Keep | .Drop) { u.keep() }
     match move m {
         .Block { id, ev } => u.drag(id, ev)
-        .Type { who, name, text } => u.type_in(who, name, text)
-        .Keep => { u.keep(); u.leave = true }
-        .Drop => { u.leave = true;  if u.typing is .Some(t) { if t.live { let _ = u.e.back() } }; u.typing = .None }
         .Scrub { ev } => {
             let t = u.left + ((ev.x - ev.rect.x).to_f64()) / u.zoom
             u.at = u.e.p.frame_at(std.num.clamp<f64>(t, 0.0, std.num.max<f64>(u.e.p.long(), 0.0)))
@@ -174,29 +149,8 @@ pub fn Ui.on(mut u: Ui, move m: Msg) {
                 u.down = std.num.clamp<f32>(u.down + dy, 0.0, std.num.max<f32>(all + 20.0 - u.lanes_h(), 0.0))
             }
         }
-        .Choose { id } => { u.pick = id.clone(); u.adding = false }
+        .Choose { id } => u.pick = id.clone()
         .Do { what } => u.act(what)
-        .Turn { who, name, ev, wide } => {
-            let .Some((d, x)) = u.dial(who, name) else { return }
-            if ev.kind is .Start { u.hold0 = d.ratio(x); return }
-            if ev.dx == 0.0 { return }
-            u.turn(who, name, d.value(std.num.clamp<f64>(u.hold0 + (ev.dx / wide).to_f64(), 0.0, 1.0)))
-        }
-        .Nudge { who, name, by } => { if u.dial(who, name) is .Some((d, x)) { u.turn(who, name, d.round(std.num.clamp<f64>(x + by * d.step(), d.from, d.to))) } }
-        .Usual { who, name } => { if u.dial(who, name) is .Some((d, _)) { u.turn(who, name, d.usual) } }
-        .Write { who, name, text } => u.write(who, name, text)
-        .Flip { who, name } => u.flip(who, name)
-        .AddEffect { who, kind } => {
-            u.adding = false
-            let who2: str = if who.len() == 0 { "video" } else { who.clone() }
-            let why: Option<str> = try { let all = u.e.effects_of(who2)?; all.push(filled(Effect { kind: kind.clone() })); u.e.put_effects_of(who2, move all, "", u.now)?; .None } catch { Oops { said } => .Some(said.clone()) }
-            u.done(why)
-        }
-        .DropEffect { who, n } => {
-            let who2: str = if who.len() == 0 { "video" } else { who.clone() }
-            let why: Option<str> = try { let all = u.e.effects_of(who2)?; try { let _ = all.remove(n)? } catch { NotFound { .. } => () }; u.e.put_effects_of(who2, move all, "", u.now)?; .None } catch { Oops { said } => .Some(said.clone()) }
-            u.done(why)
-        }
         .Tall { ev } => {
             if ev.kind is .Start { u.tall0 = u.tall; return }
             u.tall = std.num.clamp<f32>(u.tall0 - ev.dy, 170.0, std.num.max<f32>(u.h - 260.0, 180.0))
@@ -249,17 +203,12 @@ pub fn Ui.act(mut u: Ui, what: Act) {
         .Out => u.zoom_by(1.0 / 1.4)
         .Fit => { u.fits = true; u.left = 0.0; u.zoom = std.num.clamp<f64>((u.lanes_w().to_f64() - 40.0) / std.num.max<f64>(u.e.p.long(), 1.0), 2.0, 2400.0) }
         .New => u.wishes.push(.New)
-        .Import => u.wishes.push(.Import)
         .Export => u.wishes.push(.Export)
-        .Code => { if u.e.p.clip(u.pick) is .Some(i) { let src = u.e.p.clips[i].src.clone(); u.wishes.push(.Code { src }) } }
-        .Reveal => { if u.e.p.clip(u.pick) is .Some(i) { let src = u.e.p.clips[i].src.clone(); u.wishes.push(.Reveal { src }) } }
-        .Effects => u.adding = !u.adding
         .Nothing => {
             // Escape while a block is in somebody's hand puts it back.
             if u.held is .Some(h) { if h.moved { let _ = u.e.back() }; u.held = .None; u.e.holding = false; return }
-            u.pick = ""; u.adding = false
+            u.pick = ""
         }
-        .Front | .Rear => { let p = u.e.p.clone(); let _ = p.add_track(what is .Front); u.commit(move p, "") }
         .Snap => u.snap = !u.snap
         .Allow => u.wishes.push(.Allow)
     }
@@ -283,7 +232,6 @@ priv fn Ui.drag(mut u: Ui, id: str, ev: ui.DragEvent) {
     let .Some(i) = u.e.p.clip(id) else { return }
     if ev.kind is .Start {
         u.pick = id.clone()
-        u.adding = false
         let c = u.e.p.clips[i]
         let x0 = u.x_of(c.start)
         let x1 = u.x_of(c.start + c.length)
@@ -402,183 +350,4 @@ priv fn Ui.nearest(u: Ui, track: str, at: f64, length: f64, id: str) -> Option<f
         }
     }
     best
-}
-
-// ── Knobs ────────────────────────────────────────────────────────────────────────────────────
-
-/// How far a knob goes, and what it does in between.
-@derive(Copy)
-pub struct Dial { from: f64, to: f64, usual: f64, log: bool = false, whole: bool = false }
-
-pub fn Dial.ratio(d: Dial, x: f64) -> f64 {
-    if d.log { std.num.clamp<f64>(std.f64.log10(std.num.max<f64>(x, d.from) / d.from) / std.f64.log10(d.to / d.from), 0.0, 1.0) } else { std.num.clamp<f64>((x - d.from) / (d.to - d.from), 0.0, 1.0) }
-}
-pub fn Dial.value(d: Dial, u: f64) -> f64 { d.round(if d.log { d.from * std.f64.pow(d.to / d.from, u) } else { d.from + (d.to - d.from) * u }) }
-/// As many digits as somebody would want to read.
-pub fn Dial.round(d: Dial, x: f64) -> f64 {
-    let s = if d.whole { 1.0 } else if d.log && x >= 100.0 { 1.0 } else if d.to - d.from >= 200.0 { 1.0 } else if d.to - d.from >= 20.0 { 0.1 } else { 0.01 }
-    std.num.clamp<f64>(std.f64.round(x / s) * s, d.from, d.to)
-}
-pub fn Dial.step(d: Dial) -> f64 { if d.whole || d.to - d.from >= 200.0 { 1.0 } else if d.to - d.from >= 20.0 { 0.5 } else { (d.to - d.from) / 100.0 } }
-
-/// The knob with this name, and where it stands. `fx 0 ratio` is about the first effect, and `= Speed` about a script's control.
-pub fn Ui.dial(u: Ui, who: str, name: str) -> Option<(Dial, f64)> {
-    let p = u.e.p
-    if name.starts_with("fx ") {
-        let parts = name.split(" ")
-        let n = std.num.parse_u64(parts[1]) catch { _ => return .None }
-        let all = u.e.effects_of(if who.len() == 0 { "video" } else { who }) catch { _ => return .None }
-        if n >= all.len() { return .None }
-        if effect_kind(all[n].kind) is .Some(k) {
-            for q in k.knobs { if q.name == parts[2] { return .Some((Dial { from: q.from, to: q.to, usual: q.usual, log: q.from > 0.0 && q.to / q.from >= 40.0 }, all[n].at(q.name))) } }
-        }
-        return .None
-    }
-    if p.track(who) is .Some(i) { return .Some((Dial { from: -40.0, to: 12.0, usual: 0.0 }, p.tracks[i].volume)) }
-    let .Some(i) = p.clip(who) else { return .None }
-    let c = p.clips[i]
-    if name.starts_with("= ") {
-        let want = name[2..name.len()]
-        if u.e.controls.lookup(c.src) is .Some(all) {
-            for q in all { if q.name == want { return .Some((Dial { from: q.from, to: q.to, usual: q.value }, if c.controls.lookup(want) is .Some(s) { std.num.parse_f64(s) ?? q.value } else { q.value })) } }
-        }
-        return .None
-    }
-    let (w, h) = (p.width.to_f64(), p.height.to_f64())
-    if name == "x" { return .Some((Dial { from: 0.0 - w, to: w, usual: 0.0 }, c.x)) }
-    if name == "y" { return .Some((Dial { from: 0.0 - h, to: h, usual: 0.0 }, c.y)) }
-    if name == "scale" { return .Some((Dial { from: 0.05, to: 6.0, usual: 1.0, log: true }, c.scale)) }
-    if name == "turn" { return .Some((Dial { from: -180.0, to: 180.0, usual: 0.0 }, c.turn)) }
-    if name == "opacity" { return .Some((Dial { from: 0.0, to: 1.0, usual: 1.0 }, c.opacity)) }
-    if name == "speed" { return .Some((Dial { from: 0.1, to: 10.0, usual: 1.0, log: true }, c.speed)) }
-    if name == "volume" { return .Some((Dial { from: -40.0, to: 12.0, usual: 0.0 }, c.volume)) }
-    if name == "fade_in" { return .Some((Dial { from: 0.0, to: std.num.max<f64>(std.num.min<f64>(c.length, 10.0), 0.1), usual: 0.0 }, c.fade_in)) }
-    if name == "fade_out" { return .Some((Dial { from: 0.0, to: std.num.max<f64>(std.num.min<f64>(c.length, 10.0), 0.1), usual: 0.0 }, c.fade_out)) }
-    .None
-}
-
-pub fn Ui.turn(mut u: Ui, who: str, name: str, x: f64) {
-    let tag: str = "drag $who $name"
-    let why: Option<str> = try {
-        if name.starts_with("fx ") {
-            let parts = name.split(" ")
-            let n = std.num.parse_u64(parts[1]) ?? 0
-            let one: str = if who.len() == 0 { "video" } else { who.clone() }
-            let all = u.e.effects_of(one)?
-            if n < all.len() { all[n].set.insert(parts[2].clone(), x) }
-            u.e.put_effects_of(one, move all, tag, u.now)?
-        } else if name.starts_with("= ") { u.e.set(who, name[2..name.len()].clone(), short(x), tag, u.now)? }
-        else { u.e.set(who, name, short(x), tag, u.now)? }
-        .None
-    } catch { Oops { said } => .Some(said.clone()) }
-    u.done(why)
-}
-
-priv fn Ui.write(mut u: Ui, who: str, name: str, text: str) {
-    let why: Option<str> = try {
-        if name == "id" {
-            u.e.set(who, "id", text, "write $who", u.now)?
-            u.pick = text.clone()
-        } else { u.e.set(who, if name.starts_with("= ") { name[2..name.len()].clone() } else { name.clone() }, text, "write $who $name", u.now)? }
-        .None
-    } catch { Oops { said } => .Some(said.clone()) }
-    u.done(why)
-}
-
-priv fn Ui.type_in(mut u: Ui, who: str, name: str, text: str) {
-    let t = Typing { who: who.clone(), name: name.clone(), text: text.clone() }
-    if u.typing is .Some(was) { if was.who == who && was.name == name { t.live = was.live } else { u.keep(); u.e.tag = "" } } else { u.e.tag = "" }
-    // Times and names wait for the end: a clip that jumps around with every digit helps nobody.
-    if name != "id" && name != "start" && name != "length" && text.trim().len() > 0 {
-        let rev = u.e.rev
-        try { u.put(who, name, text, "type $who $name")? } catch { Oops { .. } => () }
-        if u.e.rev != rev { t.live = true }
-    }
-    u.typing = .Some(move t)
-}
-
-/// Whoever typed is done. What can't be is said now, and not with every letter.
-pub fn Ui.keep(mut u: Ui) {
-    let .Some(t) = std.mem.replace(mut u.typing, .None) else { return }
-    let why: Option<str> = try {
-        if t.text.trim().len() > 0 { u.put(t.who, t.name, t.text, "type ${t.who} ${t.name}")? }
-        if t.name == "id" && u.pick == t.who && t.text.trim().len() > 0 { u.pick = t.text.trim().clone() }
-        .None
-    } catch { Oops { said } => .Some(said.clone()) }
-    u.e.tag = ""
-    u.done(why)
-}
-
-/// Sets a value that was typed. The names are those of `dial`.
-priv fn Ui.put(mut u: Ui, who: str, name: str, text: str, tag: str) fails { Oops } {
-    let words = text.trim().clone()
-    if name.starts_with("fx ") {
-        let parts = name.split(" ")
-        let n = std.num.parse_u64(parts[1]) ?? 0
-        let one: str = if who.len() == 0 { "video" } else { who.clone() }
-        let all = u.e.effects_of(one)?
-        if n >= all.len() { return }
-        turn_knob(mut all[n], "${parts[2]}=$words")?
-        u.e.put_effects_of(one, move all, tag, u.now)?
-    } else if name.starts_with("= ") { u.e.set(who, name[2..name.len()].clone(), words, tag, u.now)? }
-    else if name == "start" || name == "length" {
-        let .Some(i) = u.e.p.clip(who) else { return }
-        let now = if name == "start" { u.e.p.clips[i].start } else { u.e.p.clips[i].length }
-        u.e.set(who, name, short(read_time(words, now, u.e.p.fps)?), tag, u.now)?
-    } else { u.e.set(who, name, words, tag, u.now)? }
-}
-
-/// What a field shows: what's being typed, or how it is.
-pub fn Ui.shown(u: Ui, who: str, name: str, now: str) -> str {
-    if u.typing is .Some(t) { if t.who == who && t.name == name { return t.text.clone() } }
-    now.clone()
-}
-
-priv fn Ui.flip(mut u: Ui, who: str, name: str) {
-    let why: Option<str> = try {
-        if name.starts_with("fx ") {
-            let parts = name.split(" ")
-            let n = std.num.parse_u64(parts[1]) ?? 0
-            let one: str = if who.len() == 0 { "video" } else { who.clone() }
-            let all = u.e.effects_of(one)?
-            if n < all.len() { all[n].on = !all[n].on }
-            u.e.put_effects_of(one, move all, "", u.now)?
-        } else if name.starts_with("= ") {
-            let now = u.words_of(who, name[2..name.len()])
-            u.e.set(who, name[2..name.len()].clone(), if now == "1" || now == "true" { "false" } else { "true" }, "", u.now)?
-        } else {
-            let on = false
-            if u.e.p.track(who) is .Some(i) { on = if name == "muted" { u.e.p.tracks[i].muted } else { u.e.p.tracks[i].hidden } }
-            else if u.e.p.clip(who) is .Some(i) { on = u.e.p.clips[i].muted }
-            u.e.set(who, name, if on { "false" } else { "true" }, "", u.now)?
-        }
-        .None
-    } catch { Oops { said } => .Some(said.clone()) }
-    u.done(why)
-}
-
-/// Where a control of a script stands, as text: what the clip says, or what the script says by itself.
-pub fn Ui.words_of(u: Ui, who: str, name: str) -> str {
-    let .Some(i) = u.e.p.clip(who) else { return "" }
-    let c = u.e.p.clips[i]
-    if c.controls.lookup(name) is .Some(s) { return s.clone() }
-    if u.e.controls.lookup(c.src) is .Some(all) {
-        for q in all { if q.name == name { return if q.kind == 1u32 { hex(q.value.to_u32()) } else if q.kind == 2u32 { q.words.clone() } else { short(q.value) } } }
-    }
-    ""
-}
-
-pub fn hex(rgb: u32) -> str {
-    let s: str = "#"
-    let digits = "0123456789abcdef"
-    for k in 0..6u32 { let d = (rgb >> ((5 - k) * 4) & 15).to_u64(); s.push(digits[d..d + 1]) }
-    s
-}
-pub fn unhex(s: str) -> u32 {
-    let n: u32 = 0
-    for i in 0..s.len() {
-        let c = s.byte(i)
-        if c >= '0' && c <= '9' { n = n * 16 + (c - '0').to_u32() } else if c >= 'a' && c <= 'f' { n = n * 16 + (c - 'a').to_u32() + 10 } else if c >= 'A' && c <= 'F' { n = n * 16 + (c - 'A').to_u32() + 10 }
-    }
-    n
 }

@@ -17,9 +17,16 @@ mkdir -p target
 blood=$(ls -d "$shot"/.toolchain/*/bin/blood | head -1)
 (cd "$shot" && "$blood" "${VERB:-build}" bloodline.main "$@" -o "$OLDPWD/target/bloodline")
 
-# The same program as something to double-click. It finds this folder from where it lies, so it stays in here.
+# The same program as something to double-click. `root` tells it where this folder is, so it can lie anywhere.
+# macOS only opens it if it's signed as a whole, and that comes last.
 app=target/Bloodline.app/Contents
+rm -rf target/Bloodline.app
 mkdir -p "$app/MacOS" "$app/Resources"
+pwd > "$app/Resources/root"
 cp native/Info.plist "$app/Info.plist"
 [ ! -f native/icon.icns ] || cp native/icon.icns "$app/Resources/icon.icns"
-ln -f target/bloodline "$app/MacOS/bloodline"
+cp target/bloodline "$app/MacOS/bloodline"
+codesign --force --sign - target/Bloodline.app 2>/dev/null
+codesign --verify --strict target/Bloodline.app
+# Whoever has it in Applications gets the new one there too.
+case " $* " in *" --dev "*) ;; *) [ ! -d /Applications/Bloodline.app ] || ./install --app ;; esac

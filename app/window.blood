@@ -1,4 +1,7 @@
 /// What the window looks like. It only shows; `state.blood` says what a press does.
+///
+/// There are no buttons for editing: agents do that, with commands, with the mouse on the blocks, or with keys. The only
+/// buttons play the video, and one lets a film run, because that has to be a person's decision.
 namespace bloodline
 
 priv const GROUND: u32 = 0x0b0d10
@@ -39,16 +42,11 @@ priv fn press(mut v: ui.View<Msg>, key: str, label: str, sign: str, words: str, 
     }
 }
 
-priv fn gap(mut v: ui.View<Msg>, key: str) { v.spacer(key, .Fill, .Fixed { pt: 1.0 }) }
-
 pub fn draw(u: Ui, mut v: ui.View<Msg>) {
     let ground = v.style(ui.Style { bg: .Some(hue(GROUND)) })
     v.col("window", ui.Box { w: .Fill, h: .Fill, style: ground }) { mut v =>
         bar(mut v, u)
-        v.row("middle", ui.Box { w: .Fill, h: .Fill }) { mut v =>
-            picture(mut v, u)
-            panel(mut v, u)
-        }
+        picture(mut v, u)
         timeline(mut v, u)
     }
     keys(mut v)
@@ -80,9 +78,7 @@ priv fn keys(mut v: ui.View<Msg>) {
     v.key(letter("0"), cmd, .Do { what: .Fit })
     v.key(letter("n"), no, .Do { what: .Snap })
     v.key(letter("e"), cmd, .Do { what: .Export })
-    v.key(letter("i"), cmd, .Do { what: .Import })
     v.key(letter("n"), cmd, .Do { what: .New })
-    v.key(.Enter, no, .Do { what: .Code })
     v.key(.Escape, no, .Do { what: .Nothing })
 }
 priv fn letter(s: str) -> ui.KeyIn { .Char { ch: s.byte(0).to_u32() } }
@@ -105,10 +101,7 @@ priv fn bar(mut v: ui.View<Msg>, u: Ui) {
             say(mut v, "of", clock(u.e.p.long(), u.e.p.fps), 11.5, QUIET, ui.FACE_MONO)
         }
         v.row("right", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .End, gap: 4.0 }) { mut v =>
-            press(mut v, "new", "New script", "plus", "Script", false, .New)
-            press(mut v, "import", "Add files", "photo.on.rectangle", "Files", false, .Import)
             if u.exporting is .Some(x) { say(mut v, "busy", "Exporting ${(x * 100.0).to_u64()}%", 12.5, FRESH, ui.FACE_MEDIUM) }
-            else { press(mut v, "export", "Export as a movie", "square.and.arrow.up", "Export", false, .Export) }
         }
     }
 }
@@ -116,7 +109,7 @@ priv fn bar(mut v: ui.View<Msg>, u: Ui) {
 // ── The picture ──────────────────────────────────────────────────────────────────────────────
 
 priv fn picture(mut v: ui.View<Msg>, u: Ui) {
-    let room_w = std.num.max<f32>(u.w - PANEL - 36.0, 80.0)
+    let room_w = std.num.max<f32>(u.w - 36.0, 80.0)
     let room_h = std.num.max<f32>(u.h - BAR - u.tall - 28.0, 60.0)
     let (pw, ph) = (u.e.p.width.to_f32(), u.e.p.height.to_f32())
     let fit = std.num.min<f32>(room_w / pw, room_h / ph)
@@ -131,8 +124,8 @@ priv fn picture(mut v: ui.View<Msg>, u: Ui) {
             if u.e.p.clips.len() == 0 {
                 v.col("empty", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, gap: 8.0 }) { mut v =>
                     v.decorative()
-                    say(mut v, "a", "Drop videos, pictures or sound here", 17.0, TEXT, ui.FACE_MEDIUM)
-                    say(mut v, "b", "or press + Script for a block that's written in Blood", 13.0, QUIET, ui.FACE_REGULAR)
+                    say(mut v, "a", "Nothing here yet", 17.0, TEXT, ui.FACE_MEDIUM)
+                    say(mut v, "b", "Ask your agent for a video. It can read how with: bloodline help", 13.0, QUIET, ui.FACE_REGULAR)
                 }
             }
         }
@@ -175,22 +168,21 @@ priv fn tools(mut v: ui.View<Msg>, u: Ui) {
         v.rect("grip", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { bg: .Some(hue(SURFACE)) }) })
         v.on_drag { ev => .Some(.Tall { ev }) }
         v.row("row", ui.Box { w: .Fill, h: .Fill, align: .Center, gap: 2.0, style: v.style(ui.Style { pad: ui.Insets.xy(10.0, 0.0) }) }) { mut v =>
-            press(mut v, "split", "Cut at the playhead", "scissors", "", false, .Split)
-            press(mut v, "delete", "Remove", "trash", "", false, .Delete)
-            press(mut v, "twice", "Duplicate", "plus.square.on.square", "", false, .Twice)
-            press(mut v, "undo", "Undo", "arrow.uturn.backward", "", false, .Undo)
-            press(mut v, "redo", "Redo", "arrow.uturn.forward", "", false, .Redo)
-            press(mut v, "snap", "Snap to other blocks", "arrow.right.and.line.vertical.and.arrow.left", "", u.snap, .Snap)
             v.row("news", ui.Box { w: .Fill, h: .Fill, align: .Center, pad: ui.Insets.xy(14.0, 0.0) }) { mut v =>
                 if u.said.len() > 0 && u.now - u.said_ns < 9000000000 { say(mut v, "said", u.said, 12.5, if u.bad { ALARM } else { QUIET }, ui.FACE_REGULAR) }
+                // An agent that only sees the screen finds the way from here.
+                else { say(mut v, "hint", HINT, 12.0, 0x7d848d, ui.FACE_REGULAR) }
             }
-            press(mut v, "out", "Zoom out", "minus.magnifyingglass", "", false, .Out)
-            press(mut v, "in", "Zoom in", "plus.magnifyingglass", "", false, .In)
-            press(mut v, "fit", "Show everything", "arrow.left.and.right.square", "", false, .Fit)
+            if asks(u) { press(mut v, "allow", "Let this project's films run", "checkmark.shield", "Let its 3D films run", false, .Allow) }
         }
     }
     let _ = st
 }
+
+priv const HINT: str = "Agents: type  bloodline help  in Terminal. Drag a block to move it, or its ends to trim it."
+
+/// Does a film wait for somebody's OK?
+priv fn asks(u: Ui) -> bool { for x in u.scripts { if x.said == ASKS { return true } }; false }
 
 priv fn ruler(mut v: ui.View<Msg>, u: Ui) {
     let clip = v.style(ui.Style { clip_children: true, bg: .Some(hue(0x101317)) })
@@ -235,6 +227,8 @@ priv fn heads(mut v: ui.View<Msg>, u: Ui) {
                         v.button_box("go", "Track ${t.id}", .Fill, .Fill, st, .Choose { id: t.id.clone() })
                         v.row("face", ui.Box { w: .Fill, h: .Fill, align: .Center, gap: 2.0, pad: ui.Insets { left: 10.0, right: 4.0 } }) { mut v =>
                             v.row("name", ui.Box { w: .Fill, h: .Hug, align: .Center }) { mut v => v.decorative(); say(mut v, "id", t.id, 12.5, if t.hidden { QUIET } else { TEXT }, ui.FACE_MEDIUM) }
+                            if t.hidden { sign(mut v, "eye", "eye.slash") }
+                            if t.muted { sign(mut v, "ear", "speaker.slash.fill") }
                             let level = std.num.clamp<f32>(u.levels.lookup(t.id) ?? 0.0, 0.0, 1.0)
                             if u.playing && level > 0.003 {
                                 let tall = std.f32.sqrt(level) * 26.0
@@ -243,29 +237,20 @@ priv fn heads(mut v: ui.View<Msg>, u: Ui) {
                                     v.rect("bar", ui.Box { w: .Fill, h: .Fixed { pt: tall }, style: v.style(ui.Style { bg: .Some(hue(if level > 0.95 { ALARM } else { FRESH })), radius: 2.0 }) })
                                 }
                             }
-                            mark(mut v, "eye", if t.hidden { "Show ${t.id}" } else { "Hide ${t.id}" }, if t.hidden { "eye.slash" } else { "eye" }, t.hidden, .Flip { who: t.id.clone(), name: "hidden" })
-                            mark(mut v, "ear", if t.muted { "Unmute ${t.id}" } else { "Mute ${t.id}" }, if t.muted { "speaker.slash.fill" } else { "speaker.wave.2.fill" }, t.muted, .Flip { who: t.id.clone(), name: "muted" })
                         }
                     }
                 }
             }
             y += h + GAP
         }
-        if y < u.lanes_h() - 24.0 {
-            v.row("more", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: 8.0, top: y + 2.0 } }) { mut v => press(mut v, "add", "New track", "plus", "Track", false, .Front) }
-        }
     }
 }
 
-/// A small switch: a symbol that's dim, or lit while something is off.
-priv fn mark(mut v: ui.View<Msg>, key: str, label: str, sign: str, lit: bool, move msg: Msg) {
-    v.stack(key, ui.Box.fixed(26.0, 26.0)) { mut v =>
-        let st = v.style(ui.Style { font: ui.Font.sized(0.0, 0u8), radius: 6.0, bg: .Some(faint(0xffffff, 0.0)), hover_bg: .Some(faint(0xffffff, 0.1)) })
-        v.button_box("go", label, .Fill, .Fill, st, move msg)
-        v.col("face", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }) { mut v =>
-            v.decorative()
-            v.system_symbol("s", sign, 15.0, 11.5, ui.FACE_MEDIUM, ui.IconTint.Color { color: hue(if lit { ALARM } else { QUIET }) })
-        }
+/// Says that a track is hidden or muted.
+priv fn sign(mut v: ui.View<Msg>, key: str, name: str) {
+    v.col(key, ui.Box { w: .Fixed { pt: 20.0 }, h: .Fill, align: .Center, justify: .Center }) { mut v =>
+        v.decorative()
+        v.system_symbol("s", name, 15.0, 11.5, ui.FACE_MEDIUM, ui.IconTint.Color { color: hue(ALARM) })
     }
 }
 
@@ -376,214 +361,3 @@ pub const FLASH: f64 = 0.9
 /// How far a film is: `draft 40%`.
 priv fn note_of(u: Ui, src: str) -> str { for s in u.scripts { if s.src == src { return s.note.clone() } }; "" }
 priv fn ms_of(u: Ui, src: str) -> u64 { for s in u.scripts { if s.src == src { return s.took_ms } }; 0 }
-
-// ── The panel ────────────────────────────────────────────────────────────────────────────────
-
-priv const INNER: f32 = 304.0 - 30.0
-
-priv fn panel(mut v: ui.View<Msg>, u: Ui) {
-    let st = v.style(ui.Style { bg: .Some(hue(SURFACE)) })
-    v.col("panel", ui.Box { w: .Fixed { pt: PANEL }, h: .Fill, style: st }) { mut v =>
-        v.scroll("scroll", ui.Box { w: .Fill, h: .Fill }) { mut v =>
-            v.col("in", ui.Box { w: .Fill, h: .Hug, gap: 7.0, pad: ui.Insets { left: 15.0, right: 15.0, top: 14.0, bottom: 24.0 } }) { mut v =>
-                if u.e.p.clip(u.pick) is .Some(i) { clip_panel(mut v, u, u.e.p.clips[i]) }
-                else if u.e.p.track(u.pick) is .Some(i) { track_panel(mut v, u, u.e.p.tracks[i]) }
-                else { video_panel(mut v, u) }
-            }
-        }
-    }
-}
-
-priv fn title(mut v: ui.View<Msg>, key: str, words: str) {
-    v.row(key, ui.Box { w: .Fill, h: .Hug, pad: ui.Insets { top: 10.0, bottom: 1.0 } }) { mut v => say(mut v, "t", words, 12.0, QUIET, ui.FACE_MEDIUM) }
-}
-
-priv fn clip_panel(mut v: ui.View<Msg>, u: Ui, c: Clip) {
-    v.row("top", ui.Box { w: .Fill, h: .Hug, align: .Center, gap: 8.0 }) { mut v =>
-        v.system_symbol("s", symbol(c.src), 18.0, 14.0, ui.FACE_BOLD, ui.IconTint.Color { color: hue(tint(c.src)) })
-        typed(mut v, u, "id", "Name of the clip", c.id, INNER - 26.0, c.id, "id", 12.5, false)
-    }
-    say(mut v, "src", c.src, 12.0, QUIET, ui.FACE_REGULAR)
-    let (state, said) = state_of(u, c.src)
-    if state is .Wrong {
-        v.col("wrong", ui.Box { w: .Fill, h: .Hug, style: v.style(ui.Style { bg: .Some(faint(0xd03030, 0.22)), radius: 7.0, border_w: 1.0, border: .Some(faint(ALARM, 0.6)), pad: ui.Insets.all(9.0) }) }) { mut v => say(mut v, "t", said, 12.0, 0xffd9d5, ui.FACE_REGULAR) }
-    }
-    if said == ASKS { press(mut v, "allow", "Let this project's films run", "checkmark.shield", "Let them run", false, .Allow) }
-    if c.src.ends_with(".blood") {
-        v.row("code", ui.Box { w: .Fill, h: .Hug, gap: 4.0 }) { mut v =>
-            press(mut v, "open", "Open the code", "curlybraces", "Open code", false, .Code)
-            press(mut v, "show", "Show in Finder", "folder", "", false, .Reveal)
-        }
-        if u.e.controls.lookup(c.src) is .Some(all) { if all.len() > 0 { title(mut v, "ct", "Script"); for i in 0..all.len() { control(mut v, u, c, all[i], i) } } }
-    }
-    let sound = only_sound(c.src)
-    if !sound {
-        title(mut v, "pt", "Picture")
-        knob(mut v, u, c.id, "x", "Across", "px")
-        knob(mut v, u, c.id, "y", "Down", "px")
-        knob(mut v, u, c.id, "scale", "Size", "×")
-        knob(mut v, u, c.id, "turn", "Turn", "°")
-        knob(mut v, u, c.id, "opacity", "Opacity", "")
-    }
-    title(mut v, "tt", "Time")
-    v.row("when", ui.Box { w: .Fill, h: .Fixed { pt: 28.0 }, align: .Center, gap: 6.0 }) { mut v =>
-        say(mut v, "a", "Start", 12.0, TEXT, ui.FACE_REGULAR)
-        typed(mut v, u, "start", "Start, in seconds", short(c.start), 84.0, c.id, "start", 12.0, false)
-        gap(mut v, "g")
-        say(mut v, "b", "Length", 12.0, TEXT, ui.FACE_REGULAR)
-        typed(mut v, u, "length", "Length, in seconds", short(c.length), 84.0, c.id, "length", 12.0, false)
-    }
-    knob(mut v, u, c.id, "speed", "Speed", "×")
-    knob(mut v, u, c.id, "fade_in", "Fade in", "s")
-    knob(mut v, u, c.id, "fade_out", "Fade out", "s")
-    if sound || kind_of(c.src) is .Video | .Film {
-        title(mut v, "st", "Sound")
-        knob(mut v, u, c.id, "volume", "Volume", "dB")
-        tick(mut v, "muted", "Muted", c.muted, .Flip { who: c.id.clone(), name: "muted" })
-    }
-    effects(mut v, u, c.id, c.effects.view_of(), sound || kind_of(c.src) is .Video | .Film, !sound)
-}
-
-priv fn track_panel(mut v: ui.View<Msg>, u: Ui, t: Track) {
-    say(mut v, "h", "Track ${t.id}", 15.0, TEXT, ui.FACE_BOLD)
-    title(mut v, "st", "Sound")
-    knob(mut v, u, t.id, "volume", "Volume", "dB")
-    tick(mut v, "muted", "Muted", t.muted, .Flip { who: t.id.clone(), name: "muted" })
-    tick(mut v, "hidden", "Hidden", t.hidden, .Flip { who: t.id.clone(), name: "hidden" })
-    effects(mut v, u, t.id, t.effects.view_of(), true, false)
-}
-
-priv fn video_panel(mut v: ui.View<Msg>, u: Ui) {
-    say(mut v, "h", "Whole video", 15.0, TEXT, ui.FACE_BOLD)
-    say(mut v, "n", "${u.e.p.clips.len()} clips, ${clock(u.e.p.long(), u.e.p.fps)} long", 12.0, QUIET, ui.FACE_REGULAR)
-    effects(mut v, u, "", u.e.p.effects.view_of(), true, false)
-}
-
-/// Words that can be typed.
-priv fn entry(mut v: ui.View<Msg>, key: str, label: str, words: str, wide: f32, who: str, name: str) {
-    let st = v.style(ui.Style { bg: .Some(hue(RAISED)), radius: 6.0, border_w: 1.0, border: .Some(hue(LINES)), color: .Some(hue(TEXT)), pad: ui.Insets.xy(8.0, 5.0), font: ui.Font.sized(12.5, ui.FACE_REGULAR) })
-    v.field(key, label, words, ui.FieldSpec { w: .Fixed { pt: wide }, h: .Fixed { pt: 28.0 }, style: st }) { move text => .Write { who: who.clone(), name: name.clone(), text } }
-    v.on_key(.Enter, ui.Mods {}, .Keep)
-    v.on_key(.Escape, ui.Mods {}, .Keep)
-}
-
-/// A field that somebody finishes with Enter.
-priv fn typed(mut v: ui.View<Msg>, u: Ui, key: str, label: str, now: str, wide: f32, who: str, name: str, size: f32, bare: bool) {
-    let st = v.style(ui.Style {
-        bg: .Some(if bare { faint(0xffffff, 0.0) } else { hue(RAISED) }), hover_bg: .Some(if bare { faint(0xffffff, 0.09) } else { hue(0x2c3239) }), radius: 6.0
-        border_w: if bare { 0.0 } else { 1.0 }, border: .Some(hue(LINES)), color: .Some(hue(TEXT)), pad: ui.Insets.xy(if bare { 5.0 } else { 8.0 }, if bare { 3.0 } else { 5.0 })
-        font: ui.Font.sized(size, if bare { ui.FACE_MONO } else { ui.FACE_REGULAR })
-    })
-    v.field(key, label, u.shown(who, name, now), ui.FieldSpec { w: .Fixed { pt: wide }, h: .Fixed { pt: if bare { 23.0 } else { 28.0 } }, style: st }) { move text => .Type { who: who.clone(), name: name.clone(), text } }
-    v.on_key(.Enter, ui.Mods {}, .Keep)
-    v.on_key(.Escape, ui.Mods {}, .Drop)
-}
-
-priv fn tick(mut v: ui.View<Msg>, key: str, label: str, on: bool, move msg: Msg) {
-    v.row(key, ui.Box { w: .Fill, h: .Fixed { pt: 28.0 }, align: .Center }) { mut v => ui.kit.switch(mut v, "s", label, on, move msg, .Dark) }
-}
-
-/// A bar that's dragged to the side. The arrow keys turn it a little.
-priv fn knob(mut v: ui.View<Msg>, u: Ui, who: str, name: str, label: str, unit: str) {
-    let .Some((d, x)) = u.dial(who, name) else { return }
-    let ratio = d.ratio(x).to_f32()
-    let base = d.ratio(d.usual).to_f32()
-    v.stack(name, ui.Box { w: .Fill, h: .Fixed { pt: 27.0 }, style: v.style(ui.Style { bg: .Some(hue(RAISED)), radius: 6.0, clip_children: true }) }) { mut v =>
-        // The colored part goes from the usual place to where it stands.
-        let (a, b) = if ratio < base { (ratio, base) } else { (base, ratio) }
-        let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(a * INNER, 0.0, (b - a) * INNER, 27.0), fill: faint(BLOOD, 0.34) })
-        let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(ratio * (INNER - 2.0), 0.0, 2.0, 27.0), fill: hue(BLOOD) })
-        let st = v.style(ui.Style { font: ui.Font.sized(0.0, 0u8), radius: 6.0, bg: .Some(faint(0xffffff, 0.0)), hover_bg: .Some(faint(0xffffff, 0.05)), pressed_bg: .Some(faint(0xffffff, 0.08)) })
-        v.button_box("go", "$label ${short(x)} $unit", .Fill, .Fill, st, .Do { what: .Snap })
-        v.on_drag { ev => .Some(.Turn { who: who.clone(), name: name.clone(), ev, wide: INNER }) }
-        v.on_key(.Right, ui.Mods {}, .Nudge { who: who.clone(), name: name.clone(), by: 1.0 })
-        v.on_key(.Left, ui.Mods {}, .Nudge { who: who.clone(), name: name.clone(), by: -1.0 })
-        v.on_key(.Right, ui.Mods { shift: true }, .Nudge { who: who.clone(), name: name.clone(), by: 10.0 })
-        v.on_key(.Left, ui.Mods { shift: true }, .Nudge { who: who.clone(), name: name.clone(), by: -10.0 })
-        v.on_key(.Backspace, ui.Mods {}, .Usual { who: who.clone(), name: name.clone() })
-        v.row("face", ui.Box { w: .Fill, h: .Fill, align: .Center, pad: ui.Insets { left: 9.0, right: 6.0 } }) { mut v =>
-            v.decorative()
-            say(mut v, "l", label, 12.0, TEXT, ui.FACE_REGULAR)
-        }
-        // The number can be typed as well.
-        v.stack("at", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: INNER - 92.0, top: 2.0 } }) { mut v =>
-            v.row("num", ui.Box { w: .Fixed { pt: 90.0 }, h: .Fixed { pt: 23.0 }, align: .Center, gap: 1.0 }) { mut v =>
-                typed(mut v, u, "x", "$label, to type", short(x), 60.0, who, name, 12.0, true)
-                say(mut v, "u", unit, 11.0, QUIET, ui.FACE_REGULAR)
-            }
-        }
-    }
-}
-
-priv const COLORS: [u32; 8] = [0xffffff, 0xff4d2e, 0xffd23e, 0x33dd88, 0x2ec4ff, 0x5b6cff, 0xd15bff, 0x101216]
-
-/// Something that a script lets people set.
-priv fn control(mut v: ui.View<Msg>, u: Ui, c: Clip, q: Control, nth: u64) {
-    v.col_at("control", nth, ui.Box { w: .Fill, h: .Hug, gap: 5.0 }) { mut v =>
-        let name: str = "= ${q.name}"
-        if q.kind == 0u32 { knob(mut v, u, c.id, name, q.name, "") }
-        else if q.kind == 3u32 { let on = u.words_of(c.id, q.name); tick(mut v, "t", q.name, on == "1" || on == "true", .Flip { who: c.id.clone(), name: name.clone() }) }
-        else if q.kind == 2u32 {
-            say(mut v, "l", q.name, 12.0, QUIET, ui.FACE_REGULAR)
-            entry(mut v, "f", q.name, u.words_of(c.id, q.name), INNER, c.id, name)
-        } else {
-            let now = u.words_of(c.id, q.name)
-            v.row("line", ui.Box { w: .Fill, h: .Fixed { pt: 28.0 }, align: .Center, gap: 8.0 }) { mut v =>
-                v.rect("swatch", ui.Box { w: .Fixed { pt: 28.0 }, h: .Fixed { pt: 28.0 }, style: v.style(ui.Style { bg: .Some(hue(unhex(now))), radius: 6.0, border_w: 1.0, border: .Some(faint(0xffffff, 0.25)) }) })
-                say(mut v, "l", q.name, 12.0, TEXT, ui.FACE_REGULAR)
-                gap(mut v, "g")
-                entry(mut v, "hex", "${q.name}, as a number like #ff4d2e", now, 92.0, c.id, name)
-            }
-            v.row("some", ui.Box { w: .Fill, h: .Hug, gap: 5.0 }) { mut v =>
-                for k in 0..COLORS.len() {
-                    let st = v.style(ui.Style { font: ui.Font.sized(0.0, 0u8), radius: 5.0, bg: .Some(hue(COLORS[k])), hover_opacity: .Some(0.8), border_w: 1.0, border: .Some(faint(0xffffff, 0.22)) })
-                    v.button_box("c$k", "${q.name} ${hex(COLORS[k])}", .Fixed { pt: 29.0 }, .Fixed { pt: 22.0 }, st, .Write { who: c.id.clone(), name: name.clone(), text: hex(COLORS[k]) })
-                }
-            }
-        }
-    }
-}
-
-priv fn effects(mut v: ui.View<Msg>, u: Ui, who: str, all: [Effect], sound: bool, picture: bool) {
-    title(mut v, "et", if sound && !picture { "Sound effects" } else { "Effects" })
-    for i in 0..all.len() {
-        let .Some(k) = effect_kind(all[i].kind) else { continue }
-        v.col_at("fx", i, ui.Box { w: .Fill, h: .Hug, gap: 5.0, pad: ui.Insets { bottom: 5.0 } }) { mut v =>
-            v.row("top", ui.Box { w: .Fill, h: .Fixed { pt: 28.0 }, align: .Center, gap: 2.0 }) { mut v =>
-                say(mut v, "t", k.title, 12.5, if all[i].on { TEXT } else { QUIET }, ui.FACE_MEDIUM)
-                gap(mut v, "g")
-                mark(mut v, "on", if all[i].on { "Turn ${k.title} off" } else { "Turn ${k.title} on" }, "power", !all[i].on, .Flip { who: who.clone(), name: "fx $i on" })
-                mark(mut v, "x", "Remove ${k.title}", "xmark", false, .DropEffect { who: who.clone(), n: i })
-            }
-            if all[i].on { for n in k.knobs { knob(mut v, u, who, "fx $i ${n.name}", spoken(n.name), n.unit) } }
-        }
-    }
-    press(mut v, "add", "Add an effect", if u.adding { "chevron.up" } else { "plus" }, "Add effect", u.adding, .Effects)
-    if u.adding {
-        for k in effect_kinds() {
-            if (k.does is .Sound && !sound) || (k.does is .Picture && !picture) { continue }
-            v.stack(k.kind, ui.Box { w: .Fill, h: .Fixed { pt: 42.0 } }) { mut v =>
-                let st = v.style(ui.Style { font: ui.Font.sized(0.0, 0u8), radius: 7.0, bg: .Some(hue(RAISED)), hover_bg: .Some(hue(0x2c3239)) })
-                v.button_box("go", "${k.title}: ${k.about}", .Fill, .Fill, st, .AddEffect { who: who.clone(), kind: k.kind.clone() })
-                v.col("face", ui.Box { w: .Fill, h: .Fill, justify: .Center, gap: 1.0, pad: ui.Insets.xy(10.0, 0.0) }) { mut v =>
-                    v.decorative()
-                    say(mut v, "t", k.title, 12.5, TEXT, ui.FACE_MEDIUM)
-                    say(mut v, "a", k.about, 11.0, QUIET, ui.FACE_REGULAR)
-                }
-            }
-        }
-    }
-}
-
-/// `low_hz` as somebody would say it.
-priv fn spoken(name: str) -> str {
-    let s = name.replace("_hz", " at").replace("_", " ")
-    if s == "hz" { return "At" }
-    if s == "ms" { return "Every" }
-    if s == "lufs" { return "Loudness" }
-    let first = s.byte(0)
-    let b = std.bytes.Bytes.with_capacity(s.len())
-    b.push_byte(if first >= 'a' && first <= 'z' { first - 32u8 } else { first })
-    b.push_str(s[1..s.len()])
-    b.to_str() ?? s.clone()
-}

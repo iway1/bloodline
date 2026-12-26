@@ -30,4 +30,4 @@ for bin in "$HOME/.local/bin" /opt/homebrew/bin; do
     ln -sf "$PWD/target/bloodline" "$bin/bloodline"; linked=1; break
 done
 [ -n "$linked" ] && echo "Ready. Try: bloodline example" || echo "Ready. Try: target/bloodline example"
-echo "Or open target/Bloodline.app, and drag it to the Dock if you like."
+echo "For the app in Applications, and the skill for your agents: ./install"
