@@ -10,7 +10,8 @@ A video editor for the Mac, in [Blood](https://blood-lang.org) 0.0.23, on top of
 - `tests/editor.py` tests the real editor, hidden and silent, in about 25 seconds. `tests/editor.py drag undo` runs only those. `tests/editor.py slow_film` is for 3D films. Every bug gets a test there.
 - Blood is new, so don't guess at its syntax: copy the style of what's here. `vendor/bloodshot/.toolchain/*/bin/blood guide` explains it.
 - [How it works](docs/how-it-works.md) says why it's built this way. Change it along with the code.
-- When a command, a control or a rule changes, change `HELP` in `app/cli.blood` and the skill too. An agent only knows what those say.
+- **Whenever the API surface or UI changes, update the [Bloodline skill](skills/bloodline/SKILL.md) in the same change.** Skydive reads it to learn what Bloodline can do. Keep commands, flags, JSON fields, script APIs, controls, shortcuts and behavior accurate. Check the examples against the editor.
+- When a command, a control or a rule changes, also update `HELP` in `app/cli.blood`.
 
 | | |
 |---|---|
