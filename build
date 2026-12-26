@@ -7,6 +7,8 @@ set -e
 cd "$(dirname "$0")"
 shot=$PWD/vendor/bloodshot
 [ -d "$shot/pkg/ui" ] || { echo "Run ./setup first: it fetches Bloodshot and Blood." >&2; exit 1; }
+# Left over from a film that was cut off in the middle.
+rm -f vendor/films/src/examples/flagship/bl_*.blood
 for d in app bl; do rsync -a --delete "$d/" "$shot/$d/"; done
 grep -q '"app",' "$shot/workspace.blood" || perl -pi -e 's/(\s*)"src",/$1"app",$1"bl",$1"src",/' "$shot/workspace.blood"
 mkdir -p target

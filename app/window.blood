@@ -16,8 +16,8 @@ priv fn hue(rgb: u32) -> ui.Color { ui.Color.from_rgb(rgb, 1.0) }
 priv fn faint(rgb: u32, a: f32) -> ui.Color { ui.Color.from_rgb(rgb, a) }
 
 /// What color a block has, by what's in it.
-pub fn tint(src: str) -> u32 { match kind_of(src) { .Script => 0xf0524c, .Video => 0x5b8def, .Picture => 0xe0ae57, .Sound => 0x4fc08d, .Unknown => 0x9a9fa6 } }
-priv fn symbol(src: str) -> str { match kind_of(src) { .Script => "curlybraces", .Video => "film", .Picture => "photo", .Sound => "waveform", .Unknown => "questionmark" } }
+pub fn tint(src: str) -> u32 { match kind_of(src) { .Script => 0xf0524c, .Film => 0xd77bff, .Video => 0x5b8def, .Picture => 0xe0ae57, .Sound => 0x4fc08d, .Unknown => 0x9a9fa6 } }
+priv fn symbol(src: str) -> str { match kind_of(src) { .Script => "curlybraces", .Film => "cube", .Video => "film", .Picture => "photo", .Sound => "waveform", .Unknown => "questionmark" } }
 
 priv fn say(mut v: ui.View<Msg>, key: str, words: str, size: f32, color: u32, face: u8) {
     let st = v.style(ui.Style { font: ui.Font.sized(size, face), color: .Some(hue(color)) })
@@ -335,7 +335,7 @@ priv fn block(mut v: ui.View<Msg>, u: Ui, c: Clip) {
                 font: ui.Font.sized(0.0, 0u8), radius: 7.0, border_w: if on || wrong { 2.0 } else { 1.0 }, border: .Some(faint(edge, if on || wrong { 1.0 } else { 0.55 }))
                 bg: .Some(if wrong { faint(if tall > 40.0 && wide > 60.0 { 0x5a1518 } else { 0xd03030 }, if tall > 40.0 && wide > 60.0 { 1.0 } else { 0.28 }) } else { faint(0xffffff, 0.0) }), hover_bg: .Some(if wrong { faint(0x6b1b1f, 1.0) } else { faint(0xffffff, 0.06) }), pressed_bg: .Some(faint(0xffffff, 0.08))
             })
-            let what = match kind_of(c.src) { .Script => "script", .Video => "video", .Picture => "picture", .Sound => "sound", .Unknown => "file" }
+            let what = match kind_of(c.src) { .Script => "script", .Film => "3D film", .Video => "video", .Picture => "picture", .Sound => "sound", .Unknown => "file" }
             let label: str = "${c.id}, $what on ${c.track}, from ${short(c.start)} to ${short(c.start + c.length)} seconds"
             if wrong { label.push(", $said") }
             v.button_box("go", label, .Fill, .Fill, st, .Choose { id: c.id.clone() })
@@ -346,9 +346,11 @@ priv fn block(mut v: ui.View<Msg>, u: Ui, c: Clip) {
                     v.decorative()
                     v.system_symbol("s", if wrong { "exclamationmark.triangle.fill" } else { symbol(c.src) }, 13.0, 10.0, ui.FACE_BOLD, ui.IconTint.Color { color: hue(if wrong { 0xffffff } else { tint(c.src) }) })
                     say(mut v, "id", c.id, 11.5, 0xffffff, ui.FACE_MEDIUM)
-                    if state is .Building | .Waiting { say(mut v, "w", "compiling", 10.5, 0xffd23e, ui.FACE_REGULAR) }
+                    let note = note_of(u, c.src)
+                    if note.len() > 0 { say(mut v, "w", note, 10.5, 0xffd23e, ui.FACE_REGULAR) }
+                    else if state is .Building | .Waiting { say(mut v, "w", "compiling", 10.5, 0xffd23e, ui.FACE_REGULAR) }
                     else if u.flashes.lookup(c.id) is .Some(f) {
-                        if f.code && !wrong && u.now - f.ns < 2500000000 { say(mut v, "ms", "reloaded in ${ms_of(u, c.src)} ms", 10.5, 0xffffff, ui.FACE_MEDIUM) }
+                        if f.code && !wrong && u.now - f.ns < 2500000000 { say(mut v, "ms", if is_script(c.src) { "reloaded in ${ms_of(u, c.src)} ms" } else { "new version" }, 10.5, 0xffffff, ui.FACE_MEDIUM) }
                     }
                 }
             }
@@ -371,6 +373,8 @@ priv fn block(mut v: ui.View<Msg>, u: Ui, c: Clip) {
 /// How long a block flashes, in seconds.
 pub const FLASH: f64 = 0.9
 
+/// How far a film is: `draft 40%`.
+priv fn note_of(u: Ui, src: str) -> str { for s in u.scripts { if s.src == src { return s.note.clone() } }; "" }
 priv fn ms_of(u: Ui, src: str) -> u64 { for s in u.scripts { if s.src == src { return s.took_ms } }; 0 }
 
 // ── The panel ────────────────────────────────────────────────────────────────────────────────
@@ -431,12 +435,12 @@ priv fn clip_panel(mut v: ui.View<Msg>, u: Ui, c: Clip) {
     knob(mut v, u, c.id, "speed", "Speed", "×")
     knob(mut v, u, c.id, "fade_in", "Fade in", "s")
     knob(mut v, u, c.id, "fade_out", "Fade out", "s")
-    if sound || kind_of(c.src) is .Video {
+    if sound || kind_of(c.src) is .Video | .Film {
         title(mut v, "st", "Sound")
         knob(mut v, u, c.id, "volume", "Volume", "dB")
         tick(mut v, "muted", "Muted", c.muted, .Flip { who: c.id.clone(), name: "muted" })
     }
-    effects(mut v, u, c.id, c.effects.view_of(), sound || kind_of(c.src) is .Video, !sound)
+    effects(mut v, u, c.id, c.effects.view_of(), sound || kind_of(c.src) is .Video | .Film, !sound)
 }
 
 priv fn track_panel(mut v: ui.View<Msg>, u: Ui, t: Track) {

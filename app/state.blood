@@ -112,6 +112,8 @@ pub const GAP: f32 = 5.0
 
 pub fn Ui.tell(mut u: Ui, said: str, bad: bool) { u.said = said.clone(); u.said_ns = u.now; u.bad = bad }
 
+pub fn Ui.is_wrong(u: Ui, src: str) -> bool { for s in u.scripts { if s.src == src { return s.state is .Wrong } }; false }
+
 /// Does what `f` does, and tells about it if it can't be done.
 priv fn Ui.done(mut u: Ui, oops: Option<str>) { if oops is .Some(why) { u.tell(why, true) } }
 

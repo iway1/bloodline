@@ -19,7 +19,7 @@ priv fn create(path: str) -> str needs { Mac, std.sys.Fs } fails { Oops } {
     std.sys.Fs.make_dir_all(path) catch { _ => fail oops("Can't make the folder $path.") }
     let dir = real_of(path) ?? path.clone()
     let u = Ui { dir: dir.clone(), name: file_name(dir), now: 1 }
-    let src = u.write_script("title", "")?
+    let src = u.write_script("title", "", false)?
     let _ = u.e.add(src, "", 0.0, 4.0, "title", 1)?
     u.save()?
     // So that agents who are asked to work in this folder know what it is.
@@ -39,6 +39,13 @@ This folder is a video. `project.json` is its timeline, `clips/` has the blocks 
 - Look at what you made: `bloodline still look.png --at 2.5` writes a frame that you can open.
 - Somebody may be watching and editing in the open editor. Run `bloodline state` before you move things, and don't undo what isn't yours.
 "##
+
+/// Was this double-clicked, and not typed?
+priv fn in_app() -> bool needs { Mac } {
+    let room: Vec<u8> = Vec.filled<u8>(4096, 0u8)
+    let n = Mac.self_path(mut room)
+    (std.text.from_utf8_slice(room[0..n]) ?? "").contains(".app/Contents/MacOS/")
+}
 
 /// Which project an app opens that was double-clicked: the one from last time, or whichever folder somebody picks.
 priv fn last_or_picked() -> str needs { Mac, std.sys.Fs, std.sys.Env } fails { Oops } {
@@ -67,8 +74,7 @@ priv fn run(args: [str], here: str) -> (bool, str) needs { std.sys.Fs, std.sys.C
     // A folder, or nothing: open the editor.
     if verb.len() == 0 || verb == "open" || Mac.stamp("${if verb.starts_with("/") { verb.clone() } else { "$here/$verb" }}/project.json") != 0i64 {
         let named = if verb == "open" { w.at(1) } else if verb.len() > 0 { verb.clone() } else { w.option("project") }
-        // An app that was double-clicked begins in the root folder.
-        let dir = if named.len() == 0 && here == "/" { last_or_picked()? } else { find_project(named, here)? }
+        let dir = if named.len() == 0 && in_app() { last_or_picked()? } else { find_project(named, here)? }
         if dir.len() == 0 { return (true, "") }
         let home = home_of(dir)
         std.sys.Fs.make_dir_all(home.work) catch { _ => () }
@@ -96,22 +102,22 @@ priv fn run(args: [str], here: str) -> (bool, str) needs { std.sys.Fs, std.sys.C
     let u = load(home, std.sys.Clock.now())?
     let w2 = words_of(sent)
     if verb == "check" || verb == "still" || verb == "state" {
-        let d = Desk.open(home.dir, u.e.p, "${home.work}/side", home.root)?
+        let d = Desk.open(home.dir, u.e.p, "${home.work}/side", "${home.work}/films", home.root)?
         defer d.close()
         d.meet(mut u.e)
-        settle(mut d, mut u)
+        settle(mut d, mut u, false)
         if verb == "state" { return (true, u.state(w2.option("json").len() > 0)) }
         if verb == "still" { return (true, still(mut d, u, w2, home)?) }
         d.prove(u.e.p)
-        u.scripts = d.s.all.clone()
+        u.scripts = d.states()
         return u.mistakes()
     }
     for x in ["seek", "play", "pause", "select", "shot", "close", "undo", "redo"] { if verb == x { fail oops("${home.name} isn't open in the editor. Open it with: bloodline open ${home.dir}") } }
     if verb == "set" && u.names_a_control(w2) {
         // Only the script itself knows which controls it has.
-        let d = Desk.open(home.dir, u.e.p, "${home.work}/side", home.root)?
+        let d = Desk.open(home.dir, u.e.p, "${home.work}/side", "${home.work}/films", home.root)?
         defer d.close()
-        settle(mut d, mut u)
+        settle(mut d, mut u, false)
         d.prove(u.e.p)
         d.meet(mut u.e)
     }
@@ -123,14 +129,14 @@ priv fn run(args: [str], here: str) -> (bool, str) needs { std.sys.Fs, std.sys.C
 pub fn main() -> u8 {
     provide { std.sys.Host, ui.WindowHost, bloodshot.Host, Mac } {
         let args = std.os.args()
-        let here = std.sys.Env.var("PWD") ?? "/"
+        let here = real_of(".") ?? std.sys.Env.var("PWD") ?? "/"
         try {
             let (good, said) = run(args, here)?
             if said.len() > 0 { if good { std.sys.Stdio.write_out(std.bytes.of_str("$said\n")) catch { _ => () } } else { std.sys.Stdio.eprintln(said) } }
             if good { 0u8 } else { 1u8 }
         } catch {
-            Oops { said } => { std.sys.Stdio.eprintln(said); 1u8 }
-            bloodshot.Error { detail, .. } => { std.sys.Stdio.eprintln(detail); 1u8 }
+            Oops { said } => { std.sys.Stdio.eprintln(said); if in_app() { Mac.tell(said) }; 1u8 }
+            bloodshot.Error { detail, .. } => { std.sys.Stdio.eprintln(detail); if in_app() { Mac.tell(detail) }; 1u8 }
         }
     }
 }

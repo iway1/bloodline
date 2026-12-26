@@ -10,6 +10,7 @@
 #else
 #include <dlfcn.h>
 #endif
+#include <signal.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -52,7 +53,15 @@ static void load(Slot *s, const char *path) {
     s->draw = draw; put(0, 0);
 }
 
+// A script that runs out of stack or reads where it shouldn't ends this process. The editor notices. Without
+// this, macOS would write a crash report each time, and scripts that are being written crash often.
+static void gone(int which) { (void)which; _exit(70); }
+
 int main(void) {
+    static uint8_t room[1 << 16];
+    sigaltstack(&(stack_t){.ss_sp = room, .ss_size = sizeof room}, NULL);
+    struct sigaction on = {.sa_handler = gone, .sa_flags = SA_ONSTACK}; sigemptyset(&on.sa_mask);
+    for (int i = 0; i < 6; i++) sigaction((int[]){SIGSEGV, SIGBUS, SIGILL, SIGTRAP, SIGFPE, SIGABRT}[i], &on, NULL);
     for (;;) {
         uint32_t head[2], slot; get(head, 8);
         if (head[1] < 4 || head[1] >= sizeof in) return 1;

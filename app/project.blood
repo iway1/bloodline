@@ -88,11 +88,14 @@ pub fn Project.track(p: Project, id: str) -> Option<u64> {
 
 /// `wish`, or `wish-2` and so on if there's one already.
 pub fn Project.free_id(p: Project, wish: str) -> str {
-    if !p.clip(wish).is_some() { return wish.clone() }
+    if !p.taken(wish) { return wish.clone() }
     let n: u64 = 2
-    while p.clip("$wish-$n").is_some() { n += 1 }
+    while p.taken("$wish-$n") { n += 1 }
     "$wish-$n"
 }
+
+/// Commands name clips, tracks and the video in the same way, so no two of them can have one name.
+priv fn Project.taken(p: Project, id: str) -> bool { id == "video" || p.clip(id).is_some() || p.track(id).is_some() }
 
 /// Is that stretch of the track empty? `except` doesn't count.
 pub fn Project.room(p: Project, track: str, start: f64, length: f64, except: str) -> bool {
@@ -105,20 +108,22 @@ pub fn Project.room(p: Project, track: str, start: f64, length: f64, except: str
 /// The track with this name, or a new one in front or behind if it's `+` or `-`.
 pub fn Project.add_track(mut p: Project, front: bool) -> str {
     let n: u64 = 1
-    while p.track("T$n").is_some() { n += 1 }
+    while p.taken("T$n") { n += 1 }
     let id: str = "T$n"
     let t = Track { id: id.clone() }
     if front { try { p.tracks.insert(0, move t)? } catch { _ => () } } else { p.tracks.push(move t) }
     id
 }
 
-pub enum Kind { Script, Video, Picture, Sound, Unknown }
+pub enum Kind { Script, Film, Video, Picture, Sound, Unknown }
 
+pub fn is_script(src: str) -> bool { kind_of(src) is .Script }
+/// Films are whole Bloodshot programs, and lie in `films/`. See `films.blood`.
 pub fn kind_of(src: str) -> Kind {
     let dot = src.len()
     while dot > 0 && src.byte(dot - 1) != '.' { dot -= 1 }
     let end = lower(src[dot..src.len()])
-    if end == "blood" { return .Script }
+    if end == "blood" { return if src.starts_with("films/") { .Film } else { .Script } }
     for e in ["mp4", "mov", "m4v"] { if end == e { return .Video } }
     for e in ["png", "jpg", "jpeg", "webp", "heic", "gif", "tiff"] { if end == e { return .Picture } }
     for e in ["wav", "mp3", "m4a", "aac", "aif", "aiff", "flac", "caf"] { if end == e { return .Sound } }
@@ -168,11 +173,13 @@ pub fn Project.check(p: Project) fails { Oops } {
     if !(p.fps == 24u32 || p.fps == 25u32 || p.fps == 30u32 || p.fps == 50u32 || p.fps == 60u32) { fail oops("fps has to be 24, 25, 30, 50 or 60.") }
     for i in 0..p.tracks.len() {
         for j in 0..i { if p.tracks[i].id == p.tracks[j].id { fail oops("Two tracks are called ${p.tracks[i].id}.") } }
+        if p.tracks[i].id == "video" { fail oops("A track can't be called video: that's what commands call the whole video.") }
         for e in p.tracks[i].effects { e.check()? }
     }
     for i in 0..p.clips.len() {
         let c = p.clips[i]
         for j in 0..i { if c.id == p.clips[j].id { fail oops("Two clips are called ${c.id}.") } }
+        if p.track(c.id).is_some() { fail oops("A clip and a track are both called ${c.id}. Give one of them another name.") }
         if !p.track(c.track).is_some() { fail oops("${c.id} is on track ${c.track}, which doesn't exist.") }
         if !(c.start >= 0.0 && c.start < 86400.0) { fail oops("${c.id} has to start at 0 or later.") }
         if !(c.length >= 0.01 && c.length < 86400.0) { fail oops("${c.id} has to be longer than 0.") }

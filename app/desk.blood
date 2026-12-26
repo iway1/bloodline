@@ -5,6 +5,7 @@ pub linear struct Desk {
     dir: str
     s: Scripts
     lib: Library
+    f: Films
     scene: bloodshot.Scene<Frame>
     reader: bloodshot.SceneReader
     /// The last frame, as BGRA.
@@ -18,23 +19,25 @@ pub linear struct Desk {
     tile: Vec<u8>
 }
 
-pub fn Desk.open(dir: str, p: Project, work: str, home: str) -> Desk needs { std.sys.Fs, Mac, bloodshot.Host, ui.WindowHost } fails { bloodshot.Error } {
+pub fn Desk.open(dir: str, p: Project, work: str, movies: str, home: str) -> Desk needs { std.sys.Fs, Mac, bloodshot.Host, ui.WindowHost } fails { bloodshot.Error } {
     let s = Scripts.open(dir, work, home)
     let lib = Library.open(dir)
     errdefer { lib.close() }
-    for c in p.clips { if c.src.ends_with(".blood") { let _ = s.find(c.src) } else { let _ = lib.find(c.src) } }
+    let f = Films { dir: dir.clone(), work: movies.clone(), home: home.clone(), buf: Vec.filled<u8>(400000, 0u8) }
+    for c in p.clips { if is_script(c.src) { let _ = s.find(c.src) } else { let _ = lib.find(c.src) } }
     let scene = scene_of(p, lib.pictures())
     lib.stale = false
     let reader = bloodshot.SceneReader.open(scene, scene.spec)?
     let bytes = scene.spec.frame_bytes()
     Desk {
-        dir: dir.clone(), s: move s, lib: move lib, scene: move scene, reader: move reader, px: Vec.filled<u8>(bytes, 0u8)
+        dir: dir.clone(), s: move s, lib: move lib, f: move f, scene: move scene, reader: move reader, px: Vec.filled<u8>(bytes, 0u8)
         films: Map.new<str, Film>(), shows: Map.new<str, str>(), ready: Map.new<str, u64>(), tile: []
     }
 }
 
 pub fn Desk.close(move d: Desk) needs { Mac, bloodshot.Host, ui.WindowHost } {
     let Desk { s, lib, reader, .. } = move d
+    Mac.job_stop(2u32)
     s.stop()
     lib.close()
     reader.close()
@@ -43,15 +46,44 @@ pub fn Desk.close(move d: Desk) needs { Mac, bloodshot.Host, ui.WindowHost } {
 /// Opens what the project uses and tells the project how long its files are. Goes after every change.
 pub fn Desk.meet(mut d: Desk, mut e: Edit) needs { Mac, bloodshot.Host } {
     for c in e.p.clips {
-        if c.src.ends_with(".blood") {
+        if is_script(c.src) {
             let i = d.s.find(c.src)
             if d.s.all[i].controls.len() > 0 { e.controls.insert(c.src.clone(), d.s.all[i].controls.clone()) }
         } else {
+            if kind_of(c.src) is .Film { let _ = d.f.find(c.src) }
             let k = d.lib.find(c.src) - 1
             if d.lib.files[k].long > 0.0 { e.longs.insert(c.src.clone(), d.lib.files[k].long) }
         }
     }
 }
+
+/// Goes on with whatever is compiled, rendered or read. True if something changed that the window shows.
+pub fn Desk.tick(mut d: Desk, mut e: Edit) -> bool needs { std.sys.Fs, std.sys.Clock, Mac, bloodshot.Host } {
+    let news = d.s.tick()
+    if d.f.tick(e.p) {
+        news = true
+        for x in d.f.all { d.lib.movies.insert(x.src.clone(), x.library.clone()) }
+        // Right away, so that the picture is new when the block says so.
+        if d.lib.fresh() { d.meet(mut e) }
+    }
+    // Nobody knows how long a film is before it's there. A block that turns out to be longer ends with it.
+    for i in 0..e.p.clips.len() {
+        let c = e.p.clips[i].clone()
+        if !(kind_of(c.src) is .Film) { continue }
+        if e.longs.lookup(c.src) is .Some(long) {
+            let most = e.p.frame_at((long - c.from) / c.speed)
+            if most >= 0.05 && c.length > most + 0.02 { e.p.clips[i].length = most; e.rev += 1; news = true }
+        }
+    }
+    news
+}
+
+/// Scripts and films together: how each of them is doing.
+pub fn Desk.states(d: Desk) -> Vec<Script> { let all = d.s.all.clone(); for x in d.f.all { all.push(x.clone()) }; all }
+/// Goes up whenever one of them changes.
+pub fn Desk.turn(d: Desk) -> u64 { d.s.turn + d.f.turn }
+pub fn Desk.settled(d: Desk) -> bool { d.s.settled() && d.f.settled() }
+pub fn Desk.stale(d: Desk) -> bool needs { Mac } { d.s.stale() || d.f.stale() }
 
 /// Pictures lie on the graphics card where Bloodshot put them when it opened. New ones, or another size, need it to open again.
 priv fn Desk.settle(mut d: Desk, p: Project) needs { bloodshot.Host, ui.WindowHost } fails { bloodshot.Error } {
@@ -93,7 +125,7 @@ priv fn Desk.look(mut d: Desk, p: Project, c: Clip, t: f64) -> Look needs { Mac,
     let l = Look { x: c.x.to_f32(), y: c.y.to_f32(), scale: c.scale.to_f32(), turn: c.turn.to_f32(), opacity: (c.opacity * fade(c, t)).to_f32() }
     for e in c.effects { if e.on && !e.is_sound() { l.effects.push(e.clone()) } }
     let at = c.from + t * c.speed
-    if c.src.ends_with(".blood") {
+    if is_script(c.src) {
         let i = d.s.find(c.src)
         let long = if c.whole > 0.0 { c.whole } else { c.from + c.length * c.speed }
         d.s.draw(i, at, long, p.width.to_f32(), p.height.to_f32(), c.controls, mut l)
@@ -114,7 +146,7 @@ priv fn Desk.look(mut d: Desk, p: Project, c: Clip, t: f64) -> Look needs { Mac,
 /// Some mistakes only show when a script runs. So this draws a few moments of every one.
 pub fn Desk.prove(mut d: Desk, p: Project) needs { Mac, bloodshot.Host } {
     for c in p.clips {
-        if !c.src.ends_with(".blood") { continue }
+        if !is_script(c.src) { continue }
         for k in [0.0f64, 0.25, 0.5, 0.75, 1.0] {
             let l = d.look(p, c, std.num.max<f64>(c.length * k - 1.0 / p.fps.to_f64(), 0.0))
             if l.shapes.len() == 0 && d.s.all[d.s.find(c.src)].state is .Wrong { break }
@@ -127,7 +159,7 @@ pub fn Desk.prove(mut d: Desk, p: Project) needs { Mac, bloodshot.Host } {
 /// Draws one more small picture for the timeline, if one is missing. True if there's a new one to show.
 pub fn Desk.film(mut d: Desk, p: Project) -> bool needs { Mac, bloodshot.Host, ui.WindowHost } {
     for c in p.clips {
-        if !c.src.ends_with(".blood") { continue }
+        if !is_script(c.src) { continue }
         let i = d.s.find(c.src)
         if !d.s.all[i].runs { continue }
         let now: str = "${d.s.all[i].library} ${short(c.length)} ${short(c.from)} ${short(c.speed)} ${short(c.whole)} ${p.width}x${p.height}"
@@ -202,7 +234,7 @@ pub fn paint_board(mut b: Board, u: Ui, d: Desk, scale: f64) {
         if p.x > b.w.to_f64() || p.x + p.w < 0.0 { continue }
         b.block(p)
         let name = (20.0 * scale).to_u64()
-        if c.src.ends_with(".blood") {
+        if is_script(c.src) {
             if d.films.get_view(c.id) is .Some(f) { b.film(p, f, 0.0, 1.0) }
             b.shade(p, name * 3 / 2)
         } else if d.lib.get(c.src) is .Some(i) {

@@ -12,7 +12,7 @@ pub fn words_of(args: [str]) -> Words {
         if args[i].starts_with("--") && args[i].len() > 2 {
             let name = args[i][2..args[i].len()].clone()
             if seek(name, "=", 0) is .Some(k) { w.named.insert(name[0..k].clone(), name[k + 1..name.len()].clone()) }
-            else if name == "json" || name == "close" { w.named.insert(move name, "yes") }
+            else if name == "json" || name == "close" || name == "film" { w.named.insert(move name, "yes") }
             else if i + 1 < args.len() { w.named.insert(move name, args[i + 1].clone()); i += 1 }
             else { w.named.insert(move name, "") }
         } else { w.all.push(args[i].clone()) }
@@ -37,10 +37,10 @@ pub fn Ui.command(mut u: Ui, w: Words) -> str needs { Mac, std.sys.Fs } fails { 
     if verb == "add" || verb == "new" || verb == "script" {
         let src: str = ""
         if verb == "add" { src = u.bring(w.need(1, "a file")?)? }
-        else { src = u.write_script(if w.all.len() > 1 { w.at(1) } else { "scene" }, w.option("from"))? }
+        else { src = u.write_script(if w.all.len() > 1 { w.at(1) } else { "scene" }, w.option("from"), w.option("film").len() > 0)? }
         let k = kind_of(src)
         if k is .Unknown { fail oops("$src isn't something a video can show or play. It takes .blood, mp4, mov, png, jpg, webp, heic, wav, mp3, m4a, aiff and flac.") }
-        if !(k is .Script | .Picture) && !u.e.longs.contains(src) { let long = (Mac.media("${u.dir}/$src") & 0xffffffffffi64).to_f64() / 1000.0; if long > 0.0 { u.e.longs.insert(src.clone(), long) } }
+        if !(k is .Script | .Film | .Picture) && !u.e.longs.contains(src) { let long = (Mac.media("${u.dir}/$src") & 0xffffffffffi64).to_f64() / 1000.0; if long > 0.0 { u.e.longs.insert(src.clone(), long) } }
         let start = if at.len() > 0 { read_time(at, u.at, fps)? } else { u.at }
         let length = if w.option("length").len() > 0 { read_time(w.option("length"), 0.0, fps)? } else { 0.0 }
         let id = u.e.add(src, track, start, length, w.option("id"), u.now)?
@@ -132,7 +132,7 @@ pub fn Ui.command(mut u: Ui, w: Words) -> str needs { Mac, std.sys.Fs } fails { 
 /// Is this about something that only the clip's script can know?
 pub fn Ui.names_a_control(u: Ui, w: Words) -> bool {
     let .Some(i) = u.e.p.clip(w.at(1)) else { return false }
-    if !u.e.p.clips[i].src.ends_with(".blood") { return false }
+    if !is_script(u.e.p.clips[i].src) { return false }
     for k in 2..w.all.len() {
         let own = false
         for name in ["start", "length", "from", "speed", "x", "y", "scale", "turn", "opacity", "fade_in", "fade_out", "volume", "muted", "id", "src", "track"] { if w.all[k].starts_with("$name=") { own = true } }
@@ -180,7 +180,7 @@ pub fn Ui.bring(u: Ui, path: str) -> str needs { Mac, std.sys.Fs } fails { Oops 
     if n == 0 { fail oops("There's no file $path. Give its whole path, or its path in the project.") }
     let real = std.text.from_utf8_slice(room[0..n]) catch { _ => fail oops("$path has a name that isn't text.") }
     if real.starts_with("${u.dir}/") { return real[u.dir.len() + 1..real.len()].clone() }
-    let folder = if real.ends_with(".blood") { "clips" } else { "media" }
+    let folder = if !real.ends_with(".blood") { "media" } else if (read_text(real) ?? "").contains("bloodshot.FilmHost") { "films" } else { "clips" }
     let name = file_name(real)
     let to: str = "$folder/$name"
     let k: u64 = 2
@@ -200,22 +200,89 @@ priv fn same_size(a: str, b: str) -> bool needs { std.sys.Fs } {
 }
 
 /// Writes a new script into `clips/`, and answers its path. `from` is another clip whose script it starts as.
-pub fn Ui.write_script(u: Ui, wish: str, from: str) -> str needs { Mac, std.sys.Fs } fails { Oops } {
+/// `film`: in `films/`, for all that Bloodshot can do.
+pub fn Ui.write_script(u: Ui, wish: str, from: str, film: bool) -> str needs { Mac, std.sys.Fs } fails { Oops } {
     let name = if wish.ends_with(".blood") { stem(wish) } else { wish.clone() }
     for i in 0..name.len() { let c = name.byte(i); if !((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '-') { fail oops("A script's name has letters, digits, - and _ only, not \"$wish\".") } }
     if name.len() == 0 { fail oops("The script needs a name.") }
-    let to: str = "clips/$name.blood"
+    let folder = if film { "films" } else { "clips" }
+    let to: str = "$folder/$name.blood"
     let k: u64 = 2
-    while Mac.stamp("${u.dir}/$to") != 0i64 { to = "clips/$name-$k.blood"; k += 1 }
-    let code = START.replace("scene", stem(to))
+    while Mac.stamp("${u.dir}/$to") != 0i64 { to = "$folder/$name-$k.blood"; k += 1 }
+    let code = if film { FILM.replace("bloodshot.scene\n", "bloodshot.${stem(to).replace("-", "_")}\n").replace("title: \"scene\"", "title: \"${stem(to)}\"") } else { START.replace("scene", stem(to)) }
     if from.len() > 0 {
         let .Some(i) = u.e.p.clip(from) else { fail oops("There's no clip called $from.") }
-        if !u.e.p.clips[i].src.ends_with(".blood") { fail oops("$from isn't a script.") }
+        if !is_script(u.e.p.clips[i].src) { fail oops("$from isn't a script.") }
         code = std.sys.Fs.read_text("${u.dir}/${u.e.p.clips[i].src}") catch { _ => fail oops("${u.e.p.clips[i].src} can't be read.") }
     }
-    try { std.sys.Fs.make_dir_all("${u.dir}/clips")?; std.sys.Fs.write_atomic("${u.dir}/$to", std.bytes.of_str(code))? } catch { std.sys.IoError { .. } => fail oops("Can't write to ${u.dir}/clips.") }
+    try { std.sys.Fs.make_dir_all("${u.dir}/$folder")?; std.sys.Fs.write_atomic("${u.dir}/$to", std.bytes.of_str(code))? } catch { std.sys.IoError { .. } => fail oops("Can't write to ${u.dir}/$folder.") }
     to
 }
+
+/// What a new 3D film begins as.
+pub const FILM: str = r#"/// A film in 3D, made with all of Bloodshot. It takes minutes, not milliseconds: the block shows a draft first.
+namespace bloodshot.scene
+
+priv fn v(x: f32, y: f32, z: f32) -> bloodshot.V3 { bloodshot.v3(x, y, z) }
+
+/// The shapes. They're made once, before the first frame.
+@derive(Copy)
+priv struct Set { ball: bloodshot.MeshId, ring: bloodshot.MeshId, floor: bloodshot.MeshId, card: bloodshot.MeshId }
+
+/// The camera goes slowly around the middle.
+priv fn camera(t: f32) -> bloodshot.Camera3D {
+    let a = 0.5 + t * 0.22
+    let eye = v(5.4 * std.f32.sin(a), 2.3, 5.4 * std.f32.cos(a))
+    let aim = v(0.0, 0.75, 0.0)
+    bloodshot.Camera3D.photograph(eye, aim, aim.sub(eye).length(), 0.24, 0.49, 5.6)
+}
+
+impl bloodshot.Painter for Set {
+    fn draw(s: Set, sample: bloodshot.Sample, mut stage: bloodshot.Stage, mut v0: ui.View<bloodshot.PreviewMsg>) {
+        v0.stack("all", ui.Box { w: ui.Sizing.Fill, h: ui.Sizing.Fill }) { mut _v =>
+            let t = bloodshot.secs(sample.t_ns)
+            stage.scene3d.begin_shutter(camera(t), camera(t + stage.shutter_s), bloodshot.Trace3D {
+                // Rays for each pixel. More is cleaner and slower.
+                spp: 48u32, bounces: 5u32, sample_key: .Some(191u64), denoise_passes: 3u32
+                environment: v(0.032, 0.034, 0.045), exposure: 1.1
+            })
+            stage.scene3d.instance(s.floor, bloodshot.Transform3D {}, bloodshot.Material3D { albedo: v(0.03, 0.03, 0.045), roughness: 0.6 })
+            stage.scene3d.instance(s.ring, bloodshot.Transform3D.at(v(0.0, 0.05, 0.0)), bloodshot.Material3D { albedo: v(0.76, 0.39, 0.12), metallic: 1.0, roughness: 0.2 })
+            // Five drops that jump one after the other.
+            for i in 0..5u32 {
+                let a = i.to_f32() * 1.2566371
+                let up = std.f32.sin(t * 3.0 - i.to_f32() * 0.9)
+                let at = v(1.25 * std.f32.cos(a), 0.45 + 0.9 * up * up, 1.25 * std.f32.sin(a))
+                stage.scene3d.instance(s.ball, bloodshot.Transform3D.at(at), bloodshot.Material3D {
+                    albedo: v(0.62, 0.02, 0.03), roughness: 0.35, base_ior: 1.46, clearcoat: 1.0, coat_roughness: 0.06, coat_ior: 1.5
+                })
+            }
+            let (aim, up) = (v(0.0, 0.7, 0.0), v(0.0, 1.0, 0.0))
+            stage.scene3d.area_light(s.card, v(-2.9, 4.1, 2.4), aim, up, 2.9, 3.8, v(159.0, 140.0, 116.0))
+            stage.scene3d.area_light(s.card, v(3.1, 3.2, -1.6), aim, up, 0.8, 3.4, v(70.0, 95.0, 160.0))
+        }
+    }
+}
+
+priv fn film() -> bloodshot.Scene<Set> fails { bloodshot.Error } {
+    let g = bloodshot.Geometry3D {}
+    let s = Set {
+        ball: g.add(bloodshot.Mesh3D.sphere(0.42, 5)), ring: g.add(bloodshot.Mesh3D.ring(1.7, 1.85, 0.1, 0.03, 144))
+        floor: g.add(bloodshot.Mesh3D.cyclorama(30.0, 10.0, -8.0, 3.6, 12.0)), card: g.add(bloodshot.Mesh3D.panel())
+    }
+    let long = bloodshot.ms(3000)
+    let seq = bloodshot.Seq.new()
+    let _ = seq.beat("Begin")
+    seq.seek(long)
+    bloodshot.Scene<Set> { title: "scene", duration_ns: long, rig: move s, geometry: move g, spec: bloodshot.CanvasSpec.hd1080p60(), tl: seq.compile_timeline()?, audio: [] }
+}
+
+pub fn main() -> u8 {
+    provide { bloodshot.FilmHost } {
+        try { bloodshot.run_cli(film()?) } catch { e => { std.sys.Stdio.eprintln(e.detail); 1u8 } }
+    }
+}
+"#
 
 /// What a new script begins as.
 pub const START: str = r#"/// What this block shows. Save the file, and the editor shows the new version right away.
@@ -250,7 +317,7 @@ pub fn Ui.state(u: Ui, json: bool) -> str {
         let o: str = "{\n\"open\": ${u.open}, \"playhead\": ${short(u.at)}, \"playing\": ${u.playing}, \"selected\": ${std.json.encode<str>(u.pick)}, \"length\": ${short(u.e.p.long())},\n\"frames\": { \"shown\": ${u.shown}, \"missed\": ${u.missed}, \"slowest_ms\": ${short(u.slowest)} }, \"flashing\": [$fresh], \"zoom\": ${u.zoom}, \"left\": ${u.left}, \"down\": ${u.down},\n\"scripts\": ["
         for i in 0..u.scripts.len() {
             let s = u.scripts[i]
-            o.push("${if i > 0 { ", " } else { "" }}{ \"src\": ${std.json.encode<str>(s.src)}, \"ok\": ${s.state is .Ready}, \"said\": ${std.json.encode<str>(s.said)}, \"ms\": ${s.took_ms} }")
+            o.push("${if i > 0 { ", " } else { "" }}{ \"src\": ${std.json.encode<str>(s.src)}, \"ok\": ${s.state is .Ready}, \"said\": ${std.json.encode<str>(s.said)}, \"ms\": ${s.took_ms}, \"note\": ${std.json.encode<str>(s.note)} }")
         }
         o.push("],\n\"project\": ${write_project(u.e.p).trim()}\n}")
         return o
@@ -269,7 +336,7 @@ pub fn Ui.state(u: Ui, json: bool) -> str {
             let c = p.clips[i]
             o.push("  ${c.id}  ${short(c.start)} to ${short(c.start + c.length)}  ${c.src}")
             for e in c.effects { o.push("  +${e.kind}${if e.on { "" } else { " (off)" }}") }
-            for s in u.scripts { if s.src == c.src { if s.state is .Wrong { o.push("  MISTAKE: ${s.said}") } else if s.state is .Waiting | .Building { o.push("  compiling") } } }
+            for s in u.scripts { if s.src == c.src { if s.state is .Wrong { o.push("  MISTAKE: ${s.said}") } else if s.note.len() > 0 { o.push("  rendering: ${s.note}") } else if s.state is .Waiting | .Building { o.push("  compiling") } } }
             for f in u.files { if f.src == c.src && f.bad.len() > 0 { o.push("  MISTAKE: ${f.bad}") } }
             o.push("\n")
         }
@@ -283,10 +350,12 @@ pub fn Ui.mistakes(u: Ui) -> (bool, str) {
     let o: str = ""
     let n: u64 = 0
     let slow: u64 = 0
-    for s in u.scripts { if s.state is .Wrong { o.push("${s.src}\n${s.full}\n\n") } else { n += 1; if s.took_ms > slow { slow = s.took_ms } } }
+    let still: str = ""
+    for s in u.scripts { if s.state is .Wrong { o.push("${s.src}\n${s.full}\n\n") } else if kind_of(s.src) is .Film { if s.note.len() > 0 { still.push("\n${s.src} goes on rendering: ${s.note}.") } } else { n += 1; if s.took_ms > slow { slow = s.took_ms } } }
     for f in u.files { if f.bad.len() > 0 { o.push("${f.bad}\n\n") } }
     if o.len() > 0 { return (false, o.trim().clone()) }
-    (true, if n == 0 { "All is well." } else { "All is well: $n ${if n == 1 { "script" } else { "scripts" }} compiled, the slowest in $slow ms." })
+    let well: str = if n == 0 { "All is well." } else { "All is well: $n ${if n == 1 { "script" } else { "scripts" }} compiled, the slowest in $slow ms." }
+    (true, "$well$still")
 }
 
 priv fn effect_list() -> str {
@@ -306,6 +375,7 @@ priv fn effect_list() -> str {
 pub fn help(topic: str) -> str {
     if topic == "clip" || topic == "script" { return HELP_CLIP }
     if topic == "file" { return HELP_FILE }
+    if topic == "film" { return HELP_FILM }
     HELP
 }
 
@@ -322,6 +392,7 @@ These work with the editor open or closed. They find the project in this folder 
   export [file.mp4]             the finished movie, with sound
 
   new <name>                    write clips/<name>.blood and put it on the timeline
+  new <name> --film             the same for 3D: films/<name>.blood, which renders in the background (bloodline help film)
   add <file>                    put a script, video, picture or sound on the timeline
       --at 3.5 --track T1 --length 2 --id name    (all optional; track front or back makes a new one)
   move <clip> --at 4            or --at +0.5, or --track T2, or both
@@ -339,7 +410,21 @@ These work with the editor open or closed. They find the project in this folder 
 
 Values of a clip: start length from speed x y scale turn opacity fade_in fade_out volume muted id src track.
 x and y are pixels from the middle, opacity goes from 0 to 1, volume is in dB. Times are in seconds, or 0:02.15 (minutes, seconds, frames).
-More: bloodline help script (what a script can draw with), bloodline help file (project.json)."#
+More: bloodline help script (what a script can draw with), bloodline help film (3D), bloodline help file (project.json)."#
+
+priv const HELP_FILM: str = r##"A film is a block with all of Bloodshot in it, for what a script can't draw: path-traced 3D, glass, metal, soft light, puppets, simulations.
+It's a whole program in films/, with a main. `bloodline new cup --film` writes one that works and puts it on the timeline. Start from that.
+
+It isn't instant. Compiling takes about 20 seconds the first time and a few after that. Then the block shows a small, coarse draft,
+and a full render replaces it when it's done, which can take minutes. All of that happens in the background, and until then the old version plays on.
+So: use a script for words, shapes and anything flat, and a film only for what needs it. Keep films short.
+
+  bloodline check               waits until the draft is there, or says what's wrong
+  bloodline state               says how far it is
+  bloodline export              waits until every film is there in full
+
+Everything in a film follows from sample.t_ns. Trace3D.spp is how many rays each pixel gets: half of it is twice as fast and noisier.
+What else there is: vendor/bloodshot/skills/bloodshot/SKILL.md in Bloodline's folder, and its references. A film ends where its Scene.duration_ns says."##
 
 priv const HELP_FILE: str = r##"project.json is the whole project. Write it with any tool: an open editor takes it over at once and flashes what changed.
 

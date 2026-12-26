@@ -3,6 +3,7 @@ namespace bloodline
 
 pub struct File {
     src: str
+    path: str = ""
     stamp: i64 = 0i64
     kind: Kind = .Unknown
     w: u32 = 0u32
@@ -10,14 +11,18 @@ pub struct File {
     long: f64 = 0.0
     /// Why it can't be shown, or nothing.
     bad: str = ""
-    /// Its sound: being fetched, or here. 48 kHz, left and right in turn.
-    sound: SoundState = .None
-    task: i32 = -1i32
+    /// Which of the open videos it is.
+    source: Option<u64> = .None
+    /// Its sound, 48 kHz, left and right in turn. `task` fetches it, and `heard` goes up when there's a new one.
     samples: Vec<f32> = []
+    task: i32 = -1i32
+    heard: u64 = 0
     /// The loudest moment of every `STEP` frames, for the wave on the timeline.
     peaks: Vec<f32> = []
     /// Small pictures side by side, for the timeline.
     film: Film = Film {}
+    /// The ones that are being made. Until then the old ones stay.
+    next: Film = Film {}
 }
 
 /// Small pictures side by side, `n` of them, evenly over `long` seconds.
@@ -27,9 +32,6 @@ pub const STEP: u64 = 240
 /// How high the small pictures are, in pixels.
 pub const FILM_H: u64 = 104
 
-@derive(Copy, Eq)
-pub enum SoundState { None, Coming, Here }
-
 pub linear struct Library {
     dir: str
     files: Vec<File>
@@ -38,10 +40,18 @@ pub linear struct Library {
     sources: Vec<bloodshot.VideoSource>
     /// Pictures lie on the graphics card in slots, and Bloodshot fills those when it opens. True: it has to do so again.
     stale: bool
+    /// What films play: a movie that was rendered in the background.
+    movies: Map<str, str>
+}
+
+/// Where a file really is.
+priv fn Library.path(l: Library, src: str) -> str {
+    if kind_of(src) is .Film { return l.movies.lookup(src) ?? "" }
+    "${l.dir}/$src"
 }
 
 pub fn Library.open(dir: str) -> Library {
-    Library { dir: dir.clone(), files: [], placed: [], sources: Vec.new_linear<bloodshot.VideoSource>(), stale: false }
+    Library { dir: dir.clone(), files: [], placed: [], sources: Vec.new_linear<bloodshot.VideoSource>(), stale: false, movies: Map.new<str, str>() }
 }
 
 pub fn Library.close(move l: Library) needs { bloodshot.Host } {
@@ -52,48 +62,54 @@ pub fn Library.close(move l: Library) needs { bloodshot.Host } {
 /// Which file it is, opening it if this is the first time. Its number plus one, as `Look.file` has it.
 pub fn Library.find(mut l: Library, src: str) -> u64 needs { Mac, bloodshot.Host } {
     for i in 0..l.files.len() { if l.files[i].src == src { return i + 1 } }
-    let f = File { src: src.clone(), kind: kind_of(src) }
-    let p = Placed {}
-    let path = "${l.dir}/$src"
-    f.stamp = Mac.stamp(path)
-    if f.stamp == 0i64 { f.bad = "There's no file $src." }
-    else if f.kind is .Video {
+    l.files.push(File { src: src.clone(), kind: kind_of(src) })
+    l.placed.push(Placed {})
+    l.read(l.files.len() - 1)
+    l.files.len()
+}
+
+/// Opens a file, or opens it again. What was there before stays until there's something new.
+priv fn Library.read(mut l: Library, i: u64) needs { Mac, bloodshot.Host } {
+    let src = l.files[i].src.clone()
+    let kind = l.files[i].kind
+    let path = l.path(src)
+    l.files[i].path = path.clone()
+    l.files[i].stamp = if path.len() > 0 { Mac.stamp(path) } else { 0i64 }
+    l.files[i].bad = ""
+    let (w, h, long) = (0u32, 0u32, 0.0f64)
+    if l.files[i].stamp == 0i64 { if !(kind is .Film) { l.files[i].bad = "There's no file $src." }; return }
+    if kind is .Video | .Film {
         try {
             let s = bloodshot.VideoSource.open(path)?
-            f.w = s.info.display_width; f.h = s.info.display_height
-            f.long = s.info.duration_ns.to_f64() / 1000000000.0
+            w = s.info.display_width; h = s.info.display_height
+            long = s.info.duration_ns.to_f64() / 1000000000.0
             let plate: Option<bloodshot.VideoPlate> = try { .Some(s.oriented_plate()?) } catch { bloodshot.Error { .. } => .None }
-            if plate is .Some(up) { p = Placed { plate: .Some(up), w: f.w.to_f32(), h: f.h.to_f32() } }
-            else { p = Placed { plate: .Some(s.plate()), w: s.info.width.to_f32(), h: s.info.height.to_f32() }; f.w = s.info.width; f.h = s.info.height }
-            l.sources.push_linear(move s)
-        } catch { bloodshot.Error { detail, .. } => f.bad = "$src can't be played: $detail" }
-        f.task = Mac.decode(path)
-        if f.task >= 0i32 { f.sound = .Coming }
-    } else if f.kind is .Picture {
+            if plate is .Some(up) { l.placed[i] = Placed { plate: .Some(up), w: w.to_f32(), h: h.to_f32() } }
+            else { w = s.info.width; h = s.info.height; l.placed[i] = Placed { plate: .Some(s.plate()), w: w.to_f32(), h: h.to_f32() } }
+            if l.files[i].source is .Some(k) { let old = std.mem.replace(mut l.sources[k], move s); old.close() }
+            else { l.files[i].source = .Some(l.sources.len()); l.sources.push_linear(move s) }
+        } catch { bloodshot.Error { detail, .. } => { l.files[i].bad = "$src can't be played: $detail"; return } }
+        l.files[i].task = Mac.decode(path)
+    } else if kind is .Picture {
         let size = Mac.size(path)
-        if size <= 0i64 { f.bad = "$src isn't a picture that macOS can read." }
-        else {
-            f.w = (size >> 32).to_u32(); f.h = (size & 0xffffffffi64).to_u32()
-            let slot: u32 = 1u32
-            for q in l.placed { if q.slot >= slot { slot = q.slot + 1u32 } }
-            if slot > 64u32 { f.bad = "A project can show 64 pictures. This is one more." }
-            else { p = Placed { slot, w: f.w.to_f32(), h: f.h.to_f32() }; l.stale = true }
-        }
-    } else if f.kind is .Sound {
-        f.long = (Mac.media(path) & 0xffffffffffi64).to_f64() / 1000.0
-        f.task = Mac.decode(path)
-        if f.task >= 0i32 { f.sound = .Coming } else { f.bad = "$src can't be read." }
-    } else { f.bad = "$src isn't something that a video can show or play." }
-    if f.w > 0u32 && f.h > 0u32 && !(f.kind is .Sound) {
-        f.film.n = if f.kind is .Picture { 1 } else { std.num.clamp<u64>((f.long * 1.0).to_u64() + 1, 1, 90) }
-        f.film.h = FILM_H
-        f.film.w = std.num.clamp<u64>(FILM_H * f.w.to_u64() / f.h.to_u64(), 16, 400)
-        f.film.long = f.long
-        f.film.task = Mac.strip(path, 0.0, f.long, (f.film.w * f.film.n).to_u32(), FILM_H.to_u32(), f.film.n.to_u32())
-    }
-    l.files.push(move f)
-    l.placed.push(p)
-    l.files.len()
+        if size <= 0i64 { l.files[i].bad = "$src isn't a picture that macOS can read."; return }
+        w = (size >> 32).to_u32(); h = (size & 0xffffffffi64).to_u32()
+        let slot = l.placed[i].slot
+        if slot == 0u32 { slot = 1u32; for q in l.placed { if q.slot >= slot { slot = q.slot + 1u32 } } }
+        if slot > 64u32 { l.files[i].bad = "A project can show 64 pictures. This is one more."; return }
+        l.placed[i] = Placed { slot, w: w.to_f32(), h: h.to_f32() }
+        l.stale = true
+    } else if kind is .Sound {
+        long = (Mac.media(path) & 0xffffffffffi64).to_f64() / 1000.0
+        l.files[i].task = Mac.decode(path)
+        if l.files[i].task < 0i32 { l.files[i].bad = "$src can't be read."; return }
+    } else { l.files[i].bad = "$src isn't something that a video can show or play."; return }
+    l.files[i].w = w; l.files[i].h = h; l.files[i].long = long
+    if w == 0u32 || h == 0u32 { return }
+    let n = if kind is .Picture { 1 } else { std.num.clamp<u64>((long * 1.0).to_u64() + 1, 1, 90) }
+    let f = Film { n, w: std.num.clamp<u64>(FILM_H * w.to_u64() / h.to_u64(), 16, 400), h: FILM_H, long }
+    f.task = Mac.strip(path, 0.0, long, (f.w * n).to_u32(), FILM_H.to_u32(), n.to_u32())
+    l.files[i].next = move f
 }
 
 pub fn Library.get(l: Library, src: str) -> Option<u64> {
@@ -109,28 +125,30 @@ pub fn Library.pictures(l: Library) -> Vec<bloodshot.ImageSpec> {
     all
 }
 
-/// Takes in the sound that has been read since the last call. True if there was any.
+/// Takes in what has been read since the last call. True if there was anything.
 pub fn Library.tick(mut l: Library) -> bool needs { Mac } {
     let new = false
     for i in 0..l.files.len() {
-        if l.files[i].film.task >= 0i32 {
-            let n = Mac.task_poll(l.files[i].film.task)
+        if l.files[i].next.task >= 0i32 {
+            let n = Mac.task_poll(l.files[i].next.task)
             if n != -1i64 {
+                let f = std.mem.replace(mut l.files[i].next, Film {})
                 if n > 0i64 {
-                    let px: Vec<u8> = Vec.filled<u8>(n.to_u64(), 0u8)
-                    Mac.task_bytes(l.files[i].film.task, mut px)
-                    l.files[i].film.px = move px
+                    f.px = Vec.filled<u8>(n.to_u64(), 0u8)
+                    Mac.task_bytes(f.task, mut f.px)
+                    f.task = -1i32
+                    l.files[i].film = move f
                     new = true
                 }
-                l.files[i].film.task = -1i32
             }
         }
-        if l.files[i].sound != .Coming { continue }
+        if l.files[i].task < 0i32 { continue }
         let n = Mac.task_poll(l.files[i].task)
         if n == -1i64 { continue }
         let frames: u64 = if n > 0i64 { n.to_u64() } else { 0 }
         let samples: Vec<f32> = Vec.filled<f32>(frames * 2, 0.0)
         Mac.task_sound(l.files[i].task, mut samples)
+        l.files[i].task = -1i32
         let peaks: Vec<f32> = Vec.with_capacity(frames / STEP + 1)
         let k: u64 = 0
         while k < frames {
@@ -141,8 +159,8 @@ pub fn Library.tick(mut l: Library) -> bool needs { Mac } {
         }
         l.files[i].peaks = move peaks
         l.files[i].samples = move samples
-        l.files[i].sound = if frames > 0 { .Here } else { .None }
-        if !(l.files[i].kind is .Video) {
+        l.files[i].heard += 1
+        if l.files[i].kind is .Sound {
             l.files[i].long = frames.to_f64() / RATE
             if frames == 0 { l.files[i].bad = "${l.files[i].src} has no sound that macOS can read." }
         }
@@ -152,20 +170,18 @@ pub fn Library.tick(mut l: Library) -> bool needs { Mac } {
 }
 
 /// Is anything still being read?
-pub fn Library.busy(l: Library) -> bool { for f in l.files { if f.sound == .Coming || f.film.task >= 0i32 { return true } }; false }
+pub fn Library.busy(l: Library) -> bool { for f in l.files { if f.task >= 0i32 || f.next.task >= 0i32 { return true } }; false }
 
-/// The files that have changed on disk, or have come or gone, are opened again when they're needed next.
+/// Opens again whatever has changed on disk, or has come or gone. True if there was anything.
 pub fn Library.fresh(mut l: Library) -> bool needs { Mac, bloodshot.Host } {
-    // Plates point into the opened videos, and what's being read can't be stopped. So all of them go together, once it's quiet.
-    if l.busy() { return false }
-    let gone = false
-    for f in l.files { if Mac.stamp("${l.dir}/${f.src}") != f.stamp { gone = true } }
-    if !gone { return false }
-    let old = std.mem.replace(mut l.sources, Vec.new_linear<bloodshot.VideoSource>())
-    Vec.drain_with(move old) { move s => s.close() }
-    let names: Vec<str> = []
-    for f in l.files { names.push(f.src.clone()) }
-    l.files.clear(); l.placed.clear(); l.stale = true
-    for n in names { let _ = l.find(n) }
-    true
+    let new = false
+    for i in 0..l.files.len() {
+        // What's being read can't be stopped.
+        if l.files[i].task >= 0i32 || l.files[i].next.task >= 0i32 { continue }
+        let path = l.path(l.files[i].src)
+        if path == l.files[i].path && (path.len() == 0 || Mac.stamp(path) == l.files[i].stamp) { continue }
+        l.read(i)
+        new = true
+    }
+    new
 }

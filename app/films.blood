@@ -1,0 +1,122 @@
+/// Blocks that are whole Bloodshot films, for what a script can't draw: path-traced 3D, puppets, simulations.
+///
+/// They take seconds to compile and up to minutes to render. So that happens in the background, one film at a time
+/// (`native/film.sh`), and the block plays the movie that comes out. The old movie goes on until there's a new one: first a
+/// small draft, then all of it. A movie is kept under a name made from its code and its size, so nothing is rendered twice.
+namespace bloodline
+
+pub struct Films {
+    dir: str
+    work: str
+    home: str
+    all: Vec<Script> = []
+    busy: Option<u64> = .None
+    turn: u64 = 0
+    w: u32 = 0u32
+    h: u32 = 0u32
+    fps: u32 = 0u32
+    buf: Vec<u8> = []
+}
+
+pub fn Films.find(mut f: Films, src: str) -> u64 {
+    for i in 0..f.all.len() { if f.all[i].src == src { return i } }
+    f.all.push(Script { src: src.clone(), pkg: "", slot: 0u32 })
+    f.all.len() - 1
+}
+
+/// The movie that this film plays now. Empty until there is one.
+pub fn Films.movie(f: Films, src: str) -> str {
+    for x in f.all { if x.src == src { return x.library.clone() } }
+    ""
+}
+
+/// Looks for films that were saved, and goes on rendering. True if something changed that the window shows.
+pub fn Films.tick(mut f: Films, p: Project) -> bool needs { std.sys.Fs, std.sys.Clock, Mac } {
+    if f.all.len() == 0 { return false }
+    let was = f.turn
+    let other = f.w != p.width || f.h != p.height || f.fps != p.fps
+    f.w = p.width; f.h = p.height; f.fps = p.fps
+    for i in 0..f.all.len() {
+        let now = Mac.stamp("${f.dir}/${f.all[i].src}")
+        if now == f.all[i].stamp && !other { continue }
+        f.all[i].stamp = now
+        f.all[i].seen_ns = std.sys.Clock.now()
+        f.turn += 1
+        if f.busy is .Some(k) { if k == i { Mac.job_stop(2u32); f.busy = .None } }
+        f.all[i].note = ""
+        let .Some(code) = read_text("${f.dir}/${f.all[i].src}") else { f.wrong(i, "There's no file ${f.all[i].src}."); continue }
+        let hash: u64 = 14695981039346656037
+        for b in 0..code.len() { hash = (hash ^ code.byte(b).to_u64()).wrapping_mul(1099511628211) }
+        for n in [f.w, f.h, f.fps] { hash = (hash ^ n.to_u64()).wrapping_mul(1099511628211) }
+        let name: str = "bl_"
+        let own = stem(f.all[i].src)
+        for k in 0..own.len() { let c = own.byte(k); name.push(if (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') { own[k..k + 1] } else { "_" }) }
+        f.all[i].pkg = "${name}_$hash"
+        if Mac.stamp("${f.work}/${f.all[i].pkg}.mp4") != 0i64 { f.shows(i, "${f.work}/${f.all[i].pkg}.mp4") } else { f.all[i].state = .Waiting }
+    }
+    if f.busy is .Some(i) {
+        let out = "${f.work}/${f.all[i].pkg}"
+        let r = Mac.job_poll(2u32, mut f.buf)
+        if r == -1i64 {
+            let note = read_text("$out.progress") ?? ""
+            if note.len() > 0 && note != f.all[i].note { f.all[i].note = note.clone(); f.turn += 1 }
+            if f.all[i].state is .Building && Mac.stamp("$out.draft.mp4") != 0i64 { f.shows(i, "$out.draft.mp4") }
+        } else {
+            f.busy = .None
+            f.turn += 1
+            f.all[i].note = ""
+            let said = std.text.from_utf8_slice(f.buf[0..(std.num.max<i64>(r, 0i64) & 0xffffffffi64).to_u64()]) ?? ""
+            if r >> 32 == 0i64 && Mac.stamp("$out.mp4") != 0i64 { f.shows(i, "$out.mp4"); f.tidy(i) }
+            else {
+                let (line, full) = plain_words(said, "src/examples/flagship/${f.all[i].pkg}.blood", f.all[i].pkg, f.all[i].src)
+                f.wrong(i, line)
+                f.all[i].full = move full
+            }
+        }
+    }
+    if !f.busy.is_some() {
+        for i in 0..f.all.len() {
+            if f.all[i].state != .Waiting { continue }
+            f.turn += 1
+            std.sys.Fs.make_dir_all(f.work) catch { _ => () }
+            let args = "${f.home}/native/film.sh\n${f.home}\n${f.dir}/${f.all[i].src}\n${f.all[i].pkg}\n${f.work}/${f.all[i].pkg}\n${f.w}\n${f.h}\n${f.fps}"
+            if Mac.job_start(2u32, f.home, args) == 1i32 { f.all[i].state = .Building; f.all[i].note = "compiling"; f.busy = .Some(i) } else { f.wrong(i, "native/film.sh doesn't start.") }
+            break
+        }
+    }
+    f.turn != was
+}
+
+priv fn Films.wrong(mut f: Films, i: u64, said: str) { f.all[i].state = .Wrong; f.all[i].said = said.clone(); f.all[i].full = said.clone() }
+
+priv fn Films.shows(mut f: Films, i: u64, movie: str) needs { std.sys.Clock } {
+    if f.all[i].library != movie {
+        f.all[i].library = movie.clone()
+        f.all[i].version += 1
+        f.all[i].took_ms = (std.sys.Clock.now() - f.all[i].seen_ns) / 1000000
+    }
+    f.all[i].runs = true; f.all[i].state = .Ready; f.all[i].said = ""; f.all[i].full = ""
+    f.turn += 1
+}
+
+/// Movies of earlier versions go away. They're large, and each can be made again.
+priv fn Films.tidy(f: Films, i: u64) needs { std.sys.Fs } {
+    let pkg = f.all[i].pkg
+    let end = pkg.len()
+    while end > 0 && pkg.byte(end - 1) != '_' { end -= 1 }
+    let all = std.sys.Fs.list(f.work) catch { _ => return }
+    for e in all {
+        if !e.name.starts_with(pkg[0..end]) || e.name == "$pkg.mp4" { continue }
+        // Only this film's own: after the name comes a number and a point. `drops_2` is somebody else.
+        let k = end
+        while k < e.name.len() && e.name.byte(k) >= '0' && e.name.byte(k) <= '9' { k += 1 }
+        if k == end || k >= e.name.len() || e.name.byte(k) != '.' { continue }
+        std.sys.Fs.remove("${f.work}/${e.name}") catch { _ => () }
+    }
+}
+
+/// Is every film compiled, and is there at least a draft of it?
+pub fn Films.settled(f: Films) -> bool { for x in f.all { if x.state is .Waiting | .Building { return false } }; true }
+/// Is every film there in full?
+pub fn Films.done(f: Films) -> bool { f.settled() && !f.busy.is_some() }
+pub fn Films.stale(f: Films) -> bool needs { Mac } { for x in f.all { if Mac.stamp("${f.dir}/${x.src}") != x.stamp { return true } }; false }

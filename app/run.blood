@@ -84,7 +84,7 @@ pub fn edit(home: Home, quiet: bool, hidden: bool) needs { std.sys.Fs, std.sys.C
     std.sys.Fs.make_dir_all(home.work) catch { _ => fail oops("Can't write to ${home.work}.") }
     if Mac.listen(home.door) != 1i32 { fail oops("${home.name} is open already.") }
     u.open = true
-    let d = Desk.open(home.dir, u.e.p, home.work, home.root)?
+    let d = Desk.open(home.dir, u.e.p, home.work, "${home.work}/films", home.root)?
     defer d.close()
     d.meet(mut u.e)
     let mode: ui.SurfaceMode = if hidden { .Headless {} } else { .Standard { min_w_pt: 900.0, min_h_pt: 560.0 } }
@@ -102,7 +102,7 @@ pub fn edit(home: Home, quiet: bool, hidden: bool) needs { std.sys.Fs, std.sys.C
     let seen = Seen {}
     let films: u64 = 1
     let turn: u64 = 1000000
-    let versions: Vec<u64> = []
+    let versions: Map<str, u64> = Map.new<str, u64>()
     let drawn: i64 = -1i64
     let drawn_rev = u.e.rev
     let going = false
@@ -149,9 +149,9 @@ pub fn edit(home: Home, quiet: bool, hidden: bool) needs { std.sys.Fs, std.sys.C
 
         // The disk.
         if !u.e.holding { u.watch() }
-        if d.s.tick() { news = true }
+        if d.tick(mut u.e) { news = true }
         if d.lib.tick() { news = true; films += 1; d.meet(mut u.e) }
-        if u.now - still_ns > 500000000 { still_ns = u.now; if !u.playing && d.lib.fresh() { news = true; films += 1; drawn = -1i64 } }
+        if u.now - still_ns > 500000000 { still_ns = u.now; if d.lib.fresh() { news = true; films += 1; drawn = -1i64; d.meet(mut u.e) } }
         if u.e.rev != rev {
             rev = u.e.rev
             last_change = u.now
@@ -166,32 +166,33 @@ pub fn edit(home: Home, quiet: bool, hidden: bool) needs { std.sys.Fs, std.sys.C
         }
 
         // Scripts that have a new version.
-        if d.s.turn != turn {
-            turn = d.s.turn
+        if d.turn() != turn {
+            turn = d.turn()
+            let states = d.states()
             news = true
             drawn = -1i64
-            for i in 0..d.s.all.len() {
-                let s = d.s.all[i]
-                if i >= versions.len() { versions.push(s.version); continue }
-                if s.version == versions[i] { continue }
-                versions[i] = s.version
+            for i in 0..states.len() {
+                let s = states[i]
+                let before = versions.lookup(s.src) ?? 0
+                if s.version == before { continue }
+                versions.insert(s.src.clone(), s.version)
                 if s.version < 2 { continue }
                 for c in u.e.p.clips { if c.src == s.src { u.flashes.insert(c.id.clone(), Flash { ns: u.now, code: true }) } }
-                u.tell("${file_name(s.src)} reloaded in ${s.took_ms} ms.", false)
+                u.tell(if kind_of(s.src) is .Film { "${file_name(s.src)} has a new ${if s.library.ends_with(".draft.mp4") { "draft" } else { "movie" }}." } else { "${file_name(s.src)} reloaded in ${s.took_ms} ms." }, false)
             }
-            for i in 0..d.s.all.len() { if d.s.all[i].state is .Wrong && (i >= u.scripts.len() || !(u.scripts[i].state is .Wrong)) { u.tell("${file_name(d.s.all[i].src)}: ${d.s.all[i].said}", true) } }
+            for x in states { if x.state is .Wrong && !u.is_wrong(x.src) { u.tell("${file_name(x.src)}: ${x.said}", true) } }
             if d.s.trouble.len() > 0 { u.tell(d.s.trouble, true) }
-            u.scripts = d.s.all.clone()
+            u.scripts = move states
             d.meet(mut u.e)
         }
         let bad: Vec<FileNote> = []
         for f in d.lib.files { if f.bad.len() > 0 { bad.push(FileNote { src: f.src.clone(), bad: f.bad.clone() }) } }
         if bad.len() != u.files.len() { news = true }
         u.files = move bad
-        if waiting.len() > 0 && d.s.settled() && !d.s.stale() {
+        if waiting.len() > 0 && d.settled() && !d.stale() && !d.lib.busy() {
             d.prove(u.e.p)
             // If that found something, the window says so first.
-            if d.s.turn == turn {
+            if d.turn() == turn {
                 let (good, said) = u.mistakes()
                 for x in waiting { Mac.reply(x.who, if u.broken.len() > 0 { "1project.json: ${u.broken}" } else if good { "0$said" } else { "1$said" }) }
                 waiting.clear()
@@ -290,7 +291,7 @@ pub fn edit(home: Home, quiet: bool, hidden: bool) needs { std.sys.Fs, std.sys.C
         if u.said.len() > 0 && u.now - u.said_ns > 9000000000 { u.said = ""; news = true }
         if news || moving { scene.invalidate() }
         // While something is going on it looks around more often.
-        let wait: u64 = if u.playing || moving || waiting.len() > 0 { 2 } else if d.s.settled() { 8 } else { 1 }
+        let wait: u64 = if u.playing || moving || waiting.len() > 0 { 2 } else if d.settled() { 8 } else { 1 }
         let on = sh.poll_inputs_with(wait, mut ev, mut scene, mut u, ui.OutlineText {}, { u, mut v => draw(u, mut v) }, { mut u, move m, move c => u.on(move m); c })
         if !on { break }
         if u.leave { u.leave = false; scene.eph.focus = ui.Id.none(); scene.eph.caret = .None; scene.invalidate() }
@@ -375,10 +376,10 @@ pub fn export(home: Home, w: Words) -> str needs { std.sys.Fs, std.sys.Clock, st
     if long <= 0.0 { fail oops("There's nothing on the timeline yet.") }
     let to = if w.all.len() > 1 { w.at(1) } else { "${home.dir}/${home.name}.mp4" }
     let path = if to.starts_with("/") { to.clone() } else { "${home.dir}/$to" }
-    let d = Desk.open(home.dir, u.e.p, "${home.work}/side", home.root)?
+    let d = Desk.open(home.dir, u.e.p, "${home.work}/side", "${home.work}/films", home.root)?
     defer d.close()
     d.meet(mut u.e)
-    settle(mut d, mut u)
+    settle(mut d, mut u, true)
     let (good, said) = u.mistakes()
     if !good { fail oops(said) }
     let fps = u.e.p.fps.to_f64()
@@ -404,20 +405,23 @@ pub fn export(home: Home, w: Words) -> str needs { std.sys.Fs, std.sys.Clock, st
     }
     enc.close()?
     if bad.len() > 0 { fail oops("The export stopped: $bad") }
-    for s in d.s.all { if s.state is .Wrong { fail oops("${s.src}: ${s.said} The movie is there, but without that part: $path") } }
+    for s in d.states() { if s.state is .Wrong { fail oops("${s.src}: ${s.said} The movie is there, but without that part: $path") } }
     "Exported to $path."
 }
 
-/// Waits until every script and every sound is there.
-pub fn settle(mut d: Desk, mut u: Ui) needs { std.sys.Fs, std.sys.Clock, Mac } {
+/// Waits until every script and every sound is there. `whole`: every film as well, and not just a draft of it.
+pub fn settle(mut d: Desk, mut u: Ui, whole: bool) needs { std.sys.Fs, std.sys.Clock, Mac, bloodshot.Host } {
     let until = std.sys.Clock.now() + 120000000000
     loop {
-        let _ = d.s.tick()
+        // A film may take as long as it likes.
+        if d.f.busy.is_some() { until = std.sys.Clock.now() + 120000000000 }
+        let _ = d.tick(mut u.e)
         let _ = d.lib.tick()
-        if d.s.settled() && !d.lib.busy() || std.sys.Clock.now() > until { break }
+        if d.lib.fresh() { d.meet(mut u.e) }
+        if d.settled() && (!whole || d.f.done()) && !d.lib.busy() || std.sys.Clock.now() > until { break }
         Mac.nap(1u32)
     }
-    u.scripts = d.s.all.clone()
+    u.scripts = d.states()
     u.files = []
     for f in d.lib.files { if f.bad.len() > 0 { u.files.push(FileNote { src: f.src.clone(), bad: f.bad.clone() }) } }
     if d.s.trouble.len() > 0 { u.files.push(FileNote { src: "", bad: d.s.trouble.clone() }) }

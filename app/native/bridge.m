@@ -356,10 +356,17 @@ uint64_t bl_dropped(uint8_t *out, size_t cap, float *at, size_t two) { @autorele
 } }
 /// Asks for files. This one waits for the person.
 uint64_t bl_pick(uint8_t *out, size_t cap, uint32_t folder) { @autoreleasepool {
-    NSOpenPanel *p = [NSOpenPanel openPanel]; p.allowsMultipleSelection = !folder; p.canChooseDirectories = folder != 0; p.canChooseFiles = !folder; p.canCreateDirectories = YES;
+    [NSApplication sharedApplication]; [NSApp setActivationPolicy:NSApplicationActivationPolicyRegular]; [NSApp activate];
+    NSOpenPanel *p = [NSOpenPanel openPanel];
+    if (folder) { p.message = @"Pick a video’s folder, or an empty one for a new video."; p.prompt = @"Open"; } p.allowsMultipleSelection = !folder; p.canChooseDirectories = folder != 0; p.canChooseFiles = !folder; p.canCreateDirectories = YES;
     if ([p runModal] != NSModalResponseOK) return 0;
     NSMutableArray *a = [NSMutableArray new]; for (NSURL *u in p.URLs) [a addObject:u.path];
     return give(a, out, cap);
+} }
+/// Says something to somebody who has no terminal open.
+void bl_tell(Bytes words, size_t n) { @autoreleasepool {
+    [NSApplication sharedApplication]; [NSApp setActivationPolicy:NSApplicationActivationPolicyRegular]; [NSApp activate];
+    NSAlert *a = [NSAlert new]; a.messageText = @"Bloodline can’t go on"; a.informativeText = text(words, n); [a runModal];
 } }
 /// Opens a file as a double click would, or shows it in the Finder.
 void bl_reveal(Bytes path, size_t n, uint32_t show) { @autoreleasepool {

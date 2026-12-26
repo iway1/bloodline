@@ -6,9 +6,9 @@
   "tracks": [
     { "id": "words" },
     { "id": "ground" },
-    { "id": "drums",
+    { "id": "rhythm",
       "effects": [{ "kind": "compressor", "set": { "threshold": -20, "ratio": 4 } }] },
-    { "id": "chords", "volume": -3,
+    { "id": "keys", "volume": -3,
       "effects": [{ "kind": "reverb" }] }
   ],
   "clips": [
@@ -17,8 +17,8 @@
     { "id": "instant", "track": "words", "src": "clips/instant.blood", "start": 3.6, "length": 2.4 },
     { "id": "code", "track": "words", "src": "clips/code.blood", "start": 6, "length": 4.8 },
     { "id": "end", "track": "words", "src": "clips/end.blood", "start": 10.8, "length": 3.6 },
-    { "id": "drums", "track": "drums", "src": "media/drums.m4a", "start": 0, "length": 14.377 },
-    { "id": "chords", "track": "chords", "src": "media/chords.m4a", "start": 0, "length": 14.377 }
+    { "id": "drums", "track": "rhythm", "src": "media/drums.m4a", "start": 0, "length": 14.377 },
+    { "id": "chords", "track": "keys", "src": "media/chords.m4a", "start": 0, "length": 14.377 }
   ],
   "effects": [{ "kind": "limiter" }]
 }

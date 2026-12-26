@@ -4,6 +4,7 @@ people and agents do. They need a Mac, ffmpeg, and a finished ./build.
 
     tests/editor.py            all of them
     tests/editor.py drag undo  only those with that in their name
+    tests/editor.py slow_film  3D films: about a minute, and only by name
 """
 import concurrent.futures, json, math, os, shutil, struct, subprocess, sys, tempfile, time, traceback, wave
 
@@ -41,7 +42,7 @@ class Editor:
         self.do("check")
 
     def ask(self, *words):
-        r = subprocess.run([BLOODLINE, *map(str, words)], cwd=self.dir, env={**os.environ, "PWD": self.dir}, capture_output=True, text=True, timeout=60)
+        r = subprocess.run([BLOODLINE, *map(str, words)], cwd=self.dir, capture_output=True, text=True, timeout=60)
         return r.returncode, (r.stdout + r.stderr).strip()
 
     def do(self, *words):
@@ -100,7 +101,7 @@ class Editor:
 
 
 def pixel(path, x, y):
-    out = subprocess.run(["ffmpeg", "-v", "error", "-i", path, "-vf", f"crop=1:1:{int(x)}:{int(y)}", "-f", "rawvideo", "-pix_fmt", "rgb24", "-"], capture_output=True).stdout
+    out = subprocess.run(["ffmpeg", "-v", "error", "-i", path, "-vf", f"format=rgb24,crop=1:1:{int(x)}:{int(y)}", "-f", "rawvideo", "-pix_fmt", "rgb24", "-"], capture_output=True).stdout
     return tuple(out[:3])
 def near(a, b, far=0.02): return abs(a - b) <= far
 def alike(a, b, far=30): return len(a) == len(b) and all(abs(x - y) <= far for x, y in zip(a, b))
@@ -266,6 +267,13 @@ def test_commands(e):
         e.do("set", "title", "start=0", "length=4", "from=0")
     e.window = None
 
+def test_names(e):
+    """A name means one thing, and whoever has none gets a free one."""
+    e.sound("media/T1.wav", 1); e.do("add", "media/T1.wav", "--at", 0); assert e.clip("T1-2"), "a clip is called like a track"
+    assert "both called" in e.refuse("set", "title", "id=T1"); assert e.clip("title")
+    e.do("new", "video"); assert e.clip("video-2"); e.do("copy", "title"); assert e.clip("title-2")
+    e.do("set", "title", "id=intro"); assert e.clip("intro") and e.clip("intro")["src"] == "clips/title.blood"
+
 def test_undo(e):
     was = e.state()["project"]
     e.do("move", "title", "--at", 2); e.do("set", "title", "opacity=0.5"); e.do("split", "title", "--at", 3); e.do("undo", 3)
@@ -280,6 +288,22 @@ def test_outside(e):
     is_near("start", e.clip("title")["start"], 2); assert "project.json" in e.refuse("check")
     e.write("project.json", json.dumps(p)); time.sleep(0.15); e.do("check")
     e.do("undo"); is_near("start after undo", e.clip("title")["start"], 0); time.sleep(0.3); is_near("in the file", e.file()["clips"][0]["start"], 0)
+
+def test_files_change(e):
+    """A picture and a sound that somebody saves again are new on screen and on the timeline, also while the video plays."""
+    def paint(color): subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", f"color={color}:s=64x64", "-frames:v", "1", e.dir + "/media/card.png"], check=True)
+    def middle(): e.still(0.5); return pixel(e.dir + "/still.png", 320, 180)
+    e.sound("media/tone.wav", 3); paint("red"); e.do("remove", "title")
+    e.do("add", "media/card.png", "--at", 0); e.do("add", "media/tone.wav", "--at", 0); e.do("set", "card", "length=20"); e.do("check")
+    r, g, b = middle(); assert r > 200 and g < 60, (r, g, b)
+    e.do("play"); time.sleep(0.3); paint("lime"); until = time.time() + 5
+    while time.time() < until and middle()[1] < 200: time.sleep(0.05)
+    r, g, b = middle(); assert g > 200 and r < 60, f"still the old picture: {(r, g, b)}"
+    assert e.state()["playing"], "it stopped"
+    os.remove(e.dir + "/media/card.png"); until = time.time() + 5
+    while time.time() < until and "There's no file media/card.png" not in e.do("state"): time.sleep(0.05)
+    assert "There's no file media/card.png" in e.refuse("check"); paint("blue"); e.do("pause"); time.sleep(0.7)
+    e.do("check"); r, g, b = middle(); assert b > 200 and g < 60, f"it's back, but not on screen: {(r, g, b)}"
 
 def test_one_editor(e):
     """A project can only be open once."""
@@ -339,10 +363,58 @@ def test_sound_effects(e):
     e.do("set", track, "volume=0"); e.do("fx", "video", "add", "limiter", "ceiling=-12"); assert loud() < plain - 5
 
 
+# ── 3D films, in the background ─────────────────────────────────────────────────────────────
+
+def slow_film(e):
+    def wait(what, until, seconds=150):
+        end = time.time() + seconds
+        while time.time() < end:
+            s = e.state()
+            if until(next(x for x in s["scripts"] if x["src"] == "films/ball.blood"), s): return s
+            time.sleep(0.1)
+        raise AssertionError(f"{what}: {e.do('state')}")
+    def middle(): e.still(0.1); return pixel(e.dir + "/still.png", 480, 300)
+    e.do("remove", "title"); e.do("new", "ball", "--film")
+    # Cheap: a red wall that fills the picture, for less than half a second.
+    short = e.read("films/ball.blood").replace("ms(3000)", "ms(400)").replace("spp: 48u32", "spp: 4u32").replace("Mesh3D.sphere(0.42, 5)", "Mesh3D.sphere(2.6, 5)").replace("exposure: 1.1", "exposure: 6.0")
+    e.write("films/ball.blood", short)
+    said = e.do("check"); assert "All is well" in said, said
+    wait("the length", lambda f, s: near(s["project"]["clips"][0]["length"], 0.4, 0.05), 10)
+    r, g, b = middle(); assert r > 60 and r > 2 * g and r > 2 * b, f"not red: {(r, g, b)}"
+    wait("in full", lambda f, s: not f["note"] and not s["flashing"])
+
+    # Saved again: the old picture stays until there's a new one, and then the block flashes.
+    blue = short.replace("albedo: v(0.62, 0.02, 0.03)", "albedo: v(0.02, 0.03, 0.62)"); assert blue != short
+    e.write("films/ball.blood", blue.replace("0.62)", "0.1)")); time.sleep(1.5); e.write("films/ball.blood", blue)
+    r, g, b = middle(); assert r > 60 and r > 2 * b, f"the old picture is gone already: {(r, g, b)}"
+    wait("the flash", lambda f, s: "ball" in s["flashing"])
+    r, g, b = middle(); assert b > 60 and b > 2 * r, f"not blue: {(r, g, b)}"
+
+    # A mistake says where it is, and the block goes on with what it had.
+    wait("in full", lambda f, s: not f["note"])
+    line = next(i for i, l in enumerate(blue.split("\n"), 1) if "let t = bloodshot.secs" in l)
+    e.write("films/ball.blood", blue.replace("bloodshot.secs(", "bloodshot.seconds("))
+    said = e.refuse("check"); assert "films/ball.blood" in said and str(line) in said and "bl_ball" not in said, said
+    r, g, b = middle(); assert b > 60 and b > 2 * r, f"a mistake took the picture away: {(r, g, b)}"
+    assert "ball" in e.refuse("export", "out.mp4")
+
+    # An export wants all of it, not a draft, also while the editor is making the same film.
+    e.write("films/ball.blood", blue.replace("exposure: 6.0", "exposure: 6.5")); time.sleep(0.5)
+    r = subprocess.run([BLOODLINE, "export", "out.mp4"], cwd=e.dir, capture_output=True, text=True, timeout=200); assert r.returncode == 0, r.stdout + r.stderr
+    v = next(x for x in probe(e.dir + "/out.mp4")["streams"] if x["codec_type"] == "video"); assert (v["width"], v["height"]) == (960, 540), v
+    r, g, b = pixel(e.dir + "/out.mp4", 480, 300); assert b > 60 and b > 2 * r, f"in the export: {(r, g, b)}"
+    wait("in full", lambda f, s: not f["note"])
+
+    # Opened again, nothing is rendered a second time.
+    e.ask("close"); e.window.wait(10); e.window.stdout.close(); began = time.time(); e.open()
+    assert time.time() - began < 5, "opening rendered the film again"
+    r, g, b = middle(); assert b > 60 and b > 2 * r, f"opened again: {(r, g, b)}"
+
+
 def run(name, test):
     began = time.time(); e = None
     try:
-        e = Editor(name[5:], opened=name != "test_nothing"); test(e); said = None
+        e = Editor(name[5:], size=(960, 540) if name == "slow_film" else (640, 360)); test(e); said = None
     except Exception as x: said = "".join(traceback.format_exception(x)[-3:]) if not isinstance(x, AssertionError) else f"{x}  (line {traceback.extract_tb(x.__traceback__)[-1].lineno})"
     try:
         if e: e.close()
@@ -351,6 +423,7 @@ def run(name, test):
 
 if __name__ == "__main__":
     tests = [(n, f) for n, f in globals().items() if n.startswith("test_") and (len(sys.argv) < 2 or any(w in n for w in sys.argv[1:]))]
+    if "slow_film" in sys.argv[1:]: tests = [("slow_film", slow_film)]
     # The one with a stopwatch goes first and alone, so that nothing else is in its way.
     first = [t for t in tests if t[0] == "test_reload"]
     bad = 0; began = time.time()

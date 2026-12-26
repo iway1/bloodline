@@ -34,6 +34,8 @@ pub struct Script {
     /// The version before that. If the new one stops in the middle of a frame, this one goes on instead.
     older: str = ""
     controls: Vec<Control> = []
+    /// How far a film is.
+    note: str = ""
 }
 
 pub struct Scripts {
@@ -163,7 +165,7 @@ pub fn Scripts.tick(mut s: Scripts) -> bool needs { std.sys.Fs, std.sys.Clock, M
                 }
             } else {
                 s.all[i].state = .Wrong
-                let (line, full) = plain_words(said, s.all[i].pkg, s.all[i].src)
+                let (line, full) = plain_words(said, "${s.all[i].pkg}/clip.blood", s.all[i].pkg, s.all[i].src)
                 s.all[i].said = move line; s.all[i].full = move full
             }
         }
@@ -229,8 +231,8 @@ priv fn renamed(code: str, pkg: str) -> str {
 pub fn seek(s: str, what: str, from: u64) -> Option<u64> { try { .Some(s.find_from(what, from)?) } catch { _ => .None } }
 
 /// What the compiler said, for people: `line 9: bl.eaze is not bound; did you mean bl.ease?`, and in full.
-priv fn plain_words(said: str, pkg: str, src: str) -> (str, str) {
-    let full = said.replace("$pkg/clip.blood", src).replace("$pkg.", "").trim().clone()
+pub fn plain_words(said: str, file: str, pkg: str, src: str) -> (str, str) {
+    let full = said.replace(file, src).replace("$pkg.", "").trim().clone()
     let first: str = full.lines().get(0) ?? "It can't be compiled."
     if full.contains("run_$pkg") && first.contains("unbound_name") { let need: str = "It needs a function that begins with: pub fn draw(mut p: bl.Pen)"; return (need.clone(), need) }
     let line: str = ""

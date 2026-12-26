@@ -192,7 +192,7 @@ pub fn Edit.split(mut e: Edit, id: str, at: f64, now: u64) -> str fails { Oops }
     let c = p.clips[i].clone()
     if t < c.start + SHORTEST - 0.0001 || t > c.start + c.length - SHORTEST + 0.0001 { fail oops("$id goes from ${short(c.start)} to ${short(c.start + c.length)}. ${short(at)} isn't inside it.") }
     let two = c.clone()
-    if c.src.ends_with(".blood") && c.whole == 0.0 { let w = c.from + c.length * c.speed; c.whole = w; two.whole = w }
+    if is_script(c.src) && c.whole == 0.0 { let w = c.from + c.length * c.speed; c.whole = w; two.whole = w }
     c.length = t - c.start
     c.fade_out = 0.0
     two.id = p.free_id(id)
@@ -308,7 +308,7 @@ pub fn Edit.set(mut e: Edit, who: str, name: str, value: str, tag: str, now: u64
     else if name == "src" { p.clips[i].src = value.clone() }
     else if name == "id" { if value.len() == 0 { fail oops("A clip needs a name.") }; p.clips[i].id = value.clone() }
     else {
-        if !p.clips[i].src.ends_with(".blood") { fail oops("$who has no $name. It has ${std.text.join(VALUES.to_vec(), ", ")}.") }
+        if !is_script(p.clips[i].src) { fail oops("$who has no $name. It has ${std.text.join(VALUES.to_vec(), ", ")}.") }
         let put = value.clone()
         if e.controls.lookup(p.clips[i].src) is .Some(all) {
             let known = false
