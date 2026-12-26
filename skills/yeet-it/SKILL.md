@@ -5,11 +5,17 @@ description: Open a pull request for the requested Bloodline work and get it mer
 
 # Yeet it
 
-“Yeet it” authorizes committing, pushing, opening a ready-for-review PR and merging the requested work. Proceed without asking again. Honor any narrower instructions. The goal is a verified merge.
+“Yeet it” authorizes committing, pushing, opening a ready-for-review PR and merging the requested work. Proceed without asking again. Honor any narrower instructions. The goal is a verified merge, and the merged version in the person's Applications folder.
 
 1. Identify the intended changes from the conversation, branch, commits, staged and unstaged diffs, and untracked files. Preserve unrelated work, including staged changes. Check the full diff against the intended base, normally the remote default branch. If on the base or a branch with unrelated commits, put only the requested work on a dedicated branch.
 2. Follow the repository's `AGENTS.md`. Reuse passing results for the same revision. Run any missing relevant checks and fix failures in scope. Commit only the intended changes and push the branch. Never push directly to the base or force-push over someone else's work.
 3. Reuse a matching open PR or create one with a concise summary and test results. Use the host's PR tools and link the PR to this thread. Confirm the base, head SHA and complete diff before merging.
 4. Merge immediately when allowed, using the repository's preferred method and the verified head SHA. If checks or approvals are pending, enable auto-merge on the dedicated branch or enter the required merge queue when available. Respect branch protections and required reviews. A queued or open PR is still pending.
 5. Follow the PR through completion. In T3, use `watch_pull_request` with `until: "merged"` while waiting, then end the turn. On each wake, reread the PR, check for new commits, address actionable feedback, fix relevant CI failures or conflicts, retest and push as needed. Merge promptly if ready and still open. Keep the watch active while waiting. If a blocker needs the user, explain the specific decision or access needed.
-6. Verify the host reports the PR merged into the intended base. End any remaining watch and report the PR link, merge result and tests. If closed without merging, report that outcome and respect the closure.
+6. Verify the host reports the PR merged into the intended base. End any remaining watch. If closed without merging, report that outcome and respect the closure.
+7. Update the installed app, so that the person has what was merged. Skip this if the PR only changed docs, skills or tests, or if `/Applications/Bloodline.app` isn't there.
+   - The app and the `bloodline` command belong to the main checkout, not to a worktree: `root=$(cat /Applications/Bloodline.app/Contents/Resources/root)`. Never run a plain `./build` in a worktree. It would tie the installed app to a folder that goes away. Use `./build --dev` there.
+   - If `pgrep -f "Bloodline.app/Contents/MacOS|target/bloodline"` finds an open editor, don't close it or replace it while it runs. Say that the update waits, and give the command below.
+   - Run `git -C "$root" pull --ff-only && (cd "$root" && ./build)`. The build puts the new app into Applications. If the checkout is on another branch, or its local changes are in the way, leave it as it is and say so.
+   - Check that `git -C "$root" log -1` has the merge and that `codesign --verify --strict /Applications/Bloodline.app` passes.
+8. Report the PR link, merge result, tests, and whether the installed app is up to date.
