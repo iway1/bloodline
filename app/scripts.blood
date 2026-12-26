@@ -57,7 +57,7 @@ pub struct Scripts {
 
 priv const ANSWER: u64 = 400000
 
-pub fn Scripts.open(dir: str, work: str, home: str) -> Scripts needs { std.sys.Fs, Mac } {
+pub fn Scripts.open(dir: str, work: str, home: str) -> Scripts needs { std.sys.Fs, std.sys.Env, Mac } {
     let s = Scripts { dir: dir.clone(), work: work.clone(), home: home.clone(), blood: find_blood(home), buf: Vec.filled<u8>(ANSWER, 0u8) }
     if s.blood.len() == 0 { s.trouble = "Blood isn't here. Run ./setup in $home." }
     try {
@@ -68,7 +68,8 @@ pub fn Scripts.open(dir: str, work: str, home: str) -> Scripts needs { std.sys.F
         std.sys.write_text("$work/scripts/bl/wide.blood", std.sys.Fs.read_text("$home/bl/wide.blood")?)?
     } catch { _ => s.trouble = "Can't write to $work." }
     Mac.setenv("BLOOD_DAEMON", "1")
-    Mac.setenv("BLOOD_CACHE_DIR", "$work/blood")
+    // All projects share it. Most of what lies there is the same for each of them.
+    Mac.setenv("BLOOD_CACHE_DIR", "${caches_dir()}/blood")
     s.start()
     s
 }

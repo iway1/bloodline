@@ -1,0 +1,26 @@
+# Bloodline
+
+A video editor for the Mac, in [Blood](https://blood-lang.org) 0.0.23, on top of Bloodshot.
+
+**To make or edit a video,** follow [the skill](skills/bloodline/SKILL.md). You don't need the code for that.
+
+**To change the editor itself:**
+
+- `./setup` once, then `./build --dev` after a change. It needs a Mac.
+- `tests/editor.py` tests the real editor, hidden and silent, in about 25 seconds. `tests/editor.py drag undo` runs only those. `tests/editor.py slow_film` is for 3D films. Every bug gets a test there.
+- Blood is new, so don't guess at its syntax: copy the style of what's here. `vendor/bloodshot/.toolchain/*/bin/blood guide` explains it.
+- [How it works](docs/how-it-works.md) says why it's built this way. Change it along with the code.
+- When a command, a control or a rule changes, change `HELP` in `app/cli.blood` and the skill too. An agent only knows what those say.
+
+| | |
+|---|---|
+| `app/run.blood` | the loop: agents, the disk, playback, the picture, export |
+| `app/cli.blood` | commands and help |
+| `app/state.blood`, `window.blood` | what the window knows, and what it looks like |
+| `app/project.blood`, `edit.blood` | `project.json`, and every change to it, with undo |
+| `app/scripts.blood`, `films.blood` | compiling scripts, and rendering 3D films |
+| `app/picture.blood`, `desk.blood` | drawing a frame |
+| `app/sound.blood`, `effects.blood` | mixing, and the list of effects |
+| `app/native/bridge.m` | what macOS has to do |
+| `bl/` | what scripts draw with. Changing a field of `Shape` changes `native/shapes.h` too. |
+| `native/clip_host.c` | the process that scripts run in |

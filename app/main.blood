@@ -49,7 +49,7 @@ priv fn in_app() -> bool needs { Mac } {
 
 /// Which project an app opens that was double-clicked: the one from last time, or whichever folder somebody picks.
 priv fn last_or_picked() -> str needs { Mac, std.sys.Fs, std.sys.Env } fails { Oops } {
-    let note = "${std.sys.Env.var("HOME") ?? "/tmp"}/Library/Caches/Bloodline/last"
+    let note = "${caches_dir()}/last"
     if read_text(note) is .Some(was) { if Mac.stamp("${was.trim()}/project.json") != 0i64 { return was.trim().clone() } }
     let room: Vec<u8> = Vec.filled<u8>(4096, 0u8)
     let n = Mac.pick(mut room, 1u32)

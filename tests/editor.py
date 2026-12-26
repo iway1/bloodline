@@ -6,9 +6,11 @@ people and agents do. They need a Mac, ffmpeg, and a finished ./build.
     tests/editor.py drag undo  only those with that in their name
     tests/editor.py slow_film  3D films: about a minute, and only by name
 """
-import concurrent.futures, json, math, os, shutil, struct, subprocess, sys, tempfile, time, traceback, wave
+import atexit, concurrent.futures, json, math, os, shutil, struct, subprocess, sys, tempfile, time, traceback, wave
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+CACHES = tempfile.mkdtemp(prefix="bl-caches-", dir="/tmp"); atexit.register(shutil.rmtree, CACHES, True)
+os.environ["BLOODLINE_CACHES"] = CACHES
 BLOODLINE = os.path.join(ROOT, "target", "bloodline")
 SCRIPT = """namespace title
 pub fn draw(mut p: bl.Pen) {

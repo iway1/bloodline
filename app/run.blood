@@ -15,9 +15,12 @@ pub fn home_of(dir: str) -> Home needs { Mac, std.sys.Env } {
     for _ in 0..6 { root = std.path.parent(root) catch { _ => break }; if Mac.stamp("$root/bl/bl.blood") != 0i64 { break } }
     let hash: u64 = 14695981039346656037
     for i in 0..dir.len() { hash = (hash ^ dir.byte(i).to_u64()).wrapping_mul(1099511628211) }
-    let caches = "${std.sys.Env.var("HOME") ?? "/tmp"}/Library/Caches/Bloodline/$hash"
+    let caches = "${caches_dir()}/$hash"
     Home { dir: dir.clone(), root, work: caches, door: "$caches/door", name: file_name(dir) }
 }
+
+/// Tests have a place of their own, and leave nothing behind.
+pub fn caches_dir() -> str needs { std.sys.Env } { std.sys.Env.var("BLOODLINE_CACHES") ?? "${std.sys.Env.var("HOME") ?? "/tmp"}/Library/Caches/Bloodline" }
 
 pub fn real_of(path: str) -> Option<str> needs { Mac } {
     let room: Vec<u8> = Vec.filled<u8>(4096, 0u8)

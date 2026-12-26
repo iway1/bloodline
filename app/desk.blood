@@ -19,7 +19,7 @@ pub linear struct Desk {
     tile: Vec<u8>
 }
 
-pub fn Desk.open(dir: str, p: Project, work: str, movies: str, home: str) -> Desk needs { std.sys.Fs, Mac, bloodshot.Host, ui.WindowHost } fails { bloodshot.Error } {
+pub fn Desk.open(dir: str, p: Project, work: str, movies: str, home: str) -> Desk needs { std.sys.Fs, std.sys.Env, Mac, bloodshot.Host, ui.WindowHost } fails { bloodshot.Error } {
     let s = Scripts.open(dir, work, home)
     let lib = Library.open(dir)
     errdefer { lib.close() }
