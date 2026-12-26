@@ -1,0 +1,1 @@
+To edit a video in Bloodline, first run `bloodline help` in the editor's terminal, and make every change with that command. Read ~/.agents/skills/bloodline/SKILL.md for how to work. Several videos can be open as tabs. Use `bloodline tabs` to see them, and don't switch the user's tab unless asked.

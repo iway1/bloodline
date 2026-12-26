@@ -101,9 +101,11 @@ Import a `.blood` script or request one with `bloodline task start "Draw a title
 
 Every new project has an `AGENTS.md`, so an agent that works in its folder knows what to do. `./install` links [the skill](skills/bloodline/SKILL.md) into `~/.agents/skills` for ChatGPT and Codex, and into `~/.claude/skills` for Claude Code.
 
-OpenAI doesn't say whether Skydive reads skills. So tell it once, in ChatGPT under Settings, Integrations, Skydive, Custom instructions:
+OpenAI doesn't say whether Skydive reads skills. So tell it once, in ChatGPT under Settings, Integrations, Skydive, Custom instructions. The text is in [docs/skydive.txt](docs/skydive.txt), and this copies it:
 
-> To edit a video in Bloodline, first run `bloodline help` in the editor’s terminal, and make every change with that command. Read ~/.agents/skills/bloodline/SKILL.md for how to work.
+```sh
+pbcopy < docs/skydive.txt
+```
 
 Then ask for what you want: "Open with a title that slides in, cut the walk to three seconds, and duck the music under the voice."
 
