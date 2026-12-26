@@ -49,9 +49,20 @@ Click **Terminal** above the tracks or press **⌘J** to open a shell below the 
 
 Click the timeline to use the editing keys again.
 
+## Several videos at once
+
+Every project you open is a tab in the same window: its own timeline, playhead, undo and terminal. Press **⌘T** or run `bloodline open other-video`. A tab shows how many of its assets are still loading and turns green when they're ready, so you can cut one video while others generate. The tabs are there again next time.
+
+**⇧⌘D** duplicates the whole project into a new tab, for another version of the same video. In a shell it's `bloodline create version-b --from my-video`.
+
+Agents work in any tab without taking yours away. Only the few tabs used last keep compilers in memory, so many can stay open.
+
 | Key | |
 |---|---|
 | Space | play or stop |
+| ⌘T, ⌘W | open a project in a tab, close the tab |
+| ⌃Tab, ⌘1 to ⌘9 | the next tab, or the one with that number |
+| ⇧⌘D | duplicate the project into a new tab |
 | Left, Right | one frame, or ten with Shift |
 | S | split at the playhead |
 | Backspace | delete, and close the gap with Shift |

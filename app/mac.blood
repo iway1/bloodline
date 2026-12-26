@@ -2,6 +2,7 @@
 namespace bloodline
 
 pub extern service Mac {
+    fn seat(k: u32) = "bl_seat"
     fn stamp(path: [u8]) -> i64 = "bl_stamp"
     fn setenv(name: [u8], value: [u8]) = "bl_setenv"
     fn self_path(mut out: [u8]) -> u64 = "bl_self"
@@ -41,6 +42,7 @@ pub extern service Mac {
 
     fn catalog(dir: [u8], request: [u8], mut out: [u8]) -> i64 = "bl_catalog"
     fn catalog_poll(dir: [u8], mut out: [u8]) -> i64 = "bl_catalog_poll"
+    fn copy_project(from: [u8], to: [u8], mut why: [u8]) -> i64 = "bl_copy_project"
     fn edit_source(path: [u8]) = "bl_edit_source"
     fn asset_file(dir: [u8], src: [u8], mode: u32, mut out: [u8]) -> u64 = "bl_asset_file"
     fn ghost(dir: [u8], src: [u8], mut out: [u8]) -> i64 = "bl_ghost"
@@ -54,10 +56,14 @@ pub extern service Mac {
     fn drop_open() = "bl_drop_open"
     fn dropped(mut out: [u8], mut at: [f32]) -> u64 = "bl_dropped"
     fn pick(mut out: [u8], folder: u32) -> u64 = "bl_pick"
+    fn pick_open() = "bl_pick_open"
+    fn picked(mut out: [u8]) -> u64 = "bl_picked"
     fn tell(words: [u8]) = "bl_tell"
     fn reveal(path: [u8], show: u32) = "bl_reveal"
 
     fn listen(path: [u8]) -> i32 = "bl_listen"
+    fn unlisten() = "bl_unlisten"
+    fn come() = "bl_come"
     fn ask(mut out: [u8]) -> i64 = "bl_ask"
     fn reply(who: u32, bytes: [u8]) = "bl_reply"
     fn send(path: [u8], input: [u8], mut out: [u8]) -> i64 = "bl_send"

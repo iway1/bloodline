@@ -14,7 +14,7 @@ priv fn find_project(named: str, here: str) -> str needs { Mac } fails { Oops } 
     }
 }
 
-priv fn create(path: str) -> str needs { Mac, std.sys.Fs } fails { Oops } {
+pub fn create(path: str) -> str needs { Mac, std.sys.Fs } fails { Oops } {
     if Mac.stamp("$path/project.json") != 0i64 { fail oops("There's a project in $path already.") }
     std.sys.Fs.make_dir_all(path) catch { _ => fail oops("Can't make the folder $path.") }
     let dir = real_of(path) ?? path.clone()
@@ -39,6 +39,7 @@ This folder is a video. `project.json` is its timeline, `clips/` has the blocks 
 - Change the timeline with the `bloodline` command, for example `bloodline move title --at 3`. `bloodline help` lists everything.
 - `bloodline help script` says what a script can draw with. Read it before you write one: Blood is new, so don't guess.
 - After every change to a script run `bloodline check`. It says what's wrong, and where.
+- One window holds several videos, each in a tab. `bloodline open <folder> --background` adds one without taking the person's tab away, `bloodline tabs` lists them, and `bloodline create <folder> --from <project>` starts a video as a copy of another. Commands work on tabs behind others too.
 - Look at what you made: `bloodline still look.png --at 2.5` writes a frame that you can open.
 - Somebody may be watching and editing in the open editor. Run `bloodline state` before you move things, and don't undo what isn't yours.
 "##
@@ -50,10 +51,11 @@ priv fn in_app() -> bool needs { Mac } {
     (std.text.from_utf8_slice(room[0..n]) ?? "").contains(".app/Contents/MacOS/")
 }
 
-/// Which project an app opens that was double-clicked: the one from last time, or whichever folder somebody picks.
+/// Which project an app opens that was double-clicked: the one in front last time, or whichever folder somebody picks.
 priv fn last_or_picked() -> str needs { Mac, std.sys.Fs, std.sys.Env } fails { Oops } {
-    let note = "${caches_dir()}/last"
-    if read_text(note) is .Some(was) { if Mac.stamp("${was.trim()}/project.json") != 0i64 { return was.trim().clone() } }
+    let was = last_session()
+    if Mac.stamp("${was.front}/project.json") != 0i64 { return was.front.clone() }
+    for dir in was.dirs { if Mac.stamp("$dir/project.json") != 0i64 { return dir.clone() } }
     let room: Vec<u8> = Vec.filled<u8>(4096, 0u8)
     let n = Mac.pick(mut room, 1u32)
     if n == 0 { return "" }
@@ -73,19 +75,60 @@ priv fn run(args: [str], here: str) -> (bool, str) needs { std.sys.Fs, std.sys.C
     if verb == "create" {
         let name = w.at(1)
         if name.len() == 0 { fail oops("The project needs a folder: bloodline create my-video") }
-        let dir = create(if name.starts_with("/") { name } else { "$here/$name" })?
+        let to = if name.starts_with("/") { name } else { "$here/$name" }
+        if w.named.contains("from") {
+            let from = home_of(find_project(w.option("from"), here)?)
+            // An open editor writes a change down a moment after it was made.
+            let answer: Vec<u8> = Vec.filled<u8>(4096, 0u8)
+            let n = Mac.send(from.door, "save", mut answer)
+            if n > 1i64 && answer[0] == '1' { fail oops(std.text.from_utf8_slice(answer[1..n.to_u64()]) ?? "") }
+            let dir = copy_project(from, to)?
+            return (true, "Copied ${from.name} to $dir. Open it with: bloodline open $dir")
+        }
+        let dir = create(to)?
         return (true, "Made $dir. Open it with: bloodline $name")
     }
     // A folder, or nothing: open the editor.
     if verb.len() == 0 || verb == "open" || Mac.stamp("${if verb.starts_with("/") { verb.clone() } else { "$here/$verb" }}/project.json") != 0i64 {
         let named = if verb == "open" { w.at(1) } else if verb.len() > 0 { verb.clone() } else { w.option("project") }
+        // Without --window, everything comes to one window, as tabs.
+        let shared = !w.named.contains("window")
+        let answer: Vec<u8> = Vec.filled<u8>(4096, 0u8)
+        if shared && named.len() == 0 && in_app() { if Mac.send(window_door(), "come", mut answer) > 0i64 { return (true, "") } }
         let dir = if named.len() == 0 && in_app() { last_or_picked()? } else { find_project(named, here)? }
         if dir.len() == 0 { return (true, "") }
         let home = home_of(dir)
-        std.sys.Fs.make_dir_all(home.work) catch { _ => () }
-        if w.option("hidden") != "yes" { std.sys.write_text("${std.path.parent(home.work) ?? "/tmp"}/last", dir) catch { _ => () } }
-        edit(home, w.option("quiet") == "yes", w.option("hidden") == "yes")?
+        let was = Session {}
+        if shared {
+            std.sys.Fs.make_dir_all(caches_dir()) catch { _ => fail oops("Can't write to ${caches_dir()}.") }
+            let sent = "open\u{1f}$dir${if w.named.contains("background") { "\u{1f}--background" } else { "" }}"
+            let tries = 0u32
+            loop {
+                let n = Mac.send(window_door(), sent, mut answer)
+                if n > 0i64 { return (answer[0] == '0', std.text.from_utf8_slice(answer[1..n.to_u64()]) ?? "") }
+                was = last_session()
+                if w.named.contains("background") {
+                    let there = false
+                    for x in was.dirs { if x == dir { there = true } }
+                    if !there { was.dirs.push(dir.clone()); was.save() }
+                    return (true, "No window is open. ${home.name} will be one of the tabs in the next one.")
+                }
+                if Mac.listen(window_door()) == 1i32 { break }
+                // Another one is just opening or closing.
+                tries += 1u32
+                if tries > 300u32 { fail oops("Bloodline's window doesn't answer.") }
+                Mac.nap(10u32)
+            }
+        }
+        edit(home, was, shared, w.option("quiet") == "yes", w.option("hidden") == "yes")?
         return (true, "")
+    }
+    if verb == "tabs" {
+        let answer: Vec<u8> = Vec.filled<u8>(262144, 0u8)
+        let json = w.named.contains("json")
+        let n = Mac.send(window_door(), if json { "tabs\u{1f}--json" } else { "tabs" }, mut answer)
+        if n <= 0i64 { return (true, if json { "[]" } else { "No window is open. Open a project with: bloodline open <folder>" }) }
+        return (answer[0] == '0', std.text.from_utf8_slice(answer[1..n.to_u64()]) ?? "")
     }
     let home = home_of(find_project(w.option("project"), here)?)
     if verb == "library" && w.at(1) == "check" {

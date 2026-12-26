@@ -2,6 +2,7 @@
 // media file, small pictures of a video for the timeline, files dropped on the window, a socket for commands,
 // and programs that run beside it. Everything here is called from the editor's one thread, and returns at once
 // unless it says otherwise.
+#import "seat.h"
 #import <AVFoundation/AVFoundation.h>
 #import <AppKit/AppKit.h>
 #import <objc/runtime.h>
@@ -20,6 +21,9 @@
 #include <unistd.h>
 
 typedef const uint8_t *Bytes;
+
+int bl_at;
+void bl_seat(uint32_t k) { bl_at = k < SEATS ? (int)k : 0; }
 extern char **environ;
 
 static NSString *text(Bytes p, size_t n) { return [[NSString alloc] initWithBytes:p length:n encoding:NSUTF8StringEncoding] ?: @""; }
@@ -58,7 +62,8 @@ uint64_t bl_real(Bytes path, size_t n, uint8_t *out, size_t cap) {
 // ── Programs that run beside the editor ──────────────────────────────────────────────────────
 
 enum { JOBS = 8, SAID = 1 << 16 };
-static struct { pid_t pid; int fd; size_t n; bool shut; uint8_t said[SAID]; } jobs[JOBS];
+static struct { pid_t pid; int fd; size_t n; bool shut; uint8_t said[SAID]; } all_jobs[SEATS][JOBS];
+#define jobs all_jobs[bl_at]
 
 static pid_t start(NSArray<NSString *> *args, NSString *dir, int in, int out, int err) {
     posix_spawn_file_actions_t fa; posix_spawn_file_actions_init(&fa);
@@ -114,7 +119,8 @@ void bl_job_stop(uint32_t k) {
 
 // ── The process that runs the clips ──────────────────────────────────────────────────────────
 
-static struct { pid_t pid; int in, out; } clips;
+static struct { pid_t pid; int in, out; } all_clips[SEATS];
+#define clips all_clips[bl_at]
 
 void bl_clips_stop(void) {
     if (!clips.pid) return;
@@ -281,7 +287,7 @@ float bl_sound_peak(uint32_t side) { return atomic_load(&peak[side & 1]); }
 // ── Sound and pictures out of files, made in the background ──────────────────────────────────
 
 typedef struct { _Atomic int state; void *data; uint64_t n; } Task; // 0 free, 1 working, 2 here, 3 failed
-enum { TASKS = 64 };
+enum { TASKS = 512 };
 static Task tasks[TASKS];
 static int32_t task_new(void) { for (int i = 0; i < TASKS; i++) if (!atomic_load(&tasks[i].state)) { atomic_store(&tasks[i].state, 1); tasks[i].data = NULL; tasks[i].n = 0; return i; } return -1; }
 static dispatch_queue_t behind(void) { static dispatch_queue_t q; if (!q) q = dispatch_queue_create("bloodline", dispatch_queue_attr_make_with_qos_class(DISPATCH_QUEUE_CONCURRENT, QOS_CLASS_UTILITY, 0)); return q; }
@@ -415,10 +421,29 @@ uint64_t bl_pick(uint8_t *out, size_t cap, uint32_t folder) { @autoreleasepool {
     NSMutableArray *a = [NSMutableArray new]; for (NSURL *u in p.URLs) [a addObject:u.path];
     return give(a, out, cap);
 } }
+/// The same for a folder while the editor goes on. `bl_picked` has the answer once.
+static NSOpenPanel *panel; static NSString *picked;
+void bl_pick_open(void) { @autoreleasepool {
+    if (panel) { [panel makeKeyAndOrderFront:nil]; return; }
+    panel = [NSOpenPanel openPanel];
+    panel.message = @"Pick a video’s folder, or an empty one for a new video."; panel.prompt = @"Open";
+    panel.canChooseDirectories = YES; panel.canChooseFiles = NO; panel.canCreateDirectories = YES;
+    [panel beginWithCompletionHandler:^(NSModalResponse r) { if (r == NSModalResponseOK) picked = panel.URL.path; panel = nil; }];
+} }
+uint64_t bl_picked(uint8_t *out, size_t cap) { @autoreleasepool {
+    if (!picked) return 0;
+    NSArray *a = @[picked]; picked = nil;
+    return give(a, out, cap);
+} }
 /// Says something to somebody who has no terminal open.
 void bl_tell(Bytes words, size_t n) { @autoreleasepool {
     [NSApplication sharedApplication]; [NSApp setActivationPolicy:NSApplicationActivationPolicyRegular]; [NSApp activate];
     NSAlert *a = [NSAlert new]; a.messageText = @"Bloodline can’t go on"; a.informativeText = text(words, n); [a runModal];
+} }
+/// Brings the window to the front, when somebody opened something in it from outside.
+void bl_come(void) { @autoreleasepool {
+    for (NSWindow *w in NSApp.windows) if (w.visible || w.miniaturized) [w makeKeyAndOrderFront:nil];
+    [NSApp activate];
 } }
 /// Opens a file as a double click would, or shows it in the Finder.
 void bl_reveal(Bytes path, size_t n, uint32_t show) { @autoreleasepool {
@@ -429,7 +454,9 @@ void bl_reveal(Bytes path, size_t n, uint32_t show) { @autoreleasepool {
 // ── Commands from outside ────────────────────────────────────────────────────────────────────
 
 enum { CALLS = 16, LETTER = 1 << 16 };
-static int door = -1; static struct { int fd; size_t n; uint8_t in[LETTER]; } calls[CALLS];
+// `owner` is the lock file, one more than its number. 0: this seat has no door.
+static struct { int fd, owner; struct { int fd; size_t n; uint8_t in[LETTER]; } calls[CALLS]; } doors[SEATS];
+#define calls doors[bl_at].calls
 
 static bool address(struct sockaddr_un *a, Bytes path, size_t n) {
     memset(a, 0, sizeof *a); a->sun_family = AF_UNIX; if (n >= sizeof a->sun_path) return false;
@@ -437,9 +464,9 @@ static bool address(struct sockaddr_un *a, Bytes path, size_t n) {
 }
 /// 1: other programs of this user can now send commands here. 0: they can't, for instance because the project is open already.
 int32_t bl_listen(Bytes path, size_t n) {
-    struct sockaddr_un a; if (!address(&a, path, n)) return 0;
+    struct sockaddr_un a; if (doors[bl_at].owner || !address(&a, path, n)) return 0;
     // A busy editor can have a full accept queue. A failed connection alone
-    // doesn't mean its socket is stale. Hold this lock until process exit.
+    // doesn't mean its socket is stale. Hold this lock until the door closes.
     char lock[sizeof a.sun_path + 6];
     snprintf(lock, sizeof lock, "%s.lock", a.sun_path);
     int owner = open(lock, O_RDWR | O_CREAT | O_EXLOCK | O_NONBLOCK | O_CLOEXEC | O_NOFOLLOW, 0600);
@@ -450,14 +477,20 @@ int32_t bl_listen(Bytes path, size_t n) {
     s = socket(AF_UNIX, SOCK_STREAM, 0); mode_t was = umask(0077);
     bool ok = s >= 0 && !bind(s, (struct sockaddr *)&a, sizeof a) && !listen(s, 8); umask(was);
     if (!ok) { if (s >= 0) close(s); close(owner); return 0; }
-    fcntl(s, F_SETFL, O_NONBLOCK); fcntl(s, F_SETFD, FD_CLOEXEC); door = s;
+    fcntl(s, F_SETFL, O_NONBLOCK); fcntl(s, F_SETFD, FD_CLOEXEC); doors[bl_at].fd = s; doors[bl_at].owner = owner + 1;
     for (int i = 0; i < CALLS; i++) calls[i].fd = -1;
     return 1;
 }
+/// Nobody gets in here any more. Another window may have the project now.
+void bl_unlisten(void) {
+    if (!doors[bl_at].owner) return;
+    for (int i = 0; i < CALLS; i++) if (calls[i].fd >= 0) { close(calls[i].fd); calls[i].fd = -1; }
+    close(doors[bl_at].fd); close(doors[bl_at].owner - 1); doors[bl_at].owner = 0;
+}
 /// The next command that has arrived: who asks times 2^32, plus its size. -1 if there is none. A command ends with a 0.
 int64_t bl_ask(uint8_t *out, size_t cap) {
-    if (door < 0) return -1;
-    int s = accept(door, NULL, NULL);
+    if (!doors[bl_at].owner) return -1;
+    int s = accept(doors[bl_at].fd, NULL, NULL);
     if (s >= 0) {
         fcntl(s, F_SETFL, O_NONBLOCK); fcntl(s, F_SETFD, FD_CLOEXEC);
         int i = 0; while (i < CALLS && calls[i].fd >= 0) i++;

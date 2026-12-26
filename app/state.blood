@@ -19,13 +19,16 @@ pub enum Msg {
     Tall { ev: ui.DragEvent }
     Panel { ev: ui.DragEvent }
     Shell { kind: ui.InputKind, mods: ui.Mods }
+    /// The tab with this number, from the left.
+    Tab { i: u64 }
+    CloseTab { i: u64 }
 }
 
 @derive(Copy, Eq)
-pub enum Act { Play, First, Last, Back, On, BackMore, OnMore, Split, Delete, CloseGap, Twice, Undo, Redo, In, Out, Fit, New, Export, Nothing, Snap, Allow, Catalog, Folder, Terminal }
+pub enum Act { Play, First, Last, Back, On, BackMore, OnMore, Split, Delete, CloseGap, Twice, Undo, Redo, In, Out, Fit, New, Export, Nothing, Snap, Allow, Catalog, Folder, Terminal, NewTab, CopyTab, EndTab, NextTab, TabBefore }
 
 /// What the window asks of the part that can reach files and other programs.
-pub enum Wish { Allow, New, Export, Seek, Folder, CopyBlock { id: str, split: bool }, BloodAction { src: str, what: str }, Reveal { src: str }, UseAsset { src: str, replace: bool }, Retry { task: str } }
+pub enum Wish { Allow, New, Export, Seek, Folder, CopyBlock { id: str, split: bool }, BloodAction { src: str, what: str }, Reveal { src: str }, UseAsset { src: str, replace: bool }, Retry { task: str }, Tab { i: u64 }, CloseTab { i: u64 }, OpenTab, CopyTab }
 
 @derive(Copy, Eq)
 pub enum Part { All, Start, End }
@@ -96,9 +99,13 @@ pub struct Ui {
     work: str = ""
     /// What's wrong with project.json, if somebody broke it.
     broken: str = ""
+    /// All tabs of the window, and the name of the one in front if it isn't this one.
+    tabs: Vec<TabInfo> = []
+    behind: str = ""
 }
 
 pub const HEAD: f32 = 148.0
+pub const TABS: f32 = 36.0
 pub const BAR: f32 = 48.0
 pub const TOOLS: f32 = 38.0
 pub const RULER: f32 = 26.0
@@ -122,7 +129,7 @@ pub fn row_h(p: Project, track: str) -> f32 {
 
 pub fn Ui.lanes_w(u: Ui) -> f32 { std.num.max<f32>(u.w - HEAD, 100.0) }
 /// Keep the chosen height when the terminal temporarily takes space away from the tracks.
-priv fn Ui.timeline_limit(u: Ui) -> f32 { std.num.max<f32>(170.0, u.h - u.panel_h() - 180.0) }
+priv fn Ui.timeline_limit(u: Ui) -> f32 { std.num.max<f32>(170.0, u.h - u.panel_h() - 180.0 - TABS) }
 pub fn Ui.timeline_h(u: Ui) -> f32 { std.num.min<f32>(u.tall, u.timeline_limit()) }
 pub fn Ui.lanes_h(u: Ui) -> f32 { std.num.max<f32>(u.timeline_h() - TOOLS - RULER, 40.0) }
 pub fn Ui.x_of(u: Ui, t: f64) -> f64 { (t - u.left) * u.zoom }
@@ -168,6 +175,8 @@ pub fn Ui.on(mut u: Ui, move m: Msg) {
         .BloodAction { src, what } => u.wishes.push(.BloodAction { src: src.clone(), what: what.clone() })
         .AssetAction { src, replace } => u.wishes.push(.UseAsset { src: src.clone(), replace })
         .Choose { id } => u.pick = id.clone()
+        .Tab { i } => u.wishes.push(.Tab { i })
+        .CloseTab { i } => u.wishes.push(.CloseTab { i })
         .Do { what } => u.act(what)
         .Shell { kind, mods } => u.term.input(move kind, mods)
         .Panel { ev } => {
@@ -176,7 +185,7 @@ pub fn Ui.on(mut u: Ui, move m: Msg) {
         }
         .Tall { ev } => {
             if ev.kind is .Start { u.tall0 = u.timeline_h(); return }
-            u.tall = std.num.clamp<f32>(u.tall0 - ev.dy, 170.0, if u.term.open { u.timeline_limit() } else { std.num.max<f32>(u.h - 260.0, 180.0) })
+            u.tall = std.num.clamp<f32>(u.tall0 - ev.dy, 170.0, if u.term.open { u.timeline_limit() } else { std.num.max<f32>(u.h - 260.0 - TABS, 180.0) })
         }
     }
 }
@@ -241,8 +250,16 @@ pub fn Ui.act(mut u: Ui, what: Act) {
             u.term.active = false
         }
         .Allow => u.wishes.push(.Allow)
+        .NewTab => u.wishes.push(.OpenTab)
+        .CopyTab => u.wishes.push(.CopyTab)
+        .EndTab => u.wishes.push(.CloseTab { i: u.tab() })
+        .NextTab => { if u.tabs.len() > 1 { u.wishes.push(.Tab { i: (u.tab() + 1) % u.tabs.len() }) } }
+        .TabBefore => { if u.tabs.len() > 1 { u.wishes.push(.Tab { i: (u.tab() + u.tabs.len() - 1) % u.tabs.len() }) } }
     }
 }
+
+/// Which tab this is, from the left.
+priv fn Ui.tab(u: Ui) -> u64 { for i in 0..u.tabs.len() { if u.tabs[i].front { return i } }; 0 }
 
 priv fn Ui.under(u: Ui, id: str) -> bool { if u.e.p.clip(id) is .Some(i) { u.at > u.e.p.clips[i].start && u.at < u.e.p.clips[i].start + u.e.p.clips[i].length } else { false } }
 priv fn Ui.step(mut u: Ui, by: f64) { u.at = u.e.p.frame_at(std.num.clamp<f64>(u.at + by, 0.0, u.e.p.long())); u.wishes.push(.Seek) }

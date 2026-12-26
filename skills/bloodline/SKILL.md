@@ -1,6 +1,6 @@
 ---
 name: bloodline
-description: Make and edit videos in Bloodline, a Mac video editor whose timeline blocks can be Blood scripts that reload the moment they are saved. Use when asked to make, cut, animate, title, score or export a video in a folder with a project.json from Bloodline, to generate, fetch, import or revise assets in a Bloodline project library, to manage background T3 Code tasks, to put placeholders for assets on the timeline and edit around them, to place pending or ready assets, to edit shared Blood assets, live links or local block overrides, to write or change a .blood clip, to fix or mix its sound, or to work in the open Bloodline window.
+description: Make and edit videos in Bloodline, a Mac video editor whose timeline blocks can be Blood scripts that reload the moment they are saved. Use when asked to make, cut, animate, title, score or export a video in a folder with a project.json from Bloodline, to generate, fetch, import or revise assets in a Bloodline project library, to manage background T3 Code tasks, to put placeholders for assets on the timeline and edit around them, to place pending or ready assets, to edit shared Blood assets, live links or local block overrides, to work on several videos at once in tabs or duplicate a project, to write or change a .blood clip, to fix or mix its sound, or to work in the open Bloodline window.
 ---
 
 # Bloodline
@@ -17,6 +17,17 @@ If `bloodline` isn't a command here, try `~/.local/bin/bloodline`, or `target/bl
 4. **Look at it.** `bloodline still look.png --at 2.5` waits for your last save and writes that frame. `--at 0.2,1.5,2.9` puts several frames into one picture, which shows how something moves: take a clip's beginning, its middle, and just before it ends. Open the picture. A script that compiles can still look wrong. If the answer says MISTAKE, the picture shows the version before yours.
 
 Times are seconds on the timeline, or `0:02.15` for minutes, seconds and frames. `+0.5` and `-0.5` are relative.
+
+## Several videos at once
+
+One window holds many projects, each in a tab: separate videos, with their own timeline, playhead, undo, library and terminal.
+
+- `bloodline open <folder> --background` adds a tab and leaves the person where they are. Without `--background` it comes to the front, so only do that when they ask to see it. If no window is open, `--background` adds it to the tabs of the next one, and `bloodline open <folder>` opens the window and **runs until it closes**, so start that in the background.
+- `bloodline tabs --json` lists each tab with `name`, `dir`, `front`, `loading`, `failed`, `ready` and `exporting`. That's the quickest way to see where assets have arrived.
+- Commands go to the project of the folder you're in, or `--project <folder>`. They work the same in front, behind and closed. Only `play` and `shot` need the tab in front. `state --json` says `"front"`. Don't bring a tab to the front just to edit it.
+- To make variants, copy a whole project: `bloodline create <new folder> --from <project>`, then open it. The copy has the same timeline and assets and goes its own way from there. Assets that were still loading arrive in both, and are generated once. `task iterate` in the copy starts a thread of its own and doesn't touch the original.
+- Projects share nothing else. To use an asset elsewhere, import its file with `bloodline library import <file> --project <folder>`.
+- `bloodline close` closes a tab. Never close one that you didn't open.
 
 ## Scripts
 
@@ -184,6 +195,8 @@ bloodline fx voice set compressor ratio=4
 
 For agents who see the screen and use the mouse. Files and commands are faster and exact, so use those if you can.
 
+- The row at the top has a tab for each project. A yellow note says how many of its assets are loading, a green one that they're ready since somebody last looked, and a red one that some failed. Click a tab to go there and its × to close it. **+** (Command-T) opens a folder in a new tab, and an empty folder becomes a new project. The button beside it (Shift-Command-D) duplicates the project into a new tab.
+- Command-W closes the tab, Control-Tab and Shift-Command-] go to the next one, Shift-Command-[ to the one before, and Command-1 to 9 to the one with that number (9 is the last). These work from the terminal too. An exporting tab can't be closed. The tabs come back when the window is opened again.
 - The timeline is below the picture, and every block has its name on it. Drag the middle of a block to move it, and its last few pixels at either end to trim it. It snaps to other blocks and to the playhead, and N turns that off and on.
 - Command and L opens Library. Click a ready filename to reveal it in Finder. Add at playhead places a ready or loading version. With its block selected, Replace on another version switches that block. **Retry** on a failed block, or **Retry task** in Library, does a failed version again.
 - For Blood assets, **Edit asset** opens the shared file and **Add live** follows its changes. With a block selected, **Edit block** opens a local override. **Pin** freezes a live link and **Link live** reconnects it.

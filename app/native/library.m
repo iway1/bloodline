@@ -1,6 +1,7 @@
 // A library is ordinary files. One folder per agent task, with a record and a
 // private inbox for each unfinished version. Only the editor's "add" edits a video.
 #import "controller.h"
+#import "seat.h"
 #import <AppKit/AppKit.h>
 #include <fcntl.h>
 #include <mach-o/dyld.h>
@@ -87,11 +88,18 @@ static NSString *label(NSDictionary *t) {
 static NSString *binding(NSString *dir) {
     NSString *base = NSProcessInfo.processInfo.environment[@"BLOODLINE_CACHES"] ?:
         [NSHomeDirectory() stringByAppendingPathComponent:@"Library/Application Support/Bloodline"];
-    return join(join(base, @"controllers"), dir.lastPathComponent);
+    // Copies of a project keep the IDs of its tasks, so the folder is part of the name.
+    uint64_t hash = 14695981039346656037u;
+    for (const char *c = dir.UTF8String; *c; c++) hash = (hash ^ (uint8_t)*c) * 1099511628211u;
+    return join(join(base, @"controllers"), [NSString stringWithFormat:@"%@-%016llx", dir.lastPathComponent, hash]);
+}
+// Where receipts were before that.
+static NSString *oldBinding(NSString *dir) {
+    return join(binding(dir).stringByDeletingLastPathComponent, dir.lastPathComponent);
 }
 static NSArray *identity(NSString *dir, NSDictionary *t) { return @[dir, t[@"controller"], t[@"threadId"] ?: @""]; }
 static BOOL local(NSString *dir, NSDictionary *t) {
-    NSData *receipt = [NSData dataWithContentsOfFile:binding(dir)];
+    NSData *receipt = [NSData dataWithContentsOfFile:binding(dir)] ?: [NSData dataWithContentsOfFile:oldBinding(dir)];
     return receipt && [identity(dir,t) isEqual:[NSJSONSerialization JSONObjectWithData:receipt options:0 error:nil]];
 }
 static BOOL remember(NSString *dir, NSDictionary *t) {
@@ -104,10 +112,66 @@ static int lock(NSString *dir) {
     return fd;
 }
 
+// The finished files of a version, from its inbox to where they stay. What it answers is the version's status, or
+// nothing if it couldn't be done now.
+static NSString *publish(NSString *dir, NSMutableDictionary *t, NSMutableDictionary *v, NSString *reply) {
+    NSUInteger n = [t[@"versions"] count];
+    NSString *stage = inbox(dir, n), *dest = join(dir, version(n));
+    if (file(stage, YES)) {
+        // A text-only job can answer in the thread instead of writing a file.
+        if ([t[@"text"] boolValue] && [reply length])
+            [[reply dataUsingEncoding:NSUTF8StringEncoding] writeToFile:join(stage, t[@"name"]) options:NSDataWritingWithoutOverwriting error:nil];
+        if (renamex_np(stage.fileSystemRepresentation, dest.fileSystemRepresentation, RENAME_EXCL)) return nil;
+    }
+    if (!file(dest, YES) || !file(join(dest, t[@"name"]), NO)) {
+        v[@"error"] = [NSString stringWithFormat:@"Finished without %@.", t[@"name"]];
+        return @"failed";
+    }
+    for (NSString *name in [NSFileManager.defaultManager contentsOfDirectoryAtPath:dest error:nil]) {
+        if (!component(name) || !blood(name) || !file(join(dest,name),NO)) continue;
+        if (!publishSource(dir,name,n))
+            v[@"notice"] = @"The new version is pinned separately. Check the shared source for local edits or a write error.";
+    }
+    return @"completed";
+}
+
+// A copy of a project has no part in the thread. What was still being made when it was copied comes from the
+// project that asked for it, as soon as that has it.
+static void refresh(NSString *project, NSString *dir, NSMutableDictionary *t);
+static void follow(NSString *dir, NSMutableDictionary *t) {
+    NSString *from = t[@"follow"];
+    NSUInteger n = [t[@"versions"] count];
+    NSMutableDictionary *o = readTask(from);
+    if (o) refresh(from.stringByDeletingLastPathComponent.stringByDeletingLastPathComponent, from, o);
+    NSDictionary *v = [o[@"versions"] count] >= n ? o[@"versions"][n-1] : nil;
+    if (active(v)) return;
+    int fd = lock(dir);
+    if (fd < 0) return;
+    NSMutableDictionary *current = readTask(dir), *mine = [current[@"versions"] lastObject];
+    if ([current isEqual:t] && active(mine)) {
+        NSString *stage = inbox(dir, n), *made = join(from, version(n)), *status = @"failed";
+        BOOL done = [v[@"status"] isEqual:@"completed"] && file(join(made, t[@"name"]), NO);
+        if (done && !file(join(dir, version(n)), YES)) {
+            [NSFileManager.defaultManager removeItemAtPath:stage error:nil];
+            done = [NSFileManager.defaultManager copyItemAtPath:made toPath:stage error:nil];
+        }
+        if (done) status = publish(dir, current, mine, nil);
+        else mine[@"error"] = [v[@"error"] ?: v[@"reply"] description] ?: @"The project that asked for this doesn't have it.";
+        if (status) {
+            mine[@"status"] = status;
+            [current removeObjectForKey:@"follow"];
+            save(dir, current);
+        }
+    }
+    if (current) [t setDictionary:current];
+    close(fd);
+}
+
 static void refresh(NSString *project, NSString *dir, NSMutableDictionary *t) {
     NSMutableDictionary *v = [t[@"versions"] lastObject];
     if (!active(v)) return;
     if (!local(dir, t)) { t[@"notice"] = @"This controller belongs to another project or computer."; return; }
+    if ([t[@"follow"] isKindOfClass:NSString.class]) { follow(dir, t); return; }
     if (starting(v)) {
         // The launching process holds the lock from the reservation until the controller has answered.
         int fd = lock(dir);
@@ -132,28 +196,8 @@ static void refresh(NSString *project, NSString *dir, NSMutableDictionary *t) {
         NSString *status = update[@"status"];
         if ([update[@"link"] isKindOfClass:NSString.class]) t[@"link"] = update[@"link"];
         if ([status isEqual:@"completed"]) {
-            NSUInteger n = [t[@"versions"] count];
-            NSString *stage = inbox(dir, n), *dest = join(dir, version(n));
-            if (file(stage, YES)) {
-                // A text-only job can answer in the thread instead of writing a file.
-                if ([t[@"text"] boolValue] && [update[@"reply"] length])
-                    [[update[@"reply"] dataUsingEncoding:NSUTF8StringEncoding] writeToFile:join(stage, t[@"name"]) options:NSDataWritingWithoutOverwriting error:nil];
-                if (renamex_np(stage.fileSystemRepresentation, dest.fileSystemRepresentation, RENAME_EXCL)) {
-                    t[@"notice"] = @"Couldn't publish the task output.";
-                    close(fd);
-                    return;
-                }
-            }
-            if (!file(dest, YES) || !file(join(dest, t[@"name"]), NO)) {
-                status = @"failed";
-                v[@"error"] = [NSString stringWithFormat:@"Finished without %@.", t[@"name"]];
-            } else {
-                for (NSString *name in [NSFileManager.defaultManager contentsOfDirectoryAtPath:dest error:nil]) {
-                    if (!component(name) || !blood(name) || !file(join(dest,name),NO)) continue;
-                    if (!publishSource(dir,name,n))
-                        v[@"notice"] = @"The new version is pinned separately. Check the shared source for local edits or a write error.";
-                }
-            }
+            status = publish(dir, t, v, update[@"reply"]);
+            if (!status) { t[@"notice"] = @"Couldn't publish the task output."; close(fd); return; }
         }
         v[@"status"] = status;
         if (!active(v)) v[@"reply"] = update[@"reply"];
@@ -223,6 +267,7 @@ static NSMutableDictionary *reserve(NSString *project, NSDictionary *q, NSString
             if ([q[@"w"] intValue] > 0) { t[@"w"] = q[@"w"]; t[@"h"] = q[@"h"]; }
         } else {
             t = readTask(dir);
+            [t removeObjectForKey:@"follow"];
             if (!t || !local(dir, t)) { *error = @"No local controller for this task."; return nil; }
             NSString *status = [t[@"versions"] lastObject][@"status"];
             if (active([t[@"versions"] lastObject])) { *error = @"This task is still running. See task show first."; return nil; }
@@ -321,6 +366,7 @@ static NSDictionary *launch(NSString *project, NSString *key, NSString **error) 
         if (!message) return fail(dir, t, @"The message for this task is missing. Retry it.");
         id<BLController> agent = bl_controller(t[@"controller"], project);
         NSString *thread = t[@"threadId"];
+        if (![t[@"title"] length]) t[@"title"] = [@"Bloodline · " stringByAppendingString:t[@"name"]];
         NSDictionary *handle = thread ? [agent resume:thread message:message error:&why] : [agent start:message options:t error:&why];
         if (!handle) return fail(dir, t, why ?: @"T3 Code didn't start the task.");
         if (!component(handle[@"threadId"]) || ![handle[@"runId"] isKindOfClass:NSString.class] || ![handle[@"runId"] length] ||
@@ -462,16 +508,17 @@ int64_t bl_catalog(const uint8_t *p, size_t len, const uint8_t *request, size_t 
 } }
 
 // The window consumes snapshots. No process launch, wait, or file enumeration on the frame loop.
-static _Atomic(bool) busy;
-static NSData *snapshot;
+static struct { _Atomic(bool) busy; unsigned tick; NSString *project; NSData *assets; } seen[SEATS];
 int64_t bl_catalog_poll(const uint8_t *p, size_t len, uint8_t *out, size_t cap) { @autoreleasepool {
-    if (atomic_exchange(&busy,true)) return 0;
+    int k = bl_at;
+    if (atomic_exchange(&seen[k].busy,true)) return 0;
     NSString *project = [[NSString alloc] initWithBytes:p length:len encoding:NSUTF8StringEncoding];
-    int64_t count = answer(snapshot,out,cap,NO);
+    // The seat may have been somebody else's a moment ago.
+    int64_t count = [seen[k].project isEqual:project] ? answer(seen[k].assets,out,cap,NO) : 0;
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY,0), ^{ @autoreleasepool {
-        static unsigned tick;
-        snapshot = json(catalog(project,tick++ % 6 == 0,nil)[@"assets"]);
-        atomic_store(&busy,false);
+        seen[k].assets = json(catalog(project,seen[k].tick++ % 6 == 0,nil)[@"assets"]);
+        seen[k].project = project;
+        atomic_store(&seen[k].busy,false);
     } });
     return count;
 } }
@@ -571,4 +618,53 @@ void bl_edit_source(const uint8_t *p, size_t len) { @autoreleasepool {
     NSURL *app = [ws URLForApplicationToOpenURL:url] ?: [ws URLForApplicationWithBundleIdentifier:@"com.apple.TextEdit"];
     if (app) [ws openURLs:@[url] withApplicationAtURL:app configuration:NSWorkspaceOpenConfiguration.configuration completionHandler:nil];
     else [ws activateFileViewerSelectingURLs:@[url]];
+} }
+
+// A video of its own that begins like this one. The files are clones, so this is quick and takes no room.
+static NSString *copyProject(NSString *from, NSString *to) {
+    NSFileManager *fm = NSFileManager.defaultManager;
+    NSError *why;
+    if (!file(join(from, @"project.json"), NO)) return [NSString stringWithFormat:@"There's no project in %@.", from];
+    if ([[to stringByAppendingString:@"/"] hasPrefix:[from stringByAppendingString:@"/"]]) return @"A copy can't be inside the project.";
+    if ([fm fileExistsAtPath:to]) return [NSString stringWithFormat:@"%@ is there already.", to];
+    NSString *part = join(to.stringByDeletingLastPathComponent, [NSString stringWithFormat:@".%@.part", NSUUID.UUID.UUIDString]);
+    if (mkdir(part.fileSystemRepresentation, 0755)) return [NSString stringWithFormat:@"Can't write to %@.", to.stringByDeletingLastPathComponent];
+    NSString *movie = [from.lastPathComponent stringByAppendingPathExtension:@"mp4"];
+    for (NSString *name in [fm contentsOfDirectoryAtPath:from error:nil]) {
+        // The finished movie is the other video's, and so is its history.
+        if ([@[@".git", @".DS_Store", movie] containsObject:name]) continue;
+        if (![fm copyItemAtPath:join(from,name) toPath:join(part,name) error:&why]) { [fm removeItemAtPath:part error:nil]; return why.localizedDescription; }
+    }
+    NSMutableArray *made = [NSMutableArray array];
+    NSString *library = join(part, @"library");
+    if (file(library, YES)) for (NSString *key in names(library)) {
+        NSString *dir = join(library,key), *origin = join(join(from,@"library"),key), *home = join(join(to,@"library"),key);
+        NSMutableDictionary *t = readTask(dir);
+        if (!t || !local(origin, readTask(origin) ?: t)) continue;
+        [fm removeItemAtPath:join(dir, @".message") error:nil];
+        // Another version from here gets a thread of its own, which finds the earlier ones as files.
+        [t removeObjectForKey:@"threadId"];
+        [t removeObjectForKey:@"link"];
+        NSMutableDictionary *v = [t[@"versions"] lastObject];
+        NSUInteger n = [t[@"versions"] count];
+        BOOL missing = !file(join(join(dir, version(n)), t[@"name"]), NO);
+        if (active(v) || ([v[@"status"] isEqual:@"completed"] && missing && [fm fileExistsAtPath:join(join(origin, version(n)), t[@"name"])])) {
+            if (!active(v)) v[@"status"] = @"running";
+            if (!t[@"follow"]) t[@"follow"] = origin;
+            [fm removeItemAtPath:inbox(dir, n) error:nil];
+        }
+        if (!save(dir, t) || !remember(home, t)) { [fm removeItemAtPath:part error:nil]; return @"Can't copy the project's tasks."; }
+        [made addObject:binding(home)];
+    }
+    if (renamex_np(part.fileSystemRepresentation, to.fileSystemRepresentation, RENAME_EXCL)) {
+        for (NSString *path in made) [fm removeItemAtPath:path error:nil];
+        [fm removeItemAtPath:part error:nil];
+        return [NSString stringWithFormat:@"Can't make %@.", to];
+    }
+    return nil;
+}
+/// 0 if it worked. Otherwise how long the reason is.
+int64_t bl_copy_project(const uint8_t *p, size_t len, const uint8_t *q, size_t n, uint8_t *out, size_t cap) { @autoreleasepool {
+    NSString *why = copyProject([[NSString alloc] initWithBytes:p length:len encoding:NSUTF8StringEncoding], [[NSString alloc] initWithBytes:q length:n encoding:NSUTF8StringEncoding]);
+    return why ? answer([why dataUsingEncoding:NSUTF8StringEncoding], out, cap, NO) : 0;
 } }

@@ -19,7 +19,8 @@ A video editor for the Mac, in [Blood](https://blood-lang.org) 0.0.23, on top of
 
 | | |
 |---|---|
-| `app/run.blood` | the loop: agents, the disk, playback, the picture, export |
+| `app/run.blood` | the window's loop: agents, tabs, presses, export |
+| `app/tabs.blood` | one project in the window: the disk, scripts, playback, the picture, and when it rests |
 | `app/cli.blood` | commands and help |
 | `app/state.blood`, `window.blood` | what the window knows, and what it looks like |
 | `app/project.blood`, `edit.blood` | `project.json`, and every change to it, with undo |

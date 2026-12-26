@@ -12,7 +12,7 @@ pub fn words_of(args: [str]) -> Words {
         if args[i].starts_with("--") && args[i].len() > 2 {
             let name = args[i][2..args[i].len()].clone()
             if seek(name, "=", 0) is .Some(k) { w.named.insert(name[0..k].clone(), name[k + 1..name.len()].clone()) }
-            else if name == "live" || name == "json" || name == "close" || name == "film" || name == "swap" { w.named.insert(move name, "yes") }
+            else if name == "live" || name == "json" || name == "close" || name == "film" || name == "swap" || name == "background" || name == "window" { w.named.insert(move name, "yes") }
             else if i + 1 < args.len() { w.named.insert(move name, args[i + 1].clone()); i += 1 }
             else { w.named.insert(move name, "") }
         } else { w.all.push(args[i].clone()) }
@@ -39,8 +39,10 @@ pub fn Words.check_options(w: Words) fails { Oops } {
         "task" => "json output provider model label size at length track id swap"
         "still" => "at width"
         "export" => "progress"
-        "create" | "fx" | "effect" | "set" | "undo" | "redo" | "select" | "seek" | "play" | "pause" | "effects" | "check" | "shot" | "close" | "allow" | "levels" | "save" | "where" | "poke" | "swap" => ""
-        _ => "hidden quiet"
+        "create" => "from"
+        "tabs" => "json"
+        "fx" | "effect" | "set" | "undo" | "redo" | "select" | "seek" | "play" | "pause" | "effects" | "check" | "shot" | "close" | "allow" | "levels" | "save" | "where" | "poke" | "swap" => ""
+        _ => "background window hidden quiet"
     }
     for name in w.named.keys_view() {
         if name == "project" { continue }
@@ -393,7 +395,7 @@ pub fn Ui.state(u: Ui, json: bool) -> str {
     if json {
         let fresh: str = ""
         for id in u.flashes.keys_view() { if u.flashes.lookup(id) is .Some(f) { if u.now - f.ns < 3000000000 { fresh.push("${if fresh.len() > 0 { ", " } else { "" }}${std.json.encode<str>(id)}") } } }
-        let o: str = "{\n\"open\": ${u.open}, \"playhead\": ${short(u.at)}, \"playing\": ${u.playing}, \"selected\": ${std.json.encode<str>(u.pick)}, \"length\": ${short(u.e.p.long())},\n\"frames\": { \"shown\": ${u.shown}, \"missed\": ${u.missed}, \"slowest_ms\": ${short(u.slowest)} }, \"flashing\": [$fresh], \"zoom\": ${u.zoom}, \"left\": ${u.left}, \"down\": ${u.down},\n\"scripts\": ["
+        let o: str = "{\n\"open\": ${u.open}, \"front\": ${u.open && u.behind.len() == 0}, \"playhead\": ${short(u.at)}, \"playing\": ${u.playing}, \"selected\": ${std.json.encode<str>(u.pick)}, \"length\": ${short(u.e.p.long())},\n\"frames\": { \"shown\": ${u.shown}, \"missed\": ${u.missed}, \"slowest_ms\": ${short(u.slowest)} }, \"flashing\": [$fresh], \"zoom\": ${u.zoom}, \"left\": ${u.left}, \"down\": ${u.down},\n\"scripts\": ["
         for i in 0..u.scripts.len() {
             let s = u.scripts[i]
             let note = if u.loading(s.src) { "loading" } else { s.note.clone() }
@@ -405,7 +407,7 @@ pub fn Ui.state(u: Ui, json: bool) -> str {
     }
     let p = u.e.p
     let o: str = "${u.name}: ${p.width}x${p.height}, ${p.fps} fps, ${short(p.long())} seconds, ${p.clips.len()} clips\n"
-    if u.open { o.push("The editor is open${if u.playing { " and playing" } else { "" }}. Playhead at ${short(u.at)}${if u.pick.len() > 0 { ", selected: ${u.pick}" } else { "" }}.\n") }
+    if u.open { o.push("The editor is open${if u.behind.len() > 0 { ", in a tab behind ${u.behind}" } else { "" }}${if u.playing { " and playing" } else { "" }}. Playhead at ${short(u.at)}${if u.pick.len() > 0 { ", selected: ${u.pick}" } else { "" }}.\n") }
     else { o.push("The editor isn't open.\n") }
     for t in p.tracks {
         o.push("\n${t.id}${track_details(t)}\n")
@@ -485,8 +487,16 @@ pub fn help(topic: str) -> str {
 
 pub const HELP: str = r#"bloodline: a video editor whose blocks can be Blood scripts.
 
-  bloodline [folder]            open a project in the editor (default: this folder)
-  bloodline create <folder>     make a new project
+  bloodline [folder]            open a project in the editor (default: this folder). If the window is open, it's a new tab there.
+      --background              don't bring it to the front. Agents should use this while somebody works in another tab.
+      --window                  a window of its own, without tabs from before
+  bloodline create <folder>     make a new project. --from <project> makes it a copy of another, with its assets.
+  bloodline tabs [--json]       the projects in the window: which one is in front, and how many assets of each are loading or failed
+  bloodline close               close this project's tab. The window closes with the last one.
+
+Each tab is a video of its own. Every command works on its project, in front or behind. Only play and shot need the front.
+In the editor: Command-T opens a project in a tab, Command-W closes one, Control-Tab or Command-1 to 9 goes to another, and
+Shift-Command-D duplicates the project into a new tab.
 
 In the editor, click Terminal or press Command-J for a zsh shell below the timeline, in the project's folder.
 Return runs a command. Control-C interrupts it. Click the timeline to use editing keys. Command-J hides the shell and keeps it running.

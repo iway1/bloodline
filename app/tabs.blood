@@ -1,0 +1,422 @@
+/// The videos in the window. Each tab is a project of its own: its timeline, playhead, undo steps, terminal and commands.
+///
+/// A tab that nobody looks at still collects what its tasks deliver, and does what agents ask of it. What costs memory is
+/// its desk: the scripts' compilers, the process that draws them, and open footage. So only a few tabs have one. The
+/// others get theirs back in about a tenth of a second when somebody comes to them, and show their last picture until then.
+namespace bloodline
+
+/// The seats in `native/seat.h`, without the window's own.
+pub const MOST_TABS: u64 = 24
+priv const AWAKE: u64 = 4
+/// How long a tab keeps its desk after it was needed, in nanoseconds.
+priv const REST: u64 = 60000000000
+
+/// What the row of tabs shows of one.
+@derive(std.Json, Eq)
+pub struct TabInfo {
+    name: str
+    dir: str
+    front: bool = false
+    /// How many assets tasks are making, and how many on the timeline couldn't be made.
+    loading: u64 = 0
+    failed: u64 = 0
+    /// Everything has arrived, and nobody has looked since.
+    ready: bool = false
+    exporting: bool = false
+}
+
+/// What the timeline's picture depends on. If none of it changes, the picture stays.
+@derive(Copy, Eq)
+priv struct Seen { rev: u64 = 0, zoom: f64 = 0.0, left: f64 = 0.0, down: f32 = 0.0, tall: f32 = 0.0, w: f32 = 0.0, films: u64 = 0 }
+
+/// An agent that waits for scripts to be compiled: to hear whether all is well, for a picture, or to set a control.
+pub struct Waiting { who: u32, w: Words }
+
+pub struct Tab {
+    home: Home
+    u: Ui
+    seat: u32
+    front: bool = false
+    /// Which desk it has, if it has one.
+    desk: Option<u64> = .None
+    info: TabInfo
+    waiting: Vec<Waiting> = []
+    /// It plays, and can be heard.
+    going: bool = false
+    seen: Seen = Seen {}
+    films: u64 = 1
+    turn: u64 = 1000000
+    versions: Map<str, u64> = Map.new<str, u64>()
+    drawn: i64 = -1i64
+    drawn_rev: u64 = 0
+    last_change: u64 = 0
+    rev: u64 = 0
+    /// When the library was looked at, when a loading sign turned, when all of it had its turn, when it was needed, and when it woke up.
+    looked_ns: u64 = 0
+    turned_ns: u64 = 0
+    served_ns: u64 = 0
+    used_ns: u64 = 0
+    woke_ns: u64 = 0
+    /// Its last picture.
+    cover: Vec<u8> = []
+    cover_w: u32 = 0u32
+    cover_h: u32 = 0u32
+}
+
+/// Opens a project for a tab. From now on its commands come here.
+pub fn Tab.open(home: Home, seat: u32, tries: u32) -> Tab needs { std.sys.Fs, std.sys.Clock, Mac } fails { Oops } {
+    let u = load(home, std.sys.Clock.now())?
+    std.sys.Fs.make_dir_all(home.work) catch { _ => fail oops("Can't write to ${home.work}.") }
+    Mac.seat(seat)
+    let n = 0u32
+    while Mac.listen(home.door) != 1i32 { n += 1u32; if n < tries { Mac.nap(10u32); continue }; fail oops("${home.name} is open already, in another window.") }
+    u.open = true
+    u.act(.Fit)
+    let info = TabInfo { name: home.name.clone(), dir: home.dir.clone() }
+    Tab { home: home.clone(), seat, info: move info, drawn_rev: u.e.rev, last_change: u.now, rev: u.e.rev, u: move u }
+}
+
+/// A seat that no tab has.
+pub fn free_seat(tabs: Vec<Tab>) -> u32 {
+    for k in 1..MOST_TABS.to_u32() + 1u32 { let taken = false; for t in tabs { if t.seat == k { taken = true } }; if !taken { return k } }
+    0u32
+}
+pub fn tab_at(tabs: Vec<Tab>, seat: u32) -> Option<u64> { for i in 0..tabs.len() { if tabs[i].seat == seat { return .Some(i) } }; .None }
+pub fn tab_of(tabs: Vec<Tab>, dir: str) -> Option<u64> { for i in 0..tabs.len() { if tabs[i].home.dir == dir { return .Some(i) } }; .None }
+
+/// Gives a tab what it needs to draw and to compile.
+pub fn Tab.wake(mut t: Tab, mut desks: Vec<Desk>) needs { std.sys.Fs, std.sys.Clock, std.sys.Env, Mac, bloodshot.Host, ui.WindowHost } fails { bloodshot.Error } {
+    t.used_ns = std.sys.Clock.now()
+    if t.desk.is_some() { return }
+    Mac.seat(t.seat)
+    let d = Desk.open(t.home.dir, t.u.e.p, t.home.work, "${t.home.work}/films", t.home.root)?
+    d.seat = t.seat
+    d.meet(mut t.u.e)
+    t.desk = .Some(desks.len_linear())
+    desks.push_linear(move d)
+    t.turn = 1000000
+    t.drawn = -1i64
+    t.films += 1
+    t.woke_ns = std.sys.Clock.now()
+}
+
+/// Takes a tab's desk away. Its last picture stays.
+pub fn rest(mut tabs: Vec<Tab>, mut desks: Vec<Desk>, i: u64) needs { Mac, bloodshot.Host, ui.WindowHost } {
+    let .Some(k) = tabs[i].desk else { return }
+    tabs[i].desk = .None
+    // The last one takes its place.
+    let last = desks.len_linear() - 1
+    desks.swap(k, last)
+    for t in mut tabs { if t.desk == .Some(last) { t.desk = .Some(k) } }
+    let d = try { desks.pop_linear()? } catch { std.NotFound { .. } => return }
+    tabs[i].cover = std.mem.take(mut d.px)
+    tabs[i].cover_w = d.scene.rig.w.to_u32()
+    tabs[i].cover_h = d.scene.rig.h.to_u32()
+    d.close()
+}
+
+/// Can its desk go? Not while it compiles or renders, or while an agent waits.
+priv fn Tab.idle(t: Tab, desks: Vec<Desk>) -> bool {
+    let .Some(k) = t.desk else { return false }
+    !t.front && t.waiting.len() == 0 && desks[k].s.settled() && desks[k].f.done()
+}
+
+/// Takes away one desk that nobody has needed for a while, or the one that was idle for longest if there are too many.
+pub fn rest_one(mut tabs: Vec<Tab>, mut desks: Vec<Desk>, now: u64) needs { Mac, bloodshot.Host, ui.WindowHost } {
+    let oldest: Option<u64> = .None
+    for i in 0..tabs.len() {
+        if !tabs[i].idle(desks) { continue }
+        if oldest is .Some(o) { if tabs[i].used_ns < tabs[o].used_ns { oldest = .Some(i) } } else { oldest = .Some(i) }
+    }
+    if oldest is .Some(o) { if desks.len_linear() > AWAKE || now > tabs[o].used_ns + REST { rest(mut tabs, mut desks, o) } }
+}
+
+/// Shows another tab. `front` is the one that's shown until now.
+pub fn go_to(mut tabs: Vec<Tab>, mut desks: Vec<Desk>, front: u64, to: u64) needs { std.sys.Fs, std.sys.Clock, std.sys.Env, Mac, bloodshot.Host, ui.WindowHost } fails { bloodshot.Error } {
+    if front == to { return }
+    tabs[to].wake(mut desks)?
+    if tabs[front].going { tabs[front].going = false; Mac.sound_end() }
+    tabs[front].u.playing = false
+    tabs[front].u.at = tabs[front].u.e.p.frame_at(tabs[front].u.at)
+    let typing = tabs[front].u.term.active
+    tabs[front].u.term.active = false
+    tabs[front].front = false
+    tabs[front].used_ns = std.sys.Clock.now()
+    // The window is as it was. Only the video in it is another one.
+    let (w, h, tall, term) = (tabs[front].u.w, tabs[front].u.h, tabs[front].u.tall, tabs[front].u.term.height)
+    tabs[to].u.w = w; tabs[to].u.h = h; tabs[to].u.tall = tall; tabs[to].u.term.height = term
+    tabs[to].u.term.active = typing && tabs[to].u.term.open
+    tabs[to].u.term.want_focus = tabs[to].u.term.active
+    if tabs[to].u.fits { tabs[to].u.act(.Fit) }
+    tabs[to].front = true
+    tabs[to].info.ready = false
+    tabs[to].seen = Seen {}
+    tabs[to].drawn = -1i64
+}
+
+/// A project's own things: what's on the disk, what tasks delivered, what's compiled, and whoever waits for that.
+/// True if something changed that the window shows.
+pub fn Tab.tend(mut t: Tab, mut desks: Vec<Desk>, hidden: bool, mut ask: [u8], mut catalog_buf: [u8]) -> bool needs { std.sys.Fs, std.sys.Clock, std.sys.Env, std.sys.Stdio, Mac, ui.WindowHost, ui.MacUnsafeHost, bloodshot.Host } {
+    Mac.seat(t.seat)
+    t.u.now = std.sys.Clock.now()
+    t.served_ns = t.u.now
+    let news = false
+
+    // The disk.
+    if !t.u.e.holding { t.u.watch() }
+    if t.desk is .Some(k) {
+        desks[k].f.allowed = t.u.allowed
+        if desks[k].tick(mut t.u.e) { news = true }
+        if desks[k].lib.tick() { news = true; t.films += 1; desks[k].meet(mut t.u.e) }
+    }
+    // Behind others, where nothing is being made, it needn't look so often.
+    if t.u.now - t.looked_ns > (if t.front || t.info.loading > 0 { 500000000 } else { 2000000000 }) {
+        t.looked_ns = t.u.now
+        if t.u.refresh_assets(mut catalog_buf) { news = true }
+        if !t.u.e.holding && t.u.swap_ready() { news = true; t.u.tell("The new version is in place. Undo brings back the one before.", false) }
+        if t.u.refresh_pending() { news = true; t.drawn = -1i64 }
+        if t.desk is .Some(k) { if desks[k].lib.fresh() { news = true; t.films += 1; t.drawn = -1i64; desks[k].meet(mut t.u.e) } }
+    }
+    if t.u.e.rev != t.rev {
+        t.rev = t.u.e.rev
+        let _ = t.u.refresh_pending()
+        t.last_change = t.u.now
+        news = true
+        if t.desk is .Some(k) { desks[k].meet(mut t.u.e); t.u.scripts = desks[k].states(t.u.e.p) }
+        if t.u.at > t.u.e.p.long() { t.u.at = std.num.max<f64>(t.u.e.p.long(), 0.0) }
+        if t.u.pick.len() > 0 && !t.u.e.p.clip(t.u.pick).is_some() && !t.u.e.p.track(t.u.pick).is_some() { t.u.pick = "" }
+    }
+    if t.u.e.rev != t.u.saved && !t.u.e.holding && t.u.now - t.last_change > 120000000 {
+        let why: Option<str> = try { t.u.save()?; .None } catch { Oops { said } => .Some(said.clone()) }
+        if why is .Some(w) { t.u.tell(w, true) }
+    }
+    if t.desk is .Some(k) { if t.compiled(mut desks[k]) { news = true } }
+
+    if t.u.exporting.is_some() {
+        let r = Mac.job_poll(1u32, mut ask)
+        if r == -1i64 { let x = (std.num.parse_f64((read_text("${t.home.work}/progress") ?? "0").trim()) ?? 0.0); if x != (t.u.exporting ?? 0.0) { news = true }; t.u.exporting = .Some(x) }
+        else {
+            let said = (std.text.from_utf8_slice(ask[0..(std.num.max<i64>(r, 0i64) & 0xffffffffi64).to_u64()]) ?? "").trim().clone()
+            t.u.exporting = .None
+            news = true
+            let first: str = said.lines().get(0) ?? said
+            t.u.tell(first, r >> 32 != 0i64)
+            if r >> 32 == 0i64 && !hidden { Mac.reveal(first.replace("Exported to ", "").replace(".mp4.", ".mp4"), 1u32) }
+        }
+    }
+    if t.shell() { news = true }
+    t.count()
+    news
+}
+
+/// Reads what its shell says. Nobody may see it, but the shell stands still until somebody reads it.
+pub fn Tab.shell(mut t: Tab) -> bool needs { Mac } {
+    if !t.u.term.open && !t.u.term.started { return false }
+    Mac.seat(t.seat)
+    t.u.pump_terminal(t.home.root)
+}
+
+/// Scripts that have a new version, and agents that waited for them.
+priv fn Tab.compiled(mut t: Tab, mut d: Desk) -> bool needs { std.sys.Fs, std.sys.Clock, Mac, ui.WindowHost, bloodshot.Host } {
+    let news = false
+    d.ghosts = t.u.pending.clone()
+    if t.front && !t.u.playing && t.u.now - t.turned_ns > 125000000 && d.turning(t.u.e.p, t.u.at) { t.turned_ns = t.u.now; t.drawn = -1i64 }
+    if d.turn() != t.turn {
+        t.turn = d.turn()
+        let states = d.states(t.u.e.p)
+        news = true
+        t.drawn = -1i64
+        for i in 0..states.len() {
+            let s = states[i]
+            let before = t.versions.lookup(s.src) ?? 0
+            if s.version == before { continue }
+            t.versions.insert(s.src.clone(), s.version)
+            if s.version < 2 { continue }
+            for c in t.u.e.p.clips { if c.src == s.src { t.u.flashes.insert(c.id.clone(), Flash { ns: t.u.now, code: true }) } }
+            t.u.tell(if kind_of(s.src) is .Film { "${file_name(s.src)} has a new ${if s.library.ends_with(".draft.mp4") { "draft" } else { "movie" }}." } else { "${file_name(s.src)} reloaded in ${s.took_ms} ms." }, false)
+        }
+        for x in states { if x.state is .Wrong && !t.u.is_wrong(x.src) { t.u.tell("${file_name(x.src)}: ${x.said}", true) } }
+        if d.s.trouble.len() > 0 { t.u.tell(d.s.trouble, true) }
+        t.u.scripts = move states
+        d.meet(mut t.u.e)
+    }
+    let bad: Vec<FileNote> = []
+    for f in d.lib.files { if f.bad.len() > 0 && (!f.src.starts_with("library/") || uses(t.u.e.p, f.src)) { bad.push(FileNote { src: f.src.clone(), bad: f.bad.clone() }) } }
+    if bad.len() != t.u.files.len() { news = true }
+    t.u.files = move bad
+    if t.waiting.len() == 0 { return news }
+    t.used_ns = t.u.now
+    // A picture needs the scripts as they were saved. A film may take minutes, so that shows what it has.
+    let drawn_ok = d.s.settled() && !d.stale()
+    let all_ok = drawn_ok && d.settled() && !d.lib.busy()
+    if all_ok { d.prove(t.u.e.p) }
+    // If that found something, the window says so first.
+    if !drawn_ok || d.turn() != t.turn { return news }
+    let later: Vec<Waiting> = []
+    for x in move std.mem.take(mut t.waiting) {
+        let verb = x.w.at(0)
+        if verb == "check" {
+            if !all_ok { later.push(move x); continue }
+            let (good, said) = t.u.mistakes()
+            Mac.reply(x.who, if t.u.broken.len() > 0 { "1project.json: ${t.u.broken}" } else if good { "0$said" } else { "1$said" })
+            continue
+        }
+        let answer: str = try {
+            if verb == "still" { "0${still(mut d, t.u, x.w, t.home)?}" }
+            else {
+                d.prove(t.u.e.p)
+                d.meet(mut t.u.e)
+                let said = t.u.command(x.w)?
+                t.u.outside()
+                "0$said"
+            }
+        } catch { Oops { said } => "1$said", bloodshot.Error { detail, .. } => "1$detail" }
+        Mac.reply(x.who, answer)
+        t.drawn = -1i64
+        news = true
+    }
+    t.waiting = move later
+    news
+}
+
+/// What the row of tabs says about it.
+priv fn Tab.count(mut t: Tab) {
+    let making: Vec<str> = []
+    let failed: u64 = 0
+    for g in t.u.pending { if g.failed() { failed += 1 } else { making.push(g.src.clone()) } }
+    for a in t.u.assets {
+        if a.status != "loading" { continue }
+        let known = false
+        for x in making { if x == a.src { known = true } }
+        if !known { making.push(a.src.clone()) }
+    }
+    if making.len() > 0 || t.front { t.info.ready = false }
+    else if t.info.loading > 0 && failed == 0 { t.info.ready = true }
+    t.info.loading = making.len()
+    t.info.failed = failed
+    t.info.front = t.front
+    t.info.exporting = t.u.exporting.is_some()
+}
+
+/// Draws the frame at the playhead if it isn't there yet. True if there's something new to show.
+pub fn Tab.paint(mut t: Tab, mut d: Desk, mut sh: ui.Window, mut b: Board) -> bool needs { std.sys.Clock, Mac, bloodshot.Host, ui.WindowHost, ui.MacUnsafeHost } {
+    let news = false
+    let fps = t.u.e.p.fps.to_f64()
+    let n = t.u.frame()
+    // One that just woke up shows its last picture until its scripts are here.
+    let wait = t.cover.len() > 0 && !(d.s.settled() && !d.lib.busy()) && t.u.now < t.woke_ns + 2000000000
+    if wait && t.cover_w > 0u32 { show_picture(mut sh, 1u32, t.cover, t.cover_w, t.cover_h); t.cover_w = 0u32; news = true }
+    else if !wait && (n != t.drawn || t.u.e.rev != t.drawn_rev) {
+        t.cover = []
+        if t.u.playing { t.u.shown += 1; if t.drawn >= 0i64 && n > t.drawn + 1i64 && t.u.shown > 1 { t.u.missed += (n - t.drawn - 1i64).to_u64() } }
+        let began = std.sys.Clock.now()
+        t.drawn = n
+        t.drawn_rev = t.u.e.rev
+        let last = std.num.max<f64>(t.u.e.p.long() - 1.0 / fps, 0.0)
+        d.turned = (t.u.now % 1000000000000).to_f64() / 1000000000.0
+        d.draw(t.u.e.p, std.num.min<f64>(n.to_f64() / fps, last)) catch { bloodshot.Error { detail, .. } => t.u.tell(detail, true) }
+        show_picture(mut sh, 1u32, d.px, d.scene.rig.w.to_u32(), d.scene.rig.h.to_u32())
+        if t.u.playing { t.u.slowest = std.num.max<f64>(t.u.slowest, (std.sys.Clock.now() - began).to_f64() / 1000000.0) }
+        news = true
+    } else if !t.u.playing && !t.u.e.holding && d.film(t.u.e.p) { t.films += 1 }
+
+    // The timeline.
+    let now = Seen { rev: t.u.e.rev, zoom: t.u.zoom, left: t.u.left, down: t.u.down, tall: t.u.timeline_h(), w: t.u.w, films: t.films }
+    if now == t.seen { return news }
+    t.seen = now
+    let scale = if sh.pixel_size().w > 0u64 && t.u.w > 0.0 { sh.pixel_size().w.to_f64() / t.u.w.to_f64() } else { 2.0 }
+    paint_board(mut b, t.u, d, scale)
+    if ui.ExternalSlot.new(2u32) is .Some(slot) { let _ = sh.upload_external(slot, b.px, b.w, b.h, .Rgba8) }
+    true
+}
+
+/// The number of the frame at the playhead.
+pub fn Ui.frame(u: Ui) -> i64 { (u.at * u.e.p.fps.to_f64() + 0.001).to_i64() }
+
+/// Playing: what can be heard says what time it is.
+pub fn Tab.play(mut t: Tab, d: Desk, mut m: Mixer, mut block: Vec<f32>) -> bool needs { Mac } {
+    if t.u.playing {
+        if !t.going { t.going = true; t.u.shown = 0; t.u.missed = 0; t.u.slowest = 0.0; let f = (t.u.at * RATE).to_u64(); m.seek(t.u.e.p, d.lib, f); Mac.sound_begin(f.to_i64()) }
+        t.u.at = Mac.sound_now().to_f64() / RATE
+        if t.u.at >= t.u.e.p.long() { t.u.at = t.u.e.p.long(); t.u.playing = false }
+        else {
+            // A fifth of a second ahead, so that a change to an effect is heard almost at once.
+            for _ in 0..40 { if 32768 - Mac.sound_room() >= 9600 { break }; m.block(t.u.e.p, d.lib, mut block); Mac.sound_push(block) }
+            t.u.peak = std.num.max<f32>(Mac.sound_peak(0u32), Mac.sound_peak(1u32))
+            t.u.levels = m.levels.clone()
+            return true
+        }
+    } else if !t.going { return false }
+    if t.going { t.going = false; Mac.sound_end(); t.u.at = t.u.e.p.frame_at(t.u.at) }
+    true
+}
+
+// ── Several in one window ────────────────────────────────────────────────────────────────────
+
+/// Where the window can be reached that holds the tabs.
+pub fn window_door() -> str needs { std.sys.Env } { "${caches_dir()}/window" }
+
+/// Which tabs there were last time. They come back with the window.
+@derive(std.Json)
+pub struct Session { front: str = "", dirs: Vec<str> = [] }
+
+pub fn last_session() -> Session needs { std.sys.Fs, std.sys.Env } {
+    if read_text("${caches_dir()}/tabs") is .Some(was) { return std.json.decode<Session>(was) catch { _ => Session {} } }
+    // Before there were tabs, it was a single project.
+    if read_text("${caches_dir()}/last") is .Some(was) { return Session { front: was.trim().clone(), dirs: [was.trim().clone()] } }
+    Session {}
+}
+pub fn Session.save(s: Session) needs { std.sys.Fs, std.sys.Env } {
+    std.sys.Fs.make_dir_all(caches_dir()) catch { _ => () }
+    std.sys.Fs.write_atomic("${caches_dir()}/tabs", std.bytes.of_str(std.json.encode<Session>(s))) catch { _ => () }
+}
+
+/// `launch  3 loading` for each tab, for agents.
+pub fn tab_list(tabs: Vec<Tab>, json: bool) -> str {
+    let all: Vec<TabInfo> = []
+    for t in tabs { let x = t.info.clone(); x.front = t.front; all.push(move x) }
+    if json { return std.json.encode<Vec<TabInfo>>(all) }
+    let o: str = ""
+    for x in all {
+        o.push("${if o.len() > 0 { "\n" } else { "" }}${x.name}${if x.front { "  in front" } else { "" }}")
+        if x.exporting { o.push("  exporting") }
+        if x.loading > 0 { o.push("  ${x.loading} loading") }
+        if x.failed > 0 { o.push("  ${x.failed} failed") }
+        if x.ready { o.push("  ready") }
+        o.push("  ${x.dir}")
+    }
+    o
+}
+
+/// Makes a video that begins as a copy of another, and answers where it is. The two have nothing to do with each other
+/// from then on, except that the copy also gets what tasks were still making for the first one.
+pub fn copy_project(from: Home, wish: str) -> str needs { std.sys.Fs, std.sys.Env, Mac } fails { Oops } {
+    // Tasks are bound to the real path of their folder, so that's the one to use from the beginning.
+    let to = wish.clone()
+    while to.len() > 1 && to.ends_with("/") { to = to[0..to.len() - 1].clone() }
+    let parent = std.path.parent(to) catch { _ => fail oops("The copy needs a folder.") }
+    std.sys.Fs.make_dir_all(parent) catch { _ => fail oops("Can't make the folder $parent.") }
+    if file_name(to) == ".." || file_name(to) == "." { fail oops("Give the copy a name.") }
+    to = "${real_of(parent) ?? parent}/${file_name(to)}"
+    let why: Vec<u8> = Vec.filled<u8>(4096, 0u8)
+    let n = Mac.copy_project(from.dir, to, mut why)
+    if n != 0i64 { fail oops(std.text.from_utf8_slice(why[0..n.to_u64()]) ?? "The project can't be copied.") }
+    let dir = real_of(to) ?? to.clone()
+    // Somebody has looked at its films already.
+    if Mac.stamp("${from.work}/films-allowed") != 0i64 {
+        let home = home_of(dir)
+        std.sys.Fs.make_dir_all(home.work) catch { _ => () }
+        std.sys.write_text("${home.work}/films-allowed", "") catch { _ => () }
+    }
+    dir
+}
+
+/// `launch-2` for `launch`, or `launch-3` if that's there.
+pub fn next_name(dir: str) -> str needs { Mac } {
+    let end = dir.len()
+    while end > 0 && dir.byte(end - 1) >= '0' && dir.byte(end - 1) <= '9' { end -= 1 }
+    let base = if end > 1 && end < dir.len() && dir.byte(end - 1) == '-' && dir.byte(end - 2) != '/' { dir[0..end - 1].clone() } else { dir.clone() }
+    let k: u64 = 2
+    while Mac.stamp("$base-$k") != 0i64 { k += 1 }
+    "$base-$k"
+}
