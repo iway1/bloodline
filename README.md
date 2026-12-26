@@ -68,7 +68,7 @@ bloodline task list
 bloodline library
 ```
 
-Background tasks use a running T3 Code and `~/bin/t3`. If the project has no default model, pass both `--provider <id>` and `--model <slug>`. Use `bloodline task iterate <id> "Make it dusk"` for another version in the same thread. See [the skill](skills/bloodline/SKILL.md) for placement and version paths.
+Background tasks use a running T3 Code and `~/bin/t3`. If the project has no default model, pass both `--provider <id>` and `--model <slug>`. Use `bloodline task iterate <id> "Make it dusk"` for another version in the same thread. With `--at`, a placeholder is on the timeline and in the picture at once, so editing goes on while the asset is made. See [the skill](skills/bloodline/SKILL.md) for placement and version paths.
 
 ### Instructions for asset threads
 
@@ -76,7 +76,7 @@ Write defaults in `~/.bloodline/AGENTS.md` and per-video preferences in `library
 
 ```sh
 bloodline task start "Capture Waddle ticks 300..600, clean vertical" --output play.mp4
-bloodline task start "Make a five-second surprised reaction" --output reaction.mp4
+bloodline task start "Make a five-second surprised reaction" --output reaction.mp4 --label Reaction --at 3 --length 2.5
 bloodline task start "Narrate: Watch the last penguin." --output voice.mp3
 ```
 

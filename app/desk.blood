@@ -19,6 +19,10 @@ pub linear struct Desk {
     /// Last script slot for each asset block, to carry its picture into a new override.
     previous: Map<str, u64> = Map.new<str, u64>()
     tile: Vec<u8>
+    /// What tasks haven't delivered yet. A placeholder is drawn instead.
+    ghosts: Vec<Ghost> = []
+    /// Seconds by which their loading signs have turned.
+    turned: f64 = 0.0
 }
 
 pub fn Desk.open(dir: str, p: Project, work: str, movies: str, home: str) -> Desk needs { std.sys.Fs, std.sys.Env, Mac, bloodshot.Host, ui.WindowHost } fails { bloodshot.Error } {
@@ -139,6 +143,14 @@ pub fn Desk.draw(mut d: Desk, p: Project, t: f64) needs { Mac, bloodshot.Host, u
 priv fn Desk.look(mut d: Desk, p: Project, c: Clip, t: f64) -> Look needs { Mac, bloodshot.Host } {
     let l = Look { x: c.x.to_f32(), y: c.y.to_f32(), scale: c.scale.to_f32(), turn: c.turn.to_f32(), opacity: (c.opacity * fade(c, t)).to_f32() }
     for e in c.effects { if e.on && !e.is_sound() { l.effects.push(e.clone()) } }
+    for g in d.ghosts {
+        if g.src != c.src { continue }
+        let p = bl.Pen { t: d.turned.to_f32(), long: c.length.to_f32(), w: p.width.to_f32(), h: p.height.to_f32(), shapes: [], words: [], controls: [], given: [] }
+        draw_ghost(mut p, g)
+        l.shapes = move p.shapes
+        l.words = move p.words
+        return l
+    }
     let at = c.from + t * c.speed
     if is_script(c.src) {
         let i = d.s.find(c.src)
@@ -156,6 +168,48 @@ priv fn Desk.look(mut d: Desk, p: Project, c: Clip, t: f64) -> Look needs { Mac,
         l.at_ns = (at * 1000000000.0).to_u64()
     }
     l
+}
+
+/// `Reaction [Placeholder]`, as large as the file is going to be if anybody said so, and otherwise as the video.
+priv fn draw_ghost(mut p: bl.Pen, g: Ghost) {
+    let (w, h) = (p.w, p.h)
+    if g.w > 0u32 && g.h > 0u32 {
+        let fit = std.num.min<f32>(p.w / g.w.to_f32(), p.h / g.h.to_f32())
+        w = g.w.to_f32() * fit; h = g.h.to_f32() * fit
+    }
+    let (cx, cy) = (p.w * 0.5, p.h * 0.5)
+    let u = std.num.min<f32>(w, h)
+    let color = bl.rgb(if g.failed() { 0xff8a80 } else { 0xffd23e })
+    let edge = std.num.max<f32>(u * 0.008, 2.0)
+    p.box(x: cx - w * 0.5, y: cy - h * 0.5, w: w, h: h, color: bl.rgb(0x1b2027))
+    p.box(x: cx - w * 0.5, y: cy - h * 0.5, w: w, h: h, color: color, edge: edge)
+    if g.failed() { middle_line(mut p, w * 0.86, "!", cy - u * 0.21, u * 0.2, color) }
+    else {
+        for i in 0..10u32 {
+            let a = i.to_f32() / 10.0 * bl.TAU
+            let behind = i.to_f32() / 10.0 - p.t
+            behind = behind - std.f32.floor(behind)
+            p.circle(x: cx + bl.sin(a) * u * 0.07, y: cy - u * 0.21 - bl.cos(a) * u * 0.07, r: u * 0.012, color: color.fade(0.15 + 0.85 * behind))
+        }
+    }
+    middle_line(mut p, w * 0.86, g.label, cy, u * 0.12, bl.WHITE)
+    middle_line(mut p, w * 0.86, "[Placeholder]", cy + u * 0.105, u * 0.06, bl.rgb(0xa3a9b1))
+    middle_line(mut p, w * 0.86, if g.failed() { "Failed: ${g.error}" } else { g.says() }, cy + u * 0.21, u * 0.05, color)
+}
+
+/// A line in the middle of the picture, as large as it can be and still fit.
+priv fn middle_line(mut p: bl.Pen, room: f32, words: str, y: f32, size: f32, color: bl.Color) {
+    let wide = p.wide(words, size: size)
+    p.text(words, x: p.w * 0.5, y: y, size: if wide > room { size * room / wide } else { size }, align: .Center, color: color)
+}
+
+/// Is there a placeholder in the picture at that moment that's still moving?
+pub fn Desk.turning(d: Desk, p: Project, t: f64) -> bool {
+    for g in d.ghosts {
+        if g.failed() { continue }
+        for c in p.clips { if c.src == g.src && !only_sound(c.src) && t >= c.start - 0.000001 && t < c.start + c.length { return true } }
+    }
+    false
 }
 
 /// Some mistakes only show when a script runs. So this draws a few moments of every one.

@@ -319,7 +319,10 @@ priv fn block(mut v: ui.View<Msg>, u: Ui, c: Clip) {
     let top = std.num.max<f32>(y, 0.0)
     let tall = std.num.max<f32>(h + std.num.min<f32>(y, 0.0), 2.0)
     let (state, said) = state_of(u, c.src)
+    let ghost = u.ghost(c.src)
+    let update = u.ghost(c.next)
     let loading = u.loading(c.src)
+    if ghost is .Some(g) { if g.failed() { state = .Wrong; said = g.error.clone() } }
     let wrong = state is .Wrong && !loading
     let on = u.pick == c.id
     v.stack_bytes(std.bytes.of_str(c.id), ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left, top } }) { mut v =>
@@ -332,6 +335,7 @@ priv fn block(mut v: ui.View<Msg>, u: Ui, c: Clip) {
             let what = match kind_of(c.src) { .Script => "script", .Film => "3D film", .Video => "video", .Picture => "picture", .Sound => "sound", .Unknown => "file" }
             let label: str = "${c.id}, $what on ${c.track}, from ${short(c.start)} to ${short(c.start + c.length)} seconds"
             if loading { label.push(", loading") }
+            if update is .Some(g) { label.push(if g.failed() { ", update failed" } else { ", updating" }) }
             if wrong { label.push(", $said") }
             v.button_box("go", label, .Fill, .Fill, st, .Choose { id: c.id.clone() })
             v.describe(if on { ui.SELECTED } else { 0u8 }, "")
@@ -340,8 +344,10 @@ priv fn block(mut v: ui.View<Msg>, u: Ui, c: Clip) {
                 v.row("name", ui.Box { w: .Fill, h: .Fixed { pt: 20.0 }, align: .Center, gap: 5.0, pad: ui.Insets { left: 7.0, right: 6.0, top: 1.0 } }) { mut v =>
                     v.decorative()
                     v.system_symbol("s", if loading { "hourglass" } else if wrong { "exclamationmark.triangle.fill" } else { symbol(c.src) }, 13.0, 10.0, ui.FACE_BOLD, ui.IconTint.Color { color: hue(if wrong { 0xffffff } else { tint(c.src) }) })
-                    if loading { say(mut v, "loading", "Loading…", 11.5, 0xffd23e, ui.FACE_MEDIUM) }
                     say(mut v, "id", c.id, 11.5, 0xffffff, ui.FACE_MEDIUM)
+                    if loading { if ghost is .Some(g) { say(mut v, "loading", g.says(), 10.5, 0xffd23e, ui.FACE_MEDIUM) } }
+                    if update is .Some(g) { say(mut v, "update", if g.failed() { "Update failed: ${g.error}" } else { if g.status == "waiting" { "Update waits for an answer in T3 Code" } else { "Updating ${g.took()}" } }, 10.5, if g.failed() { ALARM } else { 0xffd23e }, ui.FACE_MEDIUM) }
+                    else if u.falls_short(c) is .Some(by) { say(mut v, "short", "file ends ${short(std.f64.round(by * 10.0) / 10.0)} s early", 10.5, 0xffd23e, ui.FACE_MEDIUM) }
                     if c.asset.len() > 0 { say(mut v, "binding", c.binding(), 10.5, QUIET, ui.FACE_MEDIUM) }
                     let note = note_of(u, c.src)
                     if note.len() > 0 { say(mut v, "w", note, 10.5, 0xffd23e, ui.FACE_REGULAR) }
@@ -353,6 +359,13 @@ priv fn block(mut v: ui.View<Msg>, u: Ui, c: Clip) {
             }
             if wrong && tall > 40.0 && wide > 60.0 {
                 v.row("why", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: 8.0, right: 6.0, top: 22.0 } }) { mut v => v.decorative(); say(mut v, "t", said, 11.0, 0xffffff, ui.FACE_REGULAR) }
+            }
+            let again = if ghost is .Some(g) { if g.failed() { g.task.clone() } else { "" } } else if update is .Some(g) { if g.failed() { g.task.clone() } else { "" } } else { "" }
+            if again.len() > 0 && wide > 90.0 && tall > 40.0 {
+                v.col("again", ui.Box { w: .Fill, h: .Fill, align: .End, justify: .End, pad: ui.Insets.xy(6.0, 5.0) }) { mut v =>
+                    let small = v.style(ui.Style { radius: 5.0, bg: .Some(hue(RAISED)), hover_bg: .Some(hue(LINES)), font: ui.Font.sized(11.0, ui.FACE_MEDIUM), color: .Some(hue(TEXT)) })
+                    v.button_box("retry", "Retry", .Fixed { pt: 50.0 }, .Fixed { pt: 20.0 }, small, .Retry { task: again.clone() })
+                }
             }
             if u.flashes.lookup(c.id) is .Some(f) {
                 let age = (u.now - f.ns).to_f64() / 1000000000.0
@@ -419,8 +432,9 @@ priv fn asset_list(mut v: ui.View<Msg>, u: Ui) {
                         }
                     }
                     v.row("actions", ui.Box { w: .Fill, h: .Fixed { pt: 24.0 }, align: .Center, gap: 6.0 }) { mut v =>
-                        say(mut v, "status", if loading { "Loading…" } else if ready { "Ready" } else { a.status }, 11.5, if loading { 0xffd23e } else if ready { FRESH } else { ALARM }, ui.FACE_MEDIUM)
+                        say(mut v, "status", if loading { "Loading…" } else if ready { "Ready" } else if a.error.len() > 0 { a.error } else { a.status }, 11.5, if loading { 0xffd23e } else if ready { FRESH } else { ALARM }, ui.FACE_MEDIUM)
                         v.spacer("gap", .Fill, .Fill)
+                        if a.retry { v.button_box("retry", "Retry task", .Fixed { pt: 76.0 }, .Fill, small, .Retry { task: a.id.clone() }) }
                         if (ready || loading) && !(kind_of(a.src) is .Unknown) {
                             let button = small
                             if u.e.p.clip(u.pick) is .Some(k) {
