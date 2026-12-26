@@ -1,0 +1,94 @@
+---
+name: bloodline
+description: Make and edit videos in Bloodline, a Mac video editor whose timeline blocks can be Blood scripts that reload the moment they are saved. Use when asked to make, cut, animate, title, score or export a video in a folder with a project.json from Bloodline, to write or change a .blood clip, to fix or mix its sound, or to work in the open Bloodline window.
+---
+
+# Bloodline
+
+A project is a folder: `project.json` is the timeline, `clips/*.blood` are blocks that a script draws, and `media/` is footage and sound. People often watch in the open editor while you work. They see every change as it lands, and each one can be undone.
+
+If `bloodline` isn't a command here, use `target/bloodline` in the folder that Bloodline was built in.
+
+## How to work
+
+1. `bloodline state` shows tracks, clips, times and mistakes. Do this first, and again before you move things, because somebody may be editing too. `--json` gives the same for programs.
+2. Change something: a script, or the timeline with a command.
+3. `bloodline check` waits until every script is compiled, runs a few moments of each and says what's wrong and where. It ends with 1 if anything is. A script usually takes 0.2 seconds.
+4. **Look at it.** `bloodline still look.png --at 2.5` writes that frame. Open the picture. Take several times across a clip: its beginning, its middle, and just before it ends. A script that compiles can still look wrong.
+
+Times are seconds on the timeline, or `0:02.15` for minutes, seconds and frames. `+0.5` and `-0.5` are relative.
+
+## Scripts
+
+Run `bloodline help script` before you write one. It's short and lists everything that a script can draw with. Blood is a new language that you probably don't know: copy the style of what's there and don't guess at syntax.
+
+```blood
+/// A name that slides in at the bottom left.
+namespace lower_third
+
+pub fn draw(mut p: bl.Pen) {
+    let name = p.words("Name", "Ada Lovelace")
+    let accent = p.color("Accent", 0xff4d2e)
+    let come = bl.out(p.ramp(0.0, 0.5)) * bl.ease(p.leave(0.4))
+
+    p.group(bl.Group { x: (come - 1.0) * 80.0, opacity: come }) { mut p =>
+        p.box(x: 120.0, y: 860.0, w: 10.0, h: 96.0, round: 5.0, color: accent)
+        p.text(name, x: 160.0, y: 908.0, size: 72.0, weight: .Bold)
+    }
+}
+```
+
+- `bloodline new lower_third --at 4 --length 3 --track front` makes `clips/lower_third.blood` and puts it on the timeline.
+- Make the first words, colors, sizes and speeds **controls** (`p.words`, `p.color`, `p.number`, `p.toggle`). People can then turn them in the panel, and `bloodline set lower_third "Name=Grace Hopper"` works without touching the code. One script can stand on the timeline many times with other words.
+- Let everything come and go with `p.ramp` and `p.leave`, so that the block still works when somebody makes it longer or shorter.
+- Nothing remembers anything from frame to frame. Work out where things are from `p.t` alone.
+- Nothing is behind a script unless it draws it, so tracks below show through.
+- Save as often as you like. Until a new version compiles, and if it has a mistake or crashes, the last good one goes on.
+
+## The timeline
+
+```sh
+bloodline add ~/Desktop/walk.mov --at 0                 # copies it into media/
+bloodline split walk --at 3.2
+bloodline trim walk --end 2.8                           # or --start, or --length
+bloodline move walk-2 --at 2.8 --track T1
+bloodline remove walk-3 --close                         # and moves up what follows
+bloodline set walk opacity=0.8 scale=1.2 x=-200 speed=1.5 fade_in=0.3
+bloodline undo
+```
+
+- The first track is in front. Clips on one track can't overlap: put something on top with `--track front`, or on another track.
+- A refusal says why and what would work. Nothing was changed then.
+- Change several things at once by writing `project.json` yourself. `bloodline help file` shows what's in it. The editor takes it over at once and flashes what changed.
+- A script that has to come exactly with a cut or a beat: put its block there, and let the script begin at `p.t = 0`.
+
+## Sound
+
+Every clip, every track and the whole video has a list of effects, from first to last. `bloodline effects` has all of them with their knobs.
+
+```sh
+bloodline fx voice add highpass                         # rumble
+bloodline fx voice add compressor threshold=-22 ratio=3
+bloodline fx music add duck                             # quieter while somebody speaks
+bloodline fx video add loudness                         # as loud as others on the web
+bloodline fx video add limiter
+bloodline fx voice                                      # lists them with their numbers
+bloodline fx voice set compressor ratio=4
+```
+
+Clean a voice in this order: highpass, gate if the room is noisy, compressor, then eq. You can't hear it, so say so, and change little at a time.
+
+## In the window
+
+For agents who see the screen and use the mouse. Files and commands are faster and exact, so use those if you can.
+
+- The timeline is at the bottom, and every block has its name on it. Drag the middle of a block to move it, and its last few pixels at either end to trim it. It snaps to other blocks and to the playhead, unless the magnet above the timeline is off.
+- A press on a block shows its values at the right. Type exact numbers there: a press on a number makes it a field, and Enter keeps it.
+- Space plays. Left and Right go one frame, with Shift ten. S splits at the playhead. Backspace deletes, and Shift with it closes the gap too. Command and Z undoes. Command and D makes a second one.
+- A green flash means that a script reloaded, and a blue one that a clip was changed from outside. A red block has a mistake, which is written on it.
+
+## Before you say that it's done
+
+1. `bloodline check` ends with "All is well".
+2. You've looked at stills from every clip that you touched, and at the moments where one goes over into the next.
+3. `bloodline export` writes the movie next to the project. It refuses if a script has a mistake. Only export when somebody asked for the file.

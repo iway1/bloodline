@@ -1,0 +1,23 @@
+/// The ground that everything else stands on: a dark room, a warm light that wanders, and dust in it.
+namespace night
+
+pub fn draw(mut p: bl.Pen) {
+    let warm = p.color("Light", 0xff4d2e)
+    let cold = p.color("Other light", 0x3d5afe)
+    let much = p.number("Dust", 90.0, 0.0, 400.0).to_u32()
+    let beat = p.number("Pulse", 0.5, 0.0, 1.0)
+
+    p.shade(top: bl.rgb(0x0d0a12), bottom: bl.rgb(0x050407))
+    // 100 beats a minute, the same as the drums.
+    let hit = std.f32.exp(-5.0 * (p.t / 0.6 - std.f32.floor(p.t / 0.6))) * beat
+    p.glow(x: p.w * (0.3 + 0.3 * bl.wander(p.t * 0.25, 1)), y: p.h * 0.95, r: 1100.0 + 120.0 * hit, color: warm.fade(0.24 + 0.16 * hit))
+    p.glow(x: p.w * (0.8 + 0.2 * bl.wander(p.t * 0.2, 7)), y: p.h * 0.05, r: 900.0, color: cold.fade(0.20))
+
+    for i in 0..much {
+        let deep = 0.3 + 0.7 * bl.random(i)
+        let x = bl.random(i + 1000) * p.w + bl.wander(p.t * 0.3, i) * 60.0
+        let up = bl.random(i + 2000) + p.t * 0.02 * deep
+        let y = p.h * (1.0 - (up - std.f32.floor(up)))
+        p.circle(x: x, y: y, r: 1.0 + 3.0 * deep, color: warm.mix(bl.WHITE, 0.6).fade(0.10 + 0.35 * deep * deep))
+    }
+}

@@ -397,7 +397,7 @@ priv fn title(mut v: ui.View<Msg>, key: str, words: str) {
 priv fn clip_panel(mut v: ui.View<Msg>, u: Ui, c: Clip) {
     v.row("top", ui.Box { w: .Fill, h: .Hug, align: .Center, gap: 8.0 }) { mut v =>
         v.system_symbol("s", symbol(c.src), 18.0, 14.0, ui.FACE_BOLD, ui.IconTint.Color { color: hue(tint(c.src)) })
-        entry(mut v, "id", "Name of the clip", c.id, INNER - 26.0, c.id, "id")
+        typed(mut v, u, "id", "Name of the clip", c.id, INNER - 26.0, c.id, "id", 12.5, false)
     }
     say(mut v, "src", c.src, 12.0, QUIET, ui.FACE_REGULAR)
     let (state, said) = state_of(u, c.src)
@@ -421,6 +421,13 @@ priv fn clip_panel(mut v: ui.View<Msg>, u: Ui, c: Clip) {
         knob(mut v, u, c.id, "opacity", "Opacity", "")
     }
     title(mut v, "tt", "Time")
+    v.row("when", ui.Box { w: .Fill, h: .Fixed { pt: 28.0 }, align: .Center, gap: 6.0 }) { mut v =>
+        say(mut v, "a", "Start", 12.0, TEXT, ui.FACE_REGULAR)
+        typed(mut v, u, "start", "Start, in seconds", short(c.start), 84.0, c.id, "start", 12.0, false)
+        gap(mut v, "g")
+        say(mut v, "b", "Length", 12.0, TEXT, ui.FACE_REGULAR)
+        typed(mut v, u, "length", "Length, in seconds", short(c.length), 84.0, c.id, "length", 12.0, false)
+    }
     knob(mut v, u, c.id, "speed", "Speed", "×")
     knob(mut v, u, c.id, "fade_in", "Fade in", "s")
     knob(mut v, u, c.id, "fade_out", "Fade out", "s")
@@ -451,6 +458,20 @@ priv fn video_panel(mut v: ui.View<Msg>, u: Ui) {
 priv fn entry(mut v: ui.View<Msg>, key: str, label: str, words: str, wide: f32, who: str, name: str) {
     let st = v.style(ui.Style { bg: .Some(hue(RAISED)), radius: 6.0, border_w: 1.0, border: .Some(hue(LINES)), color: .Some(hue(TEXT)), pad: ui.Insets.xy(8.0, 5.0), font: ui.Font.sized(12.5, ui.FACE_REGULAR) })
     v.field(key, label, words, ui.FieldSpec { w: .Fixed { pt: wide }, h: .Fixed { pt: 28.0 }, style: st }) { move text => .Write { who: who.clone(), name: name.clone(), text } }
+    v.on_key(.Enter, ui.Mods {}, .Keep)
+    v.on_key(.Escape, ui.Mods {}, .Keep)
+}
+
+/// A field that somebody finishes with Enter.
+priv fn typed(mut v: ui.View<Msg>, u: Ui, key: str, label: str, now: str, wide: f32, who: str, name: str, size: f32, bare: bool) {
+    let st = v.style(ui.Style {
+        bg: .Some(if bare { faint(0xffffff, 0.0) } else { hue(RAISED) }), hover_bg: .Some(if bare { faint(0xffffff, 0.09) } else { hue(0x2c3239) }), radius: 6.0
+        border_w: if bare { 0.0 } else { 1.0 }, border: .Some(hue(LINES)), color: .Some(hue(TEXT)), pad: ui.Insets.xy(if bare { 5.0 } else { 8.0 }, if bare { 3.0 } else { 5.0 })
+        font: ui.Font.sized(size, if bare { ui.FACE_MONO } else { ui.FACE_REGULAR })
+    })
+    v.field(key, label, u.shown(who, name, now), ui.FieldSpec { w: .Fixed { pt: wide }, h: .Fixed { pt: if bare { 23.0 } else { 28.0 } }, style: st }) { move text => .Type { who: who.clone(), name: name.clone(), text } }
+    v.on_key(.Enter, ui.Mods {}, .Keep)
+    v.on_key(.Escape, ui.Mods {}, .Drop)
 }
 
 priv fn tick(mut v: ui.View<Msg>, key: str, label: str, on: bool, move msg: Msg) {
@@ -475,11 +496,16 @@ priv fn knob(mut v: ui.View<Msg>, u: Ui, who: str, name: str, label: str, unit: 
         v.on_key(.Right, ui.Mods { shift: true }, .Nudge { who: who.clone(), name: name.clone(), by: 10.0 })
         v.on_key(.Left, ui.Mods { shift: true }, .Nudge { who: who.clone(), name: name.clone(), by: -10.0 })
         v.on_key(.Backspace, ui.Mods {}, .Usual { who: who.clone(), name: name.clone() })
-        v.row("face", ui.Box { w: .Fill, h: .Fill, align: .Center, pad: ui.Insets.xy(9.0, 0.0) }) { mut v =>
+        v.row("face", ui.Box { w: .Fill, h: .Fill, align: .Center, pad: ui.Insets { left: 9.0, right: 6.0 } }) { mut v =>
             v.decorative()
             say(mut v, "l", label, 12.0, TEXT, ui.FACE_REGULAR)
-            gap(mut v, "g")
-            say(mut v, "x", if unit.len() > 0 { "${short(x)} $unit" } else { short(x) }, 12.0, TEXT, ui.FACE_MONO)
+        }
+        // The number can be typed as well.
+        v.stack("at", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: INNER - 92.0, top: 2.0 } }) { mut v =>
+            v.row("num", ui.Box { w: .Fixed { pt: 90.0 }, h: .Fixed { pt: 23.0 }, align: .Center, gap: 1.0 }) { mut v =>
+                typed(mut v, u, "x", "$label, to type", short(x), 60.0, who, name, 12.0, true)
+                say(mut v, "u", unit, 11.0, QUIET, ui.FACE_REGULAR)
+            }
         }
     }
 }

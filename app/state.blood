@@ -17,6 +17,10 @@ pub enum Msg {
     Nudge { who: str, name: str, by: f64 }
     Usual { who: str, name: str }
     Write { who: str, name: str, text: str }
+    /// Something is typed into a field for a number, a time or a name. Enter keeps it, and so does a press somewhere else. Escape doesn't.
+    Type { who: str, name: str, text: str }
+    Keep
+    Drop
     Flip { who: str, name: str }
     AddEffect { who: str, kind: str }
     DropEffect { who: str, n: u64 }
@@ -37,6 +41,9 @@ pub struct Held { id: str, part: Part, start: f64, length: f64, track: str, row:
 
 @derive(Copy)
 pub struct Flash { ns: u64, code: bool }
+
+/// What stands in a field that somebody is typing in. `live`: the clip has some of it already.
+pub struct Typing { who: str, name: str, text: str, live: bool = false }
 
 pub struct FileNote { src: str, bad: str }
 
@@ -74,6 +81,9 @@ pub struct Ui {
     said: str = ""
     said_ns: u64 = 0
     bad: bool = false
+    typing: Option<Typing> = .None
+    /// The keyboard goes back from the field to the timeline.
+    leave: bool = false
     /// Is the list of effects open?
     adding: bool = false
     /// How far an export is, from 0 to 1.
@@ -85,6 +95,10 @@ pub struct Ui {
     text: str = ""
     stamp: i64 = 0i64
     saved: u64 = 0
+    /// Since it began to play: frames that were shown, frames that came too late for that, and the slowest one, in milliseconds.
+    shown: u64 = 0
+    missed: u64 = 0
+    slowest: f64 = 0.0
     /// What's wrong with project.json, if somebody broke it.
     broken: str = ""
 }
@@ -121,8 +135,12 @@ pub fn Ui.on(mut u: Ui, move m: Msg) {
     let grip: Option<ui.DragKind> = match m { .Block { ev, .. } => .Some(ev.kind), .Place { ev, .. } => .Some(ev.kind), .Turn { ev, .. } => .Some(ev.kind), _ => .None }
     if grip is .Some(k) { if k is .Start { u.e.holding = true; u.e.tag = "" } }
     defer { if grip is .Some(k) { if k is .End | .Cancel { u.e.holding = false; u.e.tag = "" } } }
+    if !(m is .Type | .Keep | .Drop) { u.keep() }
     match move m {
         .Block { id, ev } => u.drag(id, ev)
+        .Type { who, name, text } => u.type_in(who, name, text)
+        .Keep => { u.keep(); u.leave = true }
+        .Drop => { u.leave = true;  if u.typing is .Some(t) { if t.live { let _ = u.e.back() } }; u.typing = .None }
         .Scrub { ev } => {
             let t = u.left + ((ev.x - ev.rect.x).to_f64()) / u.zoom
             u.at = u.e.p.frame_at(std.num.clamp<f64>(t, 0.0, std.num.max<f64>(u.e.p.long(), 0.0)))
@@ -458,6 +476,55 @@ priv fn Ui.write(mut u: Ui, who: str, name: str, text: str) {
         .None
     } catch { Oops { said } => .Some(said.clone()) }
     u.done(why)
+}
+
+priv fn Ui.type_in(mut u: Ui, who: str, name: str, text: str) {
+    let t = Typing { who: who.clone(), name: name.clone(), text: text.clone() }
+    if u.typing is .Some(was) { if was.who == who && was.name == name { t.live = was.live } else { u.keep(); u.e.tag = "" } } else { u.e.tag = "" }
+    // Times and names wait for the end: a clip that jumps around with every digit helps nobody.
+    if name != "id" && name != "start" && name != "length" && text.trim().len() > 0 {
+        let rev = u.e.rev
+        try { u.put(who, name, text, "type $who $name")? } catch { Oops { .. } => () }
+        if u.e.rev != rev { t.live = true }
+    }
+    u.typing = .Some(move t)
+}
+
+/// Whoever typed is done. What can't be is said now, and not with every letter.
+pub fn Ui.keep(mut u: Ui) {
+    let .Some(t) = std.mem.replace(mut u.typing, .None) else { return }
+    let why: Option<str> = try {
+        if t.text.trim().len() > 0 { u.put(t.who, t.name, t.text, "type ${t.who} ${t.name}")? }
+        if t.name == "id" && u.pick == t.who && t.text.trim().len() > 0 { u.pick = t.text.trim().clone() }
+        .None
+    } catch { Oops { said } => .Some(said.clone()) }
+    u.e.tag = ""
+    u.done(why)
+}
+
+/// Sets a value that was typed. The names are those of `dial`.
+priv fn Ui.put(mut u: Ui, who: str, name: str, text: str, tag: str) fails { Oops } {
+    let words = text.trim().clone()
+    if name.starts_with("fx ") {
+        let parts = name.split(" ")
+        let n = std.num.parse_u64(parts[1]) ?? 0
+        let one: str = if who.len() == 0 { "video" } else { who.clone() }
+        let all = u.e.effects_of(one)?
+        if n >= all.len() { return }
+        turn_knob(mut all[n], "${parts[2]}=$words")?
+        u.e.put_effects_of(one, move all, tag, u.now)?
+    } else if name.starts_with("= ") { u.e.set(who, name[2..name.len()].clone(), words, tag, u.now)? }
+    else if name == "start" || name == "length" {
+        let .Some(i) = u.e.p.clip(who) else { return }
+        let now = if name == "start" { u.e.p.clips[i].start } else { u.e.p.clips[i].length }
+        u.e.set(who, name, short(read_time(words, now, u.e.p.fps)?), tag, u.now)?
+    } else { u.e.set(who, name, words, tag, u.now)? }
+}
+
+/// What a field shows: what's being typed, or how it is.
+pub fn Ui.shown(u: Ui, who: str, name: str, now: str) -> str {
+    if u.typing is .Some(t) { if t.who == who && t.name == name { return t.text.clone() } }
+    now.clone()
 }
 
 priv fn Ui.flip(mut u: Ui, who: str, name: str) {

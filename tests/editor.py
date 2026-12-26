@@ -80,6 +80,9 @@ class Editor:
                 if c["id"] == id: return 148 + (c["start"] - s["left"]) * s["zoom"], 148 + (c["start"] + c["length"] - s["left"]) * s["zoom"], y + h / 2
             y += h + 5
         raise AssertionError(f"no block {id}")
+    def where(self, label):
+        """Where something in the window is that has this label: left, top, width, height."""
+        return [float(n) for n in self.do("where", label).split()]
     def drag(self, x, y, dx, dy, let_go=True):
         self.poke("down", x, y)
         for k in (0.1, 0.5, 1): self.poke("move", x + dx * k, y + dy * k)
@@ -226,6 +229,19 @@ def test_keys(e):
     e.poke("key", "s"); assert len(e.state()["project"]["clips"]) == 2, "S doesn't split"
     e.poke("key", "back"); assert len(e.state()["project"]["clips"]) == 1, "Backspace doesn't delete"
     e.poke("key", "z", "cmd"); e.poke("key", "z", "cmd"); assert len(e.state()["project"]["clips"]) == 1 and e.clip("title")["length"] == 4
+
+def test_typing(e):
+    """Exact numbers can be typed in the panel. Letters there don't cut or play anything."""
+    e.do("select", "title"); e.do("seek", 1)
+    def into(label, words, key="enter"):
+        x, y, w, h = e.where(label); e.poke("down", x + w - 6, y + h / 2); e.poke("up", x + w - 6, y + h / 2); e.poke("key", "a", "cmd"); e.poke("text", words); e.poke("key", key)
+    into("Across, to type", "-120.5"); assert e.clip("title")["x"] == -120.5
+    into("Start, in seconds", "1.5"); is_near("start", e.clip("title")["start"], 1.5)
+    into("Length, in seconds", "0:02.15"); is_near("length", e.clip("title")["length"], 2.5)
+    into("Down, to type", "77", "escape"); assert "y" not in e.clip("title"), "Escape keeps it"
+    into("Name of the clip", "spine"); assert e.clip("spine") and e.state()["selected"] == "spine"
+    e.poke("key", "z", "cmd"); assert e.clip("title") and e.clip("title")["length"] == 2.5, "one step back is one field"
+    e.do("select", "title"); into("Across, to type", "5", "tab"); assert e.clip("title")["x"] == 5, "leaving the field loses it"
 
 def test_scrub(e):
     s = e.state()["zoom"]; e.drag(148 + 1 * s, 621, 1 * s, 0); is_near("playhead", e.state()["playhead"], 2, 0.04)

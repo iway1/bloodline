@@ -1,0 +1,22 @@
+/// The last words. Everything rushes together and is gone.
+namespace end
+
+pub fn draw(mut p: bl.Pen) {
+    let words = p.words("Words", "Now change it.")
+    let under = p.words("Below", "Open clips/end.blood, write something else, save.")
+    let accent = p.color("Accent", 0xff4d2e)
+    let come = bl.back(p.ramp(0.0, 0.5))
+    let gone = bl.into(1.0 - p.leave(0.5))
+
+    for i in 0..48u32 {
+        let a = i.to_f32() * 0.1308997 + 0.4 * bl.random(i)
+        let far = (240.0 + 900.0 * bl.out(p.ramp(0.0, 0.9)) * (0.5 + bl.random(i + 50))) * (1.0 - gone)
+        let long = 40.0 + 120.0 * bl.random(i + 90)
+        let fade = 0.7 * (1.0 - p.ramp(0.3, 1.0)) + 0.12 + 0.5 * gone * (1.0 - gone)
+        p.line(x: p.w * 0.5 + std.f32.cos(a) * far, y: p.h * 0.5 + std.f32.sin(a) * far, to_x: p.w * 0.5 + std.f32.cos(a) * (far + long), to_y: p.h * 0.5 + std.f32.sin(a) * (far + long), wide: 5.0, color: accent.fade(fade))
+    }
+    p.group(bl.Group { scale: (0.7 + 0.3 * come) * (1.0 - 0.4 * gone), opacity: p.ramp(0.0, 0.2) * (1.0 - gone) }) { mut p =>
+        p.text(words, x: p.w * 0.5, y: p.h * 0.47, size: 220.0, align: .Center, weight: .Bold, spacing: -0.03)
+        p.text(under, x: p.w * 0.5, y: p.h * 0.64, size: 48.0, align: .Center, weight: .Medium, color: bl.WHITE.fade(0.75 * p.ramp(0.5, 0.5)))
+    }
+}

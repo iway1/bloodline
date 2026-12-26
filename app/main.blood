@@ -22,7 +22,34 @@ priv fn create(path: str) -> str needs { Mac, std.sys.Fs } fails { Oops } {
     let src = u.write_script("title", "")?
     let _ = u.e.add(src, "", 0.0, 4.0, "title", 1)?
     u.save()?
+    // So that agents who are asked to work in this folder know what it is.
+    std.sys.write_text("$dir/AGENTS.md", FOR_AGENTS) catch { _ => () }
+    std.sys.write_text("$dir/CLAUDE.md", "@AGENTS.md\n") catch { _ => () }
     dir
+}
+
+priv const FOR_AGENTS: str = r##"# A Bloodline video
+
+This folder is a video. `project.json` is its timeline, `clips/` has the blocks that are Blood scripts, and `media/` the footage and sound.
+
+- Edit a script in `clips/` and save it. An open editor shows the new version at once.
+- Change the timeline with the `bloodline` command, for example `bloodline move title --at 3`. `bloodline help` lists everything.
+- `bloodline help script` says what a script can draw with. Read it before you write one: Blood is new, so don't guess.
+- After every change to a script run `bloodline check`. It says what's wrong, and where.
+- Look at what you made: `bloodline still look.png --at 2.5` writes a frame that you can open.
+- Somebody may be watching and editing in the open editor. Run `bloodline state` before you move things, and don't undo what isn't yours.
+"##
+
+/// Which project an app opens that was double-clicked: the one from last time, or whichever folder somebody picks.
+priv fn last_or_picked() -> str needs { Mac, std.sys.Fs, std.sys.Env } fails { Oops } {
+    let note = "${std.sys.Env.var("HOME") ?? "/tmp"}/Library/Caches/Bloodline/last"
+    if read_text(note) is .Some(was) { if Mac.stamp("${was.trim()}/project.json") != 0i64 { return was.trim().clone() } }
+    let room: Vec<u8> = Vec.filled<u8>(4096, 0u8)
+    let n = Mac.pick(mut room, 1u32)
+    if n == 0 { return "" }
+    let dir = std.text.from_utf8_slice(room[0..n]) catch { _ => fail oops("That folder has a name that isn't text.") }
+    if Mac.stamp("$dir/project.json") == 0i64 { return create(dir)? }
+    dir.clone()
 }
 
 /// Does a command, with the open editor if there is one.
@@ -40,7 +67,12 @@ priv fn run(args: [str], here: str) -> (bool, str) needs { std.sys.Fs, std.sys.C
     // A folder, or nothing: open the editor.
     if verb.len() == 0 || verb == "open" || Mac.stamp("${if verb.starts_with("/") { verb.clone() } else { "$here/$verb" }}/project.json") != 0i64 {
         let named = if verb == "open" { w.at(1) } else if verb.len() > 0 { verb.clone() } else { w.option("project") }
-        let home = home_of(find_project(named, here)?)
+        // An app that was double-clicked begins in the root folder.
+        let dir = if named.len() == 0 && here == "/" { last_or_picked()? } else { find_project(named, here)? }
+        if dir.len() == 0 { return (true, "") }
+        let home = home_of(dir)
+        std.sys.Fs.make_dir_all(home.work) catch { _ => () }
+        if w.option("hidden") != "yes" { std.sys.write_text("${std.path.parent(home.work) ?? "/tmp"}/last", dir) catch { _ => () } }
         edit(home, w.option("quiet") == "yes", w.option("hidden") == "yes")?
         return (true, "")
     }

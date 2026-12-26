@@ -13,4 +13,11 @@ mkdir -p target
 [ target/clip-host -nt native/clip_host.c ] && [ target/clip-host -nt native/load_mac.h ] && [ target/clip-host -nt native/shapes.h ] ||
     cc -O2 -std=c23 -Wall -Wextra -Werror -o target/clip-host native/clip_host.c
 blood=$(ls -d "$shot"/.toolchain/*/bin/blood | head -1)
-cd "$shot" && exec "$blood" "${VERB:-build}" bloodline.main "$@" -o "$OLDPWD/target/bloodline"
+(cd "$shot" && "$blood" "${VERB:-build}" bloodline.main "$@" -o "$OLDPWD/target/bloodline")
+
+# The same program as something to double-click. It finds this folder from where it lies, so it stays in here.
+app=target/Bloodline.app/Contents
+mkdir -p "$app/MacOS" "$app/Resources"
+cp native/Info.plist "$app/Info.plist"
+[ ! -f native/icon.icns ] || cp native/icon.icns "$app/Resources/icon.icns"
+ln -f target/bloodline "$app/MacOS/bloodline"

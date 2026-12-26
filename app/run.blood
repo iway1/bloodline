@@ -8,8 +8,11 @@ pub struct Home { dir: str, root: str, work: str, door: str, name: str }
 pub fn home_of(dir: str) -> Home needs { Mac, std.sys.Env } {
     let room: Vec<u8> = Vec.filled<u8>(4096, 0u8)
     let n = Mac.self_path(mut room)
-    let me = std.text.from_utf8_slice(room[0..n]) ?? ""
-    let root = std.path.parent(std.path.parent(me) ?? "") ?? ""
+    let me: str = std.text.from_utf8_slice(room[0..n]) ?? ""
+    // It can be called through a link, and it lies deeper when it's an app: target/Bloodline.app/Contents/MacOS.
+    me = real_of(me) ?? me.clone()
+    let root = me.clone()
+    for _ in 0..6 { root = std.path.parent(root) catch { _ => break }; if Mac.stamp("$root/bl/bl.blood") != 0i64 { break } }
     let hash: u64 = 14695981039346656037
     for i in 0..dir.len() { hash = (hash ^ dir.byte(i).to_u64()).wrapping_mul(1099511628211) }
     let caches = "${std.sys.Env.var("HOME") ?? "/tmp"}/Library/Caches/Bloodline/$hash"
@@ -107,6 +110,7 @@ pub fn edit(home: Home, quiet: bool, hidden: bool) needs { std.sys.Fs, std.sys.C
     let last_change = u.now
     let rev = u.e.rev
     let still_ns: u64 = 0
+    let field = ui.Id.none()
     u.act(.Fit)
     loop {
         u.now = std.sys.Clock.now()
@@ -132,6 +136,7 @@ pub fn edit(home: Home, quiet: bool, hidden: bool) needs { std.sys.Fs, std.sys.C
                 }
                 else if verb == "save" { if u.broken.len() > 0 { fail oops("project.json: ${u.broken}") }; if u.e.rev != u.saved { u.save()? }; "0" }
                 else if verb == "close" { scene.quit = true; "0Closed." }
+                else if verb == "where" { "0${where_label(scene, w.at(1))?}" }
                 else if verb == "poke" { poke(mut scene, mut u, w)?; "0" }
                 else {
                     let said = u.command(w)?
@@ -240,7 +245,7 @@ pub fn edit(home: Home, quiet: bool, hidden: bool) needs { std.sys.Fs, std.sys.C
 
         // Playing: what can be heard says what time it is.
         if u.playing {
-            if !going { going = true; let f = (u.at * RATE).to_u64(); m.seek(u.e.p, d.lib, f); Mac.sound_begin(f.to_i64()) }
+            if !going { going = true; u.shown = 0; u.missed = 0; u.slowest = 0.0; let f = (u.at * RATE).to_u64(); m.seek(u.e.p, d.lib, f); Mac.sound_begin(f.to_i64()) }
             u.at = Mac.sound_now().to_f64() / RATE
             if u.at >= u.e.p.long() { u.at = u.e.p.long(); u.playing = false; news = true }
             else {
@@ -258,12 +263,15 @@ pub fn edit(home: Home, quiet: bool, hidden: bool) needs { std.sys.Fs, std.sys.C
         // The picture.
         let n = (u.at * u.e.p.fps.to_f64() + 0.001).to_i64()
         if n != drawn || u.e.rev != drawn_rev {
+            if u.playing { u.shown += 1; if drawn >= 0i64 && n > drawn + 1i64 && u.shown > 1 { u.missed += (n - drawn - 1i64).to_u64() } }
+            let began = std.sys.Clock.now()
             drawn = n
             drawn_rev = u.e.rev
             let t = n.to_f64() / u.e.p.fps.to_f64()
             let last = std.num.max<f64>(u.e.p.long() - 1.0 / u.e.p.fps.to_f64(), 0.0)
             d.draw(u.e.p, std.num.min<f64>(t, last)) catch { bloodshot.Error { detail, .. } => u.tell(detail, true) }
             if ui.ExternalSlot.new(1u32) is .Some(slot) { let _ = sh.upload_external(slot, d.px, d.scene.rig.w.to_u64(), d.scene.rig.h.to_u64(), .Bgra8) }
+            if u.playing { u.slowest = std.num.max<f64>(u.slowest, (std.sys.Clock.now() - began).to_f64() / 1000000.0) }
             news = true
         } else if !u.playing && !u.e.holding && d.film(u.e.p) { films += 1 }
 
@@ -285,6 +293,9 @@ pub fn edit(home: Home, quiet: bool, hidden: bool) needs { std.sys.Fs, std.sys.C
         let wait: u64 = if u.playing || moving || waiting.len() > 0 { 2 } else if d.s.settled() { 8 } else { 1 }
         let on = sh.poll_inputs_with(wait, mut ev, mut scene, mut u, ui.OutlineText {}, { u, mut v => draw(u, mut v) }, { mut u, move m, move c => u.on(move m); c })
         if !on { break }
+        if u.leave { u.leave = false; scene.eph.focus = ui.Id.none(); scene.eph.caret = .None; scene.invalidate() }
+        // A press somewhere else is as good as Enter.
+        if u.typing.is_some() { if field.is_none() { field = scene.focused() } else if scene.focused() != field { field = ui.Id.none(); u.keep(); scene.invalidate() } } else { field = ui.Id.none() }
         let kind = scene.step_host_with(u, mut sh) { u, mut v => draw(u, mut v) }
         if !(kind is .Idle) || sh.has_pending_submit() { let _ = sh.present(mut scene, kind, scene.wants_frame()) }
     }
@@ -325,6 +336,18 @@ pub fn still(mut d: Desk, u: Ui, w: Words, home: Home) -> str needs { std.sys.Fs
     path
 }
 
+/// Where the button or the field is that VoiceOver calls this: left, top, width and height.
+priv fn where_label(scene: ui.Scene<Msg>, label: str) -> str fails { Oops } {
+    let d = scene.slab.v.decl
+    for i in 0..d.id.len() {
+        let (at, len) = (d.text_at[i].to_u64(), d.text_len[i].to_u64())
+        for m in d.marks { if m.node.to_u64() == i { if m.field_label is .Some((a, n)) { at = a.to_u64(); len = n.to_u64() } } }
+        if len == 0 || d.kind[i] is .Text || (std.text.from_utf8_slice(d.bytes[at..at + len]) ?? "") != label { continue }
+        if scene.rect_of(d.id[i]) is .Some(r) { return "${r.x} ${r.y} ${r.w} ${r.h}" }
+    }
+    fail oops("Nothing here is called $label.")
+}
+
 /// Presses in the window that come from a test: `poke down 100 200`, `poke move 120 200`, `poke up 120 200`, `poke key space`.
 priv fn poke(mut scene: ui.Scene<Msg>, mut u: Ui, w: Words) fails { Oops } {
     let what = w.at(1)
@@ -335,7 +358,7 @@ priv fn poke(mut scene: ui.Scene<Msg>, mut u: Ui, w: Words) fails { Oops } {
         else if what == "text" { .Commit { text: w.at(2) } }
         else if what == "key" {
             let k = w.at(2)
-            .Key { key: if k == "space" { .Space } else if k == "left" { .Left } else if k == "right" { .Right } else if k == "back" { .Backspace } else if k == "home" { .Home } else if k == "end" { .End } else if k == "enter" { .Enter } else if k == "escape" { .Escape } else { .Char { ch: k.byte(0).to_u32() } }
+            .Key { key: if k == "space" { .Space } else if k == "left" { .Left } else if k == "right" { .Right } else if k == "back" { .Backspace } else if k == "home" { .Home } else if k == "end" { .End } else if k == "enter" { .Enter } else if k == "escape" { .Escape } else if k == "tab" { .Tab } else { .Char { ch: k.byte(0).to_u32() } }
                 mods: ui.Mods { cmd: w.at(3) == "cmd" || w.at(4) == "cmd", shift: w.at(3) == "shift" || w.at(4) == "shift" } }
         } else { fail oops("Poke what?") }
     scene.input_with(mut u, e, { u, mut v => draw(u, mut v) }, { mut u, move m, move c => u.on(move m); c })

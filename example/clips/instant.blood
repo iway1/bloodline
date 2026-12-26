@@ -1,0 +1,29 @@
+/// How long it takes from saving a file to seeing it: a ring that closes and a number that runs.
+namespace instant
+
+pub fn draw(mut p: bl.Pen) {
+    let to = p.number("Milliseconds", 180.0, 1.0, 999.0)
+    let words = p.words("Words", "from save to screen")
+    let accent = p.color("Accent", 0xffb02e)
+
+    let come = bl.back(p.ramp(0.0, 0.6))
+    let run = bl.out(p.ramp(0.25, 1.1))
+    let stay = bl.ease(p.leave(0.35))
+    let (x, y, r) = (p.w * 0.5, p.h * 0.44, 300.0f32)
+
+    p.group(bl.Group { scale: 0.6 + 0.4 * come, opacity: stay * p.ramp(0.0, 0.2), around_x: x, around_y: y }) { mut p =>
+        // 120 strokes make a ring, and those that the number has passed are lit.
+        for i in 0..120u32 {
+            let u = i.to_f32() / 120.0
+            let a = u * 6.2831853 - 1.5707963
+            let lit = u <= run
+            let long = if i % 10 == 0 { 46.0 } else { 26.0 }
+            let color = if lit { accent.mix(bl.rgb(0xff4d2e), u) } else { bl.WHITE.fade(0.12) }
+            p.line(x: x + std.f32.cos(a) * r, y: y + std.f32.sin(a) * r, to_x: x + std.f32.cos(a) * (r + long), to_y: y + std.f32.sin(a) * (r + long), wide: 6.0, color: color)
+        }
+        let n = std.f32.round(to * run).to_u32()
+        p.text("$n", x: x, y: y - 20.0, size: 230.0, align: .Center, weight: .Bold, spacing: -0.04)
+        p.text("ms", x: x, y: y + 130.0, size: 56.0, align: .Center, weight: .Medium, color: accent)
+        p.text(words, x: x, y: p.h * 0.86, size: 64.0, align: .Center, weight: .Medium, color: bl.WHITE.fade(p.ramp(0.8, 0.5)))
+    }
+}

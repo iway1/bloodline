@@ -1,0 +1,33 @@
+/// A script writes itself, and beside it is what it draws.
+namespace code
+
+pub fn draw(mut p: bl.Pen) {
+    let accent = p.color("Accent", 0x6ff2c0)
+    let speed = p.number("Letters a second", 60.0, 10.0, 200.0)
+    let come = bl.out(p.ramp(0.0, 0.5))
+    let stay = bl.ease(p.leave(0.35))
+
+    p.group(bl.Group { opacity: come * stay, y: (1.0 - come) * 90.0 }) { mut p =>
+        p.box(x: 130.0, y: 250.0, w: 980.0, h: 580.0, round: 26.0, color: bl.rgb(0x14121a), shadow: 0.6)
+        p.box(x: 130.0, y: 250.0, w: 980.0, h: 580.0, round: 26.0, color: bl.WHITE.fade(0.12), edge: 2.0)
+        for i in 0..3u32 { p.circle(x: 176.0 + i.to_f32() * 34.0, y: 292.0, r: 9.0, color: bl.WHITE.fade(0.22)) }
+
+        // Each line has its color. They're typed one after the other.
+        let left = (p.ramp(0.4, 60.0) * 60.0 * speed).to_u64()
+        let lines = ["for i in 0..12u32 {", "    let a = i.to_f32() * 0.52", "    let r = 60.0 + 40.0 * bl.sin(p.t)", "    p.circle(x: cos(a) * 170.0,", "             y: sin(a) * 170.0,", "             r: r, color: mint)", "}"]
+        let done = true
+        for k in 0..lines.len() {
+            let n = std.num.min<u64>(left, lines[k].len())
+            let y = 372.0 + k.to_f32() * 62.0
+            if n > 0 { p.text(lines[k][0..n], x: 180.0, y: y, size: 38.0, weight: .Mono, color: if k == 0 || k == 6 { bl.WHITE.fade(0.65) } else { accent.mix(bl.WHITE, 0.35) }) }
+            if done && n < lines[k].len() { done = false; p.box(x: 182.0 + n.to_f32() * 22.9, y: y - 22.0, w: 14.0, h: 44.0, color: accent) }
+            left -= n
+        }
+
+        let show = bl.back(p.ramp(2.6, 0.6))
+        for i in 0..12u32 {
+            let a = i.to_f32() * 0.5235988 + p.t * 0.6
+            p.circle(x: 1480.0 + std.f32.cos(a) * 210.0 * show, y: 540.0 + std.f32.sin(a) * 210.0 * show, r: (44.0 + 24.0 * std.f32.sin(p.t * 3.0 + i.to_f32())) * show, color: accent.mix(bl.rgb(0x3d5afe), i.to_f32() / 12.0).fade(0.85))
+        }
+    }
+}

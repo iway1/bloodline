@@ -1,0 +1,33 @@
+#!/bin/sh
+# Gets everything ready: ./setup
+#
+# Fetches Bloodshot at the commit that this works with, and Blood, the compiler, into `vendor/`. Then builds the
+# editor. Needs a Mac with Apple silicon, macOS 15 and Xcode's command line tools. Nothing outside this folder
+# changes, except that `bloodline` becomes a command if ~/.local/bin or /opt/homebrew/bin is there for that.
+set -e
+cd "$(dirname "$0")"
+want=a365c3b051841d321032bde2e30b309873d7eafa
+[ "$(uname -sm)" = "Darwin arm64" ] || { echo "This needs a Mac with Apple silicon." >&2; exit 1; }
+xcode-select -p >/dev/null 2>&1 || { echo "Xcode's command line tools are missing. Install them with: xcode-select --install" >&2; exit 1; }
+shot=vendor/bloodshot
+if [ "$(git -C "$shot" rev-parse HEAD 2>/dev/null)" != "$want" ]; then
+    echo "Fetching Bloodshot"
+    mkdir -p "$shot"
+    [ -d "$shot/.git" ] || git -C "$shot" init -q
+    git -C "$shot" fetch -q --depth 1 https://github.com/anomalyco/bloodshot.git "$want"
+    git -C "$shot" checkout -qf FETCH_HEAD
+fi
+if ! ls "$shot"/.toolchain/*/bin/blood >/dev/null 2>&1 || [ ! -d "$shot/pkg/ui" ]; then
+    echo "Fetching Blood"
+    "$shot/scripts/bloodshot" setup
+fi
+echo "Building the editor"
+./build
+for bin in "$HOME/.local/bin" /opt/homebrew/bin; do
+    case ":$PATH:" in *":$bin:"*) [ -d "$bin" ] && [ -w "$bin" ] || continue ;; *) continue ;; esac
+    # Something else with that name stays.
+    if [ -e "$bin/bloodline" ] && [ ! -L "$bin/bloodline" ]; then continue; fi
+    ln -sf "$PWD/target/bloodline" "$bin/bloodline"; linked=1; break
+done
+[ -n "$linked" ] && echo "Ready. Try: bloodline example" || echo "Ready. Try: target/bloodline example"
+echo "Or open target/Bloodline.app, and drag it to the Dock if you like."

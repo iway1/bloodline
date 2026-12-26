@@ -247,7 +247,7 @@ pub fn Ui.state(u: Ui, json: bool) -> str {
     if json {
         let fresh: str = ""
         for id in u.flashes.keys_view() { if u.flashes.lookup(id) is .Some(f) { if u.now - f.ns < 3000000000 { fresh.push("${if fresh.len() > 0 { ", " } else { "" }}${std.json.encode<str>(id)}") } } }
-        let o: str = "{\n\"open\": ${u.open}, \"playhead\": ${short(u.at)}, \"playing\": ${u.playing}, \"selected\": ${std.json.encode<str>(u.pick)}, \"length\": ${short(u.e.p.long())},\n\"flashing\": [$fresh], \"zoom\": ${u.zoom}, \"left\": ${u.left}, \"down\": ${u.down},\n\"scripts\": ["
+        let o: str = "{\n\"open\": ${u.open}, \"playhead\": ${short(u.at)}, \"playing\": ${u.playing}, \"selected\": ${std.json.encode<str>(u.pick)}, \"length\": ${short(u.e.p.long())},\n\"frames\": { \"shown\": ${u.shown}, \"missed\": ${u.missed}, \"slowest_ms\": ${short(u.slowest)} }, \"flashing\": [$fresh], \"zoom\": ${u.zoom}, \"left\": ${u.left}, \"down\": ${u.down},\n\"scripts\": ["
         for i in 0..u.scripts.len() {
             let s = u.scripts[i]
             o.push("${if i > 0 { ", " } else { "" }}{ \"src\": ${std.json.encode<str>(s.src)}, \"ok\": ${s.state is .Ready}, \"said\": ${std.json.encode<str>(s.said)}, \"ms\": ${s.took_ms} }")
@@ -379,12 +379,13 @@ At most 4096 shapes in a frame, 64 images, and about 60 groups that turn, fade, 
 Color      bl.rgb(0xff4d2e)   bl.hsl(hue, much, light)   bl.WHITE   bl.BLACK   color.fade(0.5)   color.mix(other, 0.5)
 Movement   p.ramp(from, lasts): 0 before, 1 after.   p.leave(lasts): 1, and down to 0 at the block's end.
            bl.ease(u) both ends soft   bl.out(u) arrives   bl.into(u) leaves   bl.back(u) overshoots   bl.mix(a, b, u)
-           bl.sin(x)   bl.cos(x)   bl.random(n) always the same for n   bl.wander(x, seed) smooth and random
+           bl.sin(x)   bl.cos(x)   bl.random(n) from 0 to 1, always the same for the whole number n   bl.wander(x, n) wanders smoothly from 0 to 1
 Controls   p.number("Speed", start, from, to)   p.color("Accent", 0xff4d2e)   p.words("Title", "Hello")   p.toggle("Shadow", true)
            Each one shows up in the editor's panel and answers what people have set there. Call them in every frame, at the top.
 
 Blood in short
   let x = 1.0        variables can be changed: x += 0.5. Numbers with a point are f32 here; 1 is a whole number. i.to_f32() turns one into the other.
   for i in 0..10u32 { }      if a { } else { }      let y = if a { 1.0 } else { 2.0 }      fn helper(mut p: bl.Pen, x: f32) { }   and call helper(mut p, 3.0)
+  In a list or a tuple the first number says its type: [1.0f32, 2.0], (x, 300.0f32).   std.f32.cos(a), sin, exp, floor, round, sqrt; angles there are in radians.
   "${n} of 10" puts values into text. No semicolons at line ends; a ; between two statements on one line.
   A mistake never stops the video: the last version that worked goes on, and `bloodline check` says what's wrong and where."##
