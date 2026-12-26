@@ -126,6 +126,7 @@ pub fn edit(home: Home, quiet: bool, hidden: bool) needs { std.sys.Fs, std.sys.C
     let last_change = u.now
     let rev = u.e.rev
     let still_ns: u64 = 0
+    let turned_ns: u64 = 0
     u.act(.Fit)
     loop {
         u.now = std.sys.Clock.now()
@@ -170,7 +171,8 @@ pub fn edit(home: Home, quiet: bool, hidden: bool) needs { std.sys.Fs, std.sys.C
         if u.now - still_ns > 500000000 {
             still_ns = u.now
             if u.refresh_assets(mut catalog_buf) { news = true }
-            if u.refresh_pending() { news = true }
+            if !u.e.holding && u.swap_ready() { news = true; u.tell("The new version is in place. Undo brings back the one before.", false) }
+            if u.refresh_pending() { news = true; drawn = -1i64 }
             if d.lib.fresh() { news = true; films += 1; drawn = -1i64; d.meet(mut u.e) }
         }
         if u.e.rev != rev {
@@ -187,6 +189,9 @@ pub fn edit(home: Home, quiet: bool, hidden: bool) needs { std.sys.Fs, std.sys.C
             let why: Option<str> = try { u.save()?; .None } catch { Oops { said } => .Some(said.clone()) }
             if why is .Some(w) { u.tell(w, true) }
         }
+
+        d.ghosts = u.pending.clone()
+        if !u.playing && u.now - turned_ns > 125000000 && d.turning(u.e.p, u.at) { turned_ns = u.now; drawn = -1i64 }
 
         // Scripts that have a new version.
         if d.turn() != turn {
@@ -240,6 +245,10 @@ pub fn edit(home: Home, quiet: bool, hidden: bool) needs { std.sys.Fs, std.sys.C
             match move x {
                 .Seek => going = false
                 .Reveal { src } => { if !hidden { Mac.reveal("${u.dir}/$src", 1u32) } }
+                .Retry { task } => {
+                    try { retry_task(u.dir, home.root, task)?; u.tell("Trying again.", false) } catch { Oops { said } => u.tell(said, true) }
+                    if u.refresh_pending() { drawn = -1i64 }
+                }
                 .Folder => {
                     let folder = "${u.dir}/library"
                     std.sys.Fs.make_dir_all(folder) catch { _ => { u.tell("Unable to open the library.", true); continue } }
@@ -328,6 +337,7 @@ pub fn edit(home: Home, quiet: bool, hidden: bool) needs { std.sys.Fs, std.sys.C
             drawn_rev = u.e.rev
             let t = n.to_f64() / u.e.p.fps.to_f64()
             let last = std.num.max<f64>(u.e.p.long() - 1.0 / u.e.p.fps.to_f64(), 0.0)
+            d.turned = (u.now % 1000000000000).to_f64() / 1000000000.0
             d.draw(u.e.p, std.num.min<f64>(t, last)) catch { bloodshot.Error { detail, .. } => u.tell(detail, true) }
             sh.show(1u32, d.px, d.scene.rig.w.to_u32(), d.scene.rig.h.to_u32())
             if u.playing { u.slowest = std.num.max<f64>(u.slowest, (std.sys.Clock.now() - began).to_f64() / 1000000.0) }
@@ -432,7 +442,8 @@ pub fn still(mut d: Desk, u: Ui, w: Words, home: Home) -> str needs { std.sys.Fs
     let o = path.clone()
     if times.len() > 1 { o.push(": from left to right and then down, the video at"); for t in times { o.push(" ${short(t)}") } }
     // Whoever looks at the picture should know if it isn't what the code says.
-    for s in d.states(p) { if s.state is .Wrong { o.push("\nMISTAKE in ${s.src}: ${s.said}${if s.said.ends_with(".") { "" } else { "." }}${if s.runs { " The picture shows the version before." } else { "" }}") } }
+    for g in u.pending { if uses(p, g.src) { o.push("\nPlaceholder: ${g.label}, ${lower(g.says())} (${g.src})") } }
+    for s in d.states(p) { if s.state is .Wrong && !u.ghost(s.src).is_some() { o.push("\nMISTAKE in ${s.src}: ${s.said}${if s.said.ends_with(".") { "" } else { "." }}${if s.runs { " The picture shows the version before." } else { "" }}") } }
     o
 }
 
@@ -562,6 +573,7 @@ pub fn settle(mut d: Desk, mut u: Ui, whole: bool) needs { std.sys.Fs, std.sys.C
     }
     u.scripts = d.states(u.e.p)
     let _ = u.refresh_pending()
+    d.ghosts = u.pending.clone()
     u.files = []
     for f in d.lib.files { if f.bad.len() > 0 { u.files.push(FileNote { src: f.src.clone(), bad: f.bad.clone() }) } }
     if d.s.trouble.len() > 0 { u.files.push(FileNote { src: "", bad: d.s.trouble.clone() }) }

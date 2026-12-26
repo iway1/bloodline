@@ -12,7 +12,7 @@ pub fn words_of(args: [str]) -> Words {
         if args[i].starts_with("--") && args[i].len() > 2 {
             let name = args[i][2..args[i].len()].clone()
             if seek(name, "=", 0) is .Some(k) { w.named.insert(name[0..k].clone(), name[k + 1..name.len()].clone()) }
-            else if name == "live" || name == "json" || name == "close" || name == "film" { w.named.insert(move name, "yes") }
+            else if name == "live" || name == "json" || name == "close" || name == "film" || name == "swap" { w.named.insert(move name, "yes") }
             else if i + 1 < args.len() { w.named.insert(move name, args[i + 1].clone()); i += 1 }
             else { w.named.insert(move name, "") }
         } else { w.all.push(args[i].clone()) }
@@ -36,10 +36,10 @@ pub fn Words.check_options(w: Words) fails { Oops } {
         "remove" | "delete" => "close"
         "track" => "id"
         "state" | "library" => "json"
-        "task" => "json output provider model"
+        "task" => "json output provider model label size at length track id swap"
         "still" => "at width"
         "export" => "progress"
-        "create" | "fx" | "effect" | "set" | "undo" | "redo" | "select" | "seek" | "play" | "pause" | "effects" | "check" | "shot" | "close" | "allow" | "levels" | "save" | "where" | "poke" => ""
+        "create" | "fx" | "effect" | "set" | "undo" | "redo" | "select" | "seek" | "play" | "pause" | "effects" | "check" | "shot" | "close" | "allow" | "levels" | "save" | "where" | "poke" | "swap" => ""
         _ => "hidden quiet"
     }
     for name in w.named.keys_view() {
@@ -134,6 +134,7 @@ pub fn Ui.command(mut u: Ui, w: Words) -> str needs { Mac, std.sys.Fs } fails { 
             try {
                 let (name, value) = pair(w.all[i])?
                 let (path, asset) = if name == "src" { placement(u.dir, value, false)? } else { (value.clone(), "") }
+                if name == "next" && value.len() > 0 && Mac.stamp("${u.dir}/$value") == 0i64 && !can_wait_for(u.dir, value) { fail oops("No task is making $value.") }
                 u.e.set(who, name, path, asset, "set ${u.now}", u.now)?
                 if name == "id" { who = value.clone() }
             } catch { Oops { said } => { if u.e.p != was { let _ = u.e.back(); u.e.redo.clear() }; fail oops(said) } }
@@ -141,6 +142,15 @@ pub fn Ui.command(mut u: Ui, w: Words) -> str needs { Mac, std.sys.Fs } fails { 
         if u.e.p.clip(who).is_some() { return u.where_is(who) }
         if u.e.p.track(who) is .Some(i) { return "$who has now:${track_details(u.e.p.tracks[i])}." }
         return "Done."
+    }
+    if verb == "swap" {
+        // What `task iterate --swap` does to the timeline: the new version goes wherever the task's file is.
+        let src = w.need(2, "a version of a task's file")?
+        if !can_wait_for(u.dir, src) { fail oops("No task is making $src.") }
+        let empty: Vec<str> = []
+        for c in u.e.p.clips { if Mac.stamp("${u.dir}/${c.src}") == 0i64 { empty.push(c.src.clone()) } }
+        if u.e.await_next(w.at(1), src, empty, u.now)? == 0 { fail oops("No block shows this asset. Leave out --swap, or place it with add.") }
+        return "Its blocks go on to $src."
     }
     if verb == "fx" || verb == "effect" { return u.effect_command(w)? }
     if verb == "track" {
@@ -185,7 +195,7 @@ pub fn Ui.names_a_control(u: Ui, w: Words) -> bool {
     if !is_script(u.e.p.clips[i].src) { return false }
     for k in 2..w.all.len() {
         let own = false
-        for name in ["start", "length", "from", "speed", "x", "y", "scale", "turn", "opacity", "fade_in", "fade_out", "volume", "muted", "id", "src", "track"] { if w.all[k].starts_with("$name=") { own = true } }
+        for name in ["start", "length", "from", "speed", "x", "y", "scale", "turn", "opacity", "fade_in", "fade_out", "volume", "muted", "id", "src", "track", "next"] { if w.all[k].starts_with("$name=") { own = true } }
         if !own { return true }
     }
     false
@@ -205,6 +215,7 @@ priv fn details(c: Clip) -> str {
         if now != usual { o.push(" $name=${short(now)}") }
     }
     if c.asset.len() > 0 { o.push(" ${c.binding()}") }
+    if c.next.len() > 0 { o.push(" next=${c.next}") }
     if c.muted { o.push(" muted") }
     for k in c.controls.keys_view() { o.push(" \"$k=${c.controls.lookup(k) ?? ""}\"") }
     "${if o.len() > 0 { " " } else { "" }}$o${effect_names(c.effects.view_of())}"
@@ -243,7 +254,7 @@ pub fn Ui.bring(u: Ui, path: str) -> str needs { Mac, std.sys.Fs } fails { Oops 
     let n = Mac.real(here, mut room)
     if n == 0 {
         let src = if here.starts_with("${u.dir}/") { here[u.dir.len() + 1..here.len()].clone() } else { "" }
-        if src.starts_with("library/") && Mac.pending(u.dir, src) == 1i32 { return src }
+        if can_wait_for(u.dir, src) { return src }
         fail oops("There's no file $path. Give its whole path, or its path in the project.")
     }
     let real = std.text.from_utf8_slice(room[0..n]) catch { _ => fail oops("$path has a name that isn't text.") }
@@ -389,7 +400,7 @@ pub fn Ui.state(u: Ui, json: bool) -> str {
             let said = if u.loading(s.src) { "" } else { s.said.clone() }
             o.push("${if i > 0 { ", " } else { "" }}{ \"src\": ${std.json.encode<str>(s.src)}, \"ok\": ${s.state is .Ready}, \"said\": ${std.json.encode<str>(said)}, \"ms\": ${s.took_ms}, \"note\": ${std.json.encode<str>(note)} }")
         }
-        o.push("],\n\"loading\": ${std.json.encode<Vec<str>>(u.pending)},\n\"project\": ${write_project(u.e.p).trim()}\n}")
+        o.push("],\n\"loading\": ${std.json.encode<Vec<str>>(u.still_loading())},\n\"placeholders\": ${std.json.encode<Vec<Ghost>>(u.pending)},\n\"project\": ${write_project(u.e.p).trim()}\n}")
         return o
     }
     let p = u.e.p
@@ -406,7 +417,9 @@ pub fn Ui.state(u: Ui, json: bool) -> str {
             let c = p.clips[i]
             o.push("  ${c.id}  ${short(c.start)} to ${short(c.start + c.length)}  ${c.src}")
             o.push(details(c))
-            if u.loading(c.src) { o.push("  loading\n"); continue }
+            if u.ghost(c.src) is .Some(g) { o.push("  ${if g.failed() { "FAILED: ${g.error} Retry: bloodline task retry ${g.task}" } else { "loading: ${g.says()}" }}\n"); continue }
+            if u.ghost(c.next) is .Some(g) { o.push("  ${if g.failed() { "UPDATE FAILED: ${g.error} Retry: bloodline task retry ${g.task}" } else { "updating, ${lower(g.says())}" }}") }
+            if u.falls_short(c) is .Some(by) { o.push("  its file ends ${short(by)} s before the block does") }
             for s in u.scripts { if s.src == c.src { if s.state is .Wrong { o.push("  MISTAKE: ${s.said}") } else if s.note.len() > 0 { o.push("  rendering: ${s.note}") } else if s.state is .Waiting | .Building { o.push("  compiling") } } }
             for f in u.files { if f.src == c.src && f.bad.len() > 0 { o.push("  MISTAKE: ${f.bad}") } }
             o.push("\n")
@@ -417,15 +430,33 @@ pub fn Ui.state(u: Ui, json: bool) -> str {
     o.trim().clone()
 }
 
+priv fn Ui.still_loading(u: Ui) -> Vec<str> {
+    let all: Vec<str> = []
+    for g in u.pending { if !g.failed() && uses(u.e.p, g.src) { all.push(g.src.clone()) } }
+    all
+}
+
+/// How many seconds of a block come after the end of its file, if any do.
+pub fn Ui.falls_short(u: Ui, c: Clip) -> Option<f64> {
+    let long = u.e.longs.lookup(c.src) ?? 0.0
+    let by = c.length - (long - c.from) / c.speed
+    if long <= 0.0 || by < 1.5 / u.e.p.fps.to_f64() { .None } else { .Some(by) }
+}
+
 /// What's wrong with any script or file, or that all is well.
 pub fn Ui.mistakes(u: Ui) -> (bool, str) {
     let o: str = ""
     let n: u64 = 0
     let slow: u64 = 0
     let still: str = ""
-    for src in u.pending { o.push("Loading $src. Wait for its task to finish.\n") }
-    for s in u.scripts { if u.loading(s.src) { continue }; if s.state is .Wrong { o.push("${s.src}\n${s.full}\n\n") } else if kind_of(s.src) is .Film { if s.note.len() > 0 { still.push("\n${s.src} goes on rendering: ${s.note}.") } } else { n += 1; if s.took_ms > slow { slow = s.took_ms } } }
-    for f in u.files { if !u.loading(f.src) && f.bad.len() > 0 { o.push("${f.bad}\n\n") } }
+    for g in u.pending {
+        if !uses(u.e.p, g.src) {
+            for c in u.e.p.clips { if c.next == g.src { still.push("\n${c.id} still shows ${c.src}. ${if g.failed() { "Its update failed: ${g.error}" } else { "Its update is on the way." }}") } }
+        } else if g.failed() { o.push("${g.label} failed: ${g.error} Retry with: bloodline task retry ${g.task} (${g.src})\n") }
+        else { o.push("Loading ${g.src}. Wait for its task to finish.\n") }
+    }
+    for s in u.scripts { if u.ghost(s.src).is_some() { continue }; if s.state is .Wrong { o.push("${s.src}\n${s.full}\n\n") } else if kind_of(s.src) is .Film { if s.note.len() > 0 { still.push("\n${s.src} goes on rendering: ${s.note}.") } } else { n += 1; if s.took_ms > slow { slow = s.took_ms } } }
+    for f in u.files { if !u.ghost(f.src).is_some() && f.bad.len() > 0 { o.push("${f.bad}\n\n") } }
     if o.len() > 0 { return (false, o.trim().clone()) }
     let well: str = if n == 0 { "All is well." } else { if n == 1 { "All is well: 1 script compiled in $slow ms." } else { "All is well: $n scripts compiled, the slowest in $slow ms." } }
     (true, "$well$still")
@@ -476,14 +507,20 @@ These work with the editor open or closed. They find the project in this folder 
   override <clip>              make or reuse a private .blood file and print its path. Edit that file for just this block.
   link <clip>, pin <clip>      follow the shared source again, or freeze the current block source
   In Library, Edit asset opens the shared file. Add live follows it. Edit block opens a private override.
-  task start "instructions" [--output name.png]    start a visible T3 Code thread here, returning a task ID and version path
+  task start "instructions" [--output name.png]    start a visible T3 Code thread here. Answers at once with a task ID and version path;
+                                T3 gets the job in the background. The thread ID is in task show once it's running.
+      --at 3 --length 2.5 --track front --id name    also put it on the timeline right away. A placeholder shows until the file is there.
+      --label Reaction --size 1080x1920              what the placeholder says, and how large the file is going to be
                                 Uses ~/bin/t3 and the project default model, or give --provider <id> --model <slug>.
                                 Without --output, a written reply goes into result.md.
   Starts and iterations read ~/.bloodline/AGENTS.md (or $BLOODLINE_CONFIG/AGENTS.md), then library/AGENTS.md.
   Asset threads get the path to asset.py for capture (Vibe Party), reaction (Seedance 2.5 Draft) and narrate (Turbo v2.5 via fal).
   task list, task show <id>     refresh tasks and collect finished outputs. Answer waiting requests in T3 Code.
-  task iterate <id> "changes"   resume the same thread for another version. Pinned blocks keep their version.
-  add library/<id>/v1/name.png --at 2 --length 3    optional, even while loading. Use the exact src returned by the task.
+  task wait <id>...             wait until these are finished or need an answer, then say how long each file is and its blocks are
+  task iterate <id> "changes"   resume the same thread for another version. Pinned blocks keep their version, or with --swap
+                                show the old one until the new one is there, then change over. Undo takes that back.
+  task retry <id>               do a failed version again. Its blocks stay where they are.
+  add library/<id>/v1/name.png --at 2 --length 3    place a version later, even while loading. Use the exact src returned by the task.
   set <clip> src=library/<id>/v2/name.png           switch a block to that version. Use the old path to revert.
   In the editor, Command-L opens Library. Add at playhead places a version. Replace changes the selected block.
 
@@ -505,7 +542,7 @@ These work with the editor open or closed. They find the project in this folder 
   seek 2.5, play [2.5], pause, select <clip>, undo [n], redo [n]     (with the editor open)
   shot [file.png]               a picture of the editor's window
 
-Values of a clip: start length from (where in the file it begins) speed x y scale turn opacity fade_in fade_out volume muted id src track.
+Values of a clip: start length from (where in the file it begins) speed x y scale turn opacity fade_in fade_out volume muted id src track next (the version to change over to, or next= for none).
 At scale 1 footage is as large as it fits into the video. x and y are pixels from the middle, opacity goes from 0 to 1, volume is in dB. Times are in seconds, or 0:02.15 (minutes, seconds, frames).
 More: bloodline help script (what a script can draw with), bloodline help film (3D), bloodline help file (project.json)."#
 
@@ -540,7 +577,8 @@ priv const HELP_FILE: str = r##"project.json is the timeline. The library lives 
 The first track is in front. Clips on one track can't overlap. What isn't there stands at its usual value: from 0, speed 1, x 0, y 0, scale 1, turn 0,
 opacity 1, fades 0, volume 0, muted false. Values of controls are always text. Files are inside the project's folder.
 Blood asset clips also have "asset", the shared source path. "src" is the exact script drawn.
-When the paths match the link is live. A local override is under clips/overrides/. Other placements are pinned."##
+When the paths match the link is live. A local override is under clips/overrides/. Other placements are pinned.
+"next" is a task's version that takes the place of "src" as soon as its file is there."##
 
 priv const HELP_CLIP: str = r##"A script draws one frame of its block. It's a file in clips/ with one function:
 

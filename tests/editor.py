@@ -83,6 +83,17 @@ class Editor:
             w.setnchannels(1); w.setsampwidth(2); w.setframerate(48000)
             w.writeframes(b"".join(struct.pack("<h", int(32767 * loud * math.sin(2 * math.pi * hz * i / 48000))) for i in range(int(seconds * 48000))))
 
+    def task(self, *words):
+        """Starts a task and waits until T3 has it. The command itself answers before that."""
+        t = json.loads(self.do("task", *words, "--json"))
+        assert t["versions"][-1]["status"] == "starting", t
+        until = time.monotonic() + 8
+        while time.monotonic() < until:
+            t = json.loads(self.do("task", "show", t["id"], "--json"))
+            if t["versions"][-1]["status"] != "starting": return t
+            time.sleep(0.05)
+        raise AssertionError("the task doesn't start")
+
     # ── The window ──
     def poke(self, *words): self.do("poke", *words)
     def place(self, id):
@@ -745,7 +756,7 @@ def test_blood_asset(e):
 
 def test_blood_task(e):
     """A pending task can feed a live and a fixed block. New runs respect hand edits."""
-    task = json.loads(e.do("task", "start", "Draw a card", "--output", "card.blood", "--json"))
+    task = e.task("start", "Draw a card", "--output", "card.blood")
     v1 = task["versions"][0]["src"]
     shared = task["source"]
     assert shared == json.loads(e.do("library", "--json"))[0]["source"]
@@ -763,13 +774,13 @@ def test_blood_task(e):
     finish(task, SCRIPT)
     assert e.do("library", "source", v1) == shared
     assert e.clip("follow")["src"] == shared and e.clip("frozen")["src"] == v1
-    v2 = json.loads(e.do("task", "iterate", task["id"], "Turn it blue", "--json"))
+    v2 = e.task("iterate", task["id"], "Turn it blue")
     finish(v2, SCRIPT.replace("0xff0000", "0x0000ff"))
     assert alike(pixel(e.still(9), 300, 200), (0, 0, 255))
     assert alike(pixel(e.still(5), 300, 200), (255, 0, 0))
     e.write(shared, SCRIPT.replace("0xff0000", "0x00ff00"))
     e.do("check")
-    v3 = json.loads(e.do("task", "iterate", task["id"], "Try white", "--json"))
+    v3 = e.task("iterate", task["id"], "Try white")
     finish(v3, SCRIPT.replace("0xff0000", "0xffffff"))
     assert "notice" in json.loads(e.do("task", "show", task["id"], "--json"))["versions"][-1]
     assert alike(pixel(e.still(9), 300, 200), (0, 255, 0))
@@ -814,7 +825,7 @@ def test_asset_instructions(e):
     e.write("library/AGENTS.md", "Local test preference")
     assert json.loads(e.do("library", "--json")) == []
     e.refuse("library", "import", "library/AGENTS.md")
-    task = json.loads(e.do("task", "start", "One request", "--json"))
+    task = e.task("start", "One request")
     thread = task["threadId"]
     message = json.loads(e.read(thread))["message"]
     assert message.index("Global test preference") < message.index("Local test preference") < message.index("One request")
@@ -822,7 +833,7 @@ def test_asset_instructions(e):
     e.write(task["versions"][0]["runId"], "completed")
     e.do("task", "show", task["id"])
     e.write("library/AGENTS.md", "New preference")
-    e.do("task", "iterate", task["id"], "Another request")
+    e.task("iterate", task["id"], "Another request")
     message = json.loads(e.read(thread))["message"]
     assert "New preference" in message and "Local test preference" not in message and message.endswith("Another request")
     os.unlink(e.dir + "/library/AGENTS.md")
@@ -833,7 +844,7 @@ def test_asset_instructions(e):
 def test_task_versions(e):
     """A pending version can be placed, finishes after reopen, and stays pinned across iteration."""
     prompt = 'Make a color card.\nKeep "$HOME" literal.'
-    task = json.loads(e.do("task", "start", prompt, "--output", "card.png", "--json"))
+    task = e.task("start", prompt, "--output", "card.png")
     thread, key = task["threadId"], task["id"]
     v1 = task["versions"][0]
     assert task["controller"] == "t3" and v1["src"] == f"library/{key}/v1/card.png"
@@ -862,7 +873,7 @@ def test_task_versions(e):
     assert "ready" in e.do("library")
     e.open()
     assert not e.state()["loading"] and alike(pixel(e.still(1.5), 300, 200), (0, 255, 255))
-    task = json.loads(e.do("task", "iterate", key, "now magenta", "--json"))
+    task = e.task("iterate", key, "now magenta")
     assert task["threadId"] == thread and len(task["versions"]) == 2
     v2 = task["versions"][-1]
     assert v2["src"] == f"library/{key}/v2/card.png" and v2["runId"] != v1["runId"]
@@ -888,7 +899,7 @@ def test_task_versions(e):
 
 def test_task_pending(e):
     """The library button can place an unfinished script. It reloads without an edit."""
-    task = json.loads(e.do("task", "start", "Make the background blue", "--output", "blue.blood", "--json"))
+    task = e.task("start", "Make the background blue", "--output", "blue.blood")
     v = task["versions"][0]
     e.do("seek", 1)
     e.poke("key", "l", "cmd")
@@ -911,7 +922,7 @@ def test_task_pending(e):
 
 def test_task_movie(e):
     """An unfinished movie holds its place and publishes with its accompanying files."""
-    task = json.loads(e.do("task", "start", "Make a two second shot", "--output", "shot.mp4", "--json"))
+    task = e.task("start", "Make a two second shot", "--output", "shot.mp4")
     v = task["versions"][0]
     e.do("add", v["src"], "--track", "front", "--at", 1, "--from", 0.5, "--length", 1)
     before = e.clip("shot")
@@ -930,10 +941,147 @@ def test_task_movie(e):
     assert e.clip("shot") == before and alike(pixel(e.still(1.5), 300, 200), (255, 255, 0))
 
 
+def paint(e, task, color="cyan", size="64x36", seconds=None):
+    """What the agent of a task does: writes the file and says that it's done."""
+    dest = json.loads(e.read(task["threadId"]))["path"]
+    subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", f"color={color}:size={size}" + (f":duration={seconds}" if seconds else ""),
+                    *(["-pix_fmt", "yuv420p"] if seconds else ["-frames:v", "1"]), dest], check=True)
+    e.write(task["versions"][-1]["runId"], "completed")
+
+
+def test_placeholder(e):
+    """Starting an asset puts it on the timeline and into the picture at once, however long T3 takes."""
+    e.write("t3-slow", "")
+    began = time.monotonic()
+    said = json.loads(e.do("task", "start", "A streamer gasps", "--output", "gasp.mp4", "--label", "Reaction", "--at", 1, "--length", 2,
+                           "--track", "front", "--id", "reaction", "--size", "360x360", "--json"))
+    took = time.monotonic() - began
+    assert took < 1.5, f"it took {took:.2f} s"
+    assert said["clip"] == "reaction" and said["versions"][0]["status"] == "starting" and "threadId" not in said
+    clip, src = e.clip("reaction"), said["versions"][0]["src"]
+    assert clip["src"] == src and clip["start"] == 1 and clip["length"] == 2
+    ghost = e.state()["placeholders"][0]
+    assert ghost["label"] == "Reaction" and ghost["status"] == "starting", ghost
+    # A square in the middle, and what lies behind it shows beside it.
+    look = e.do("still", e.dir + "/still.png", "--at", 2)
+    assert "Placeholder: Reaction" in look
+    assert alike(pixel(e.dir + "/still.png", 160, 40), (0x1b, 0x20, 0x27)) and alike(pixel(e.dir + "/still.png", 60, 180), (255, 0, 0))
+    e.do("set", "reaction", "scale=0.5", "x=100"); e.do("move", "reaction", "--at", 1.5); e.do("split", "reaction", "--at", 2.5)
+    wait_for(lambda: e.state()["placeholders"][0]["status"] == "running")
+    os.unlink(e.dir + "/t3-slow")
+    paint(e, json.loads(e.do("task", "show", said["id"], "--json")), "yellow", "360x360", 3)
+    wait_for(lambda: not e.state()["placeholders"])
+    e.do("check")
+    after = e.clip("reaction")
+    assert after["scale"] == 0.5 and after["start"] == 1.5 and after["length"] == 1 and e.clip("reaction-2")["src"] == src
+    for t in (2, 3): assert alike(pixel(e.still(t), 420, 180), (255, 255, 0))
+    done = json.loads(e.do("task", "wait", said["id"], "--json"))
+    assert done["tasks"][0]["versions"][0]["status"] == "completed" and len(done["blocks"]) == 2
+    is_near("the file", done["blocks"][0]["file"], 3, 0.1)
+
+
+def test_placeholder_refused(e):
+    """Without room nothing is started and nothing is left behind."""
+    assert "no room" in e.refuse("task", "start", "Draw", "--output", "a.png", "--at", 1, "--track", "T1")
+    e.refuse("task", "start", "Draw", "--output", "a.md", "--at", 1)
+    e.refuse("task", "start", "Draw", "--output", "a.png", "--at", 1, "--size", "big")
+    e.refuse("task", "start", "Draw", "--output", "a.png", "--length", 1)
+    e.refuse("task", "start", "Draw", "--at", 1)
+    assert json.loads(e.do("task", "list", "--json")) == [] and len(e.state()["project"]["clips"]) == 1
+    assert [n for n in os.listdir(e.dir + "/library") if n != "AGENTS.md"] == []
+    task = e.task("start", "Draw", "--output", "a.png")
+    paint(e, task)
+    wait_for(lambda: "ready" in e.do("library"))
+    assert "No block" in e.refuse("task", "iterate", task["id"], "again", "--swap")
+    assert len(json.loads(e.do("task", "show", task["id"], "--json"))["versions"]) == 1
+
+
+def test_placeholder_failed(e):
+    """A task that fails says why in its block. Retry fills the same place."""
+    e.write("t3-down", "")
+    e.do("seek", 2)
+    task = e.task("start", "Draw", "--output", "card.png", "--at", 1, "--length", 3, "--track", "front")
+    v = task["versions"][0]
+    assert v["status"] == "failed" and "isn't running" in v["error"]
+    wait_for(lambda: e.state()["placeholders"] and e.state()["placeholders"][0]["status"] == "failed")
+    said = e.refuse("check")
+    assert "isn't running" in said and "task retry" in said and "no file" not in said, said
+    assert "FAILED" in e.do("state") and "failed" in e.do("task", "wait", task["id"])
+    os.unlink(e.dir + "/t3-down")
+    click_button(e, "Retry")
+    wait_for(lambda: e.state()["placeholders"][0]["status"] == "running")
+    task = json.loads(e.do("task", "show", task["id"], "--json"))
+    assert len(task["versions"]) == 1 and task["versions"][0]["src"] == v["src"]
+    # The agent finishes without its file. A second try goes to the same thread and still fits the block.
+    e.write(task["versions"][0]["runId"], "completed")
+    wait_for(lambda: e.state()["placeholders"][0]["status"] == "failed")
+    e.do("task", "retry", task["id"])
+    wait_for(lambda: e.state()["placeholders"][0]["status"] == "running")
+    again = json.loads(e.do("task", "show", task["id"], "--json"))
+    assert again["threadId"] == task["threadId"] and again["versions"][0]["runId"] != task["versions"][0]["runId"]
+    paint(e, again)
+    wait_for(lambda: not e.state()["placeholders"])
+    e.do("check")
+    assert alike(pixel(e.still(2), 300, 200), (0, 255, 255))
+    e.refuse("task", "retry", task["id"])
+
+
+def test_task_swap(e):
+    """A revision leaves the old picture until the new one is there. Undo brings the old one back for good."""
+    task = e.task("start", "Draw", "--output", "card.png", "--at", 0, "--length", 3, "--track", "front")
+    v1 = task["versions"][0]["src"]
+    paint(e, task)
+    wait_for(lambda: not e.state()["placeholders"])
+    task = e.task("iterate", task["id"], "Make it yellow", "--swap")
+    v2 = task["versions"][1]["src"]
+    c = e.clip("card")
+    assert c["src"] == v1 and c["next"] == v2
+    assert "still shows" in e.do("check") and alike(pixel(e.still(1), 300, 200), (0, 255, 255))
+    e.do("trim", "card", "--length", 2)
+    paint(e, task, "yellow")
+    wait_for(lambda: e.clip("card")["src"] == v2)
+    assert "next" not in e.clip("card") and e.clip("card")["length"] == 2
+    assert alike(pixel(e.still(1), 300, 200), (255, 255, 0))
+    e.do("undo")
+    time.sleep(1.2)
+    assert e.clip("card")["src"] == v1 and e.clip("card")["length"] == 2
+    e.do("undo")
+    time.sleep(1.2)
+    assert e.clip("card")["src"] == v1 and e.clip("card")["length"] == 3 and "next" not in e.clip("card")
+    # The same with the editor closed.
+    task = e.task("iterate", task["id"], "Make it blue", "--swap")
+    e.do("close"); e.window.wait(10); e.window.stdout.close()
+    paint(e, task, "blue")
+    e.do("state")
+    assert e.file()["clips"][-1]["src"] == task["versions"][2]["src"]
+    e.open()
+
+
+def test_launch_interrupted(e):
+    """If whoever starts a task dies on the way, the block says so and can be tried again."""
+    e.write("t3-slow", "")
+    task = json.loads(e.do("task", "start", "Draw", "--output", "card.png", "--at", 1, "--track", "front", "--json"))
+    subprocess.run(["pkill", "-9", "-f", f"task launch {task['id']}"], check=True)
+    wait_for(lambda: e.state()["placeholders"][0]["status"] == "failed")
+    assert "interrupted" in e.refuse("check")
+
+
+def test_short_file(e):
+    """A file that ends before its block does is no mistake, but the block says so."""
+    task = e.task("start", "Say it", "--output", "voice.wav", "--at", 1, "--length", 4)
+    e.sound("voice.wav", 2.5)
+    shutil.copy(e.dir + "/voice.wav", json.loads(e.read(task["threadId"]))["path"])
+    e.write(task["versions"][0]["runId"], "completed")
+    wait_for(lambda: not e.state()["placeholders"])
+    e.do("check")
+    assert "ends 1.5 s before" in e.do("state"), e.do("state")
+    assert "4 s long and its file 2.5 s" in e.do("task", "wait", task["id"])
+
+
 def test_task_results(e):
     """Independent tasks, waiting, a transient error, arbitrary text and a missing output."""
-    text = json.loads(e.do("task", "start", "Write a summary", "--json"))
-    job = json.loads(e.do("task", "start", "Draw a square", "--output", "square.png", "--json"))
+    text = e.task("start", "Write a summary")
+    job = e.task("start", "Draw a square", "--output", "square.png")
     v = job["versions"][0]
     e.write(v["runId"], "waiting")
     assert "waiting" in e.do("task", "show", job["id"])

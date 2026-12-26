@@ -43,7 +43,7 @@ pub extern service Mac {
     fn catalog_poll(dir: [u8], mut out: [u8]) -> i64 = "bl_catalog_poll"
     fn edit_source(path: [u8]) = "bl_edit_source"
     fn asset_file(dir: [u8], src: [u8], mode: u32, mut out: [u8]) -> u64 = "bl_asset_file"
-    fn pending(dir: [u8], src: [u8]) -> i32 = "bl_pending"
+    fn ghost(dir: [u8], src: [u8], mut out: [u8]) -> i64 = "bl_ghost"
 
     fn term_open(dir: [u8], root: [u8]) -> i32 = "bl_term_open"
     fn term_poll(cols: u32, rows: u32, input: [u8], scroll: i32, mut info: [u32]) -> i32 = "bl_term_poll"

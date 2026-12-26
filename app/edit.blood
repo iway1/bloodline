@@ -246,6 +246,34 @@ pub fn Edit.close_gap(mut e: Edit, id: str, now: u64) fails { Oops } {
     e.commit(move p, "", now)?
 }
 
+/// Puts a delivered version where its blocks waited for it, as one step back. No step before or after it
+/// waits any more, or taking one back would bring the new version again.
+pub fn Edit.arrive(mut e: Edit, next: str, src: str, asset: str, now: u64) fails { Oops } {
+    let p = e.p.clone()
+    for c in mut p.clips { if c.next == next { c.src = src.clone(); c.asset = asset.clone(); c.next = "" } }
+    e.p.forget(next)
+    for q in mut e.undo { q.forget(next) }
+    e.commit(move p, "", now)?
+}
+priv fn Project.forget(mut p: Project, next: str) { for c in mut p.clips { if c.next == next { c.next = "" } } }
+
+/// Every block that shows some version of a task's file goes on to `src`: at once if it has nothing to show yet,
+/// otherwise as soon as `src` is there. Live blocks follow by themselves. Answers how many blocks there are.
+pub fn Edit.await_next(mut e: Edit, task: str, src: str, empty: Vec<str>, now: u64) -> u64 fails { Oops } {
+    let p = e.p.clone()
+    let n: u64 = 0
+    for c in mut p.clips {
+        if !c.src.starts_with("library/$task/") || file_name(c.src) != file_name(src) { continue }
+        n += 1
+        if c.src == c.asset { continue }
+        let bare = false
+        for x in empty { if x == c.src { bare = true } }
+        if bare { c.src = src.clone(); c.next = "" } else { c.next = src.clone() }
+    }
+    if n > 0 { e.commit(move p, "", now)? }
+    n
+}
+
 // ── Values ───────────────────────────────────────────────────────────────────────────────────
 
 priv fn number(name: str, value: str, from: f64, to: f64) -> f64 fails { Oops } {
@@ -260,7 +288,7 @@ priv fn yes(name: str, value: str) -> bool fails { Oops } {
     fail oops("$name is true or false, not \"$value\".")
 }
 
-pub const VALUES: [str; 16] = ["start", "length", "from", "speed", "x", "y", "scale", "turn", "opacity", "fade_in", "fade_out", "volume", "muted", "id", "src", "track"]
+pub const VALUES: [str; 17] = ["start", "length", "from", "speed", "x", "y", "scale", "turn", "opacity", "fade_in", "fade_out", "volume", "muted", "id", "src", "track", "next"]
 
 /// Sets one thing about a clip, a track or the video, by name. What isn't a value of the clip is a control of its script.
 pub fn Edit.set(mut e: Edit, who: str, name: str, value: str, asset: str, tag: str, now: u64) fails { Oops } {
@@ -307,7 +335,8 @@ pub fn Edit.set(mut e: Edit, who: str, name: str, value: str, asset: str, tag: s
     else if name == "fade_out" { p.clips[i].fade_out = number(name, value, 0.0, 600.0)? }
     else if name == "volume" { p.clips[i].volume = number(name, value, -60.0, 24.0)? }
     else if name == "muted" { p.clips[i].muted = yes(name, value)? }
-    else if name == "src" { p.clips[i].src = value.clone(); p.clips[i].asset = asset.clone() }
+    else if name == "src" { p.clips[i].src = value.clone(); p.clips[i].asset = asset.clone(); p.clips[i].next = "" }
+    else if name == "next" { p.clips[i].next = value.clone() }
     else if name == "id" { if value.len() == 0 { fail oops("A clip needs a name.") }; p.clips[i].id = value.clone() }
     else {
         if !is_script(p.clips[i].src) { fail oops("$who has no $name. It has ${std.text.join(VALUES.to_vec(), ", ")}.") }

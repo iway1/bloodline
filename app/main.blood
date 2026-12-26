@@ -34,7 +34,7 @@ priv const FOR_AGENTS: str = r##"# A Bloodline video
 This folder is a video. `project.json` is its timeline, `clips/` has the blocks that are Blood scripts, and `media/` the footage and sound.
 
 - Edit a script in `clips/` and save it. An open editor shows the new version at once.
-- `bloodline library --json` lists this video's assets. `bloodline task start "instructions" --output name.png` starts a T3 task. Use `task iterate <id> "changes"` for another version. Add the exact version path only if wanted, even while loading. For a background task, use the asset tools and output folder in the task message. Task starts and revisions read ~/.bloodline/AGENTS.md and library/AGENTS.md.
+- `bloodline library --json` lists this video's assets. `bloodline task start "instructions" --output name.mp4 --label Reaction --at 3 --length 2.5` starts a T3 task and puts its placeholder on the timeline at once. Go on editing around it, and don't wait. `task wait <id>` says when it's done and how long the file is. `task iterate <id> "changes" --swap` makes another version for the same blocks. For a background task, use the asset tools and output folder in the task message. Task starts and revisions read ~/.bloodline/AGENTS.md and library/AGENTS.md.
 - For a library script, `bloodline library source <src>` gives the shared file. `add <src>` pins it and `add <src> --live` follows edits. To edit only one block run `bloodline override <clip>` and edit the returned file.
 - Change the timeline with the `bloodline` command, for example `bloodline move title --at 3`. `bloodline help` lists everything.
 - `bloodline help script` says what a script can draw with. Read it before you write one: Blood is new, so don't guess.
@@ -102,6 +102,27 @@ priv fn run(args: [str], here: str) -> (bool, str) needs { std.sys.Fs, std.sys.C
         if w.named.contains("json") { let (good, _) = u.mistakes(); return (good, u.state(true)) }
         return u.mistakes()
     }
+    if verb == "task" && w.at(1) == "wait" { return (true, wait_for_tasks(home, w.all.view_of()[2..w.all.len()], w.named.contains("json"))?) }
+    if verb == "task" && ((w.at(1) == "start" && w.named.contains("at")) || (w.at(1) == "iterate" && w.named.contains("swap"))) {
+        let t = reserved_task(home.dir, catalog_command(home.dir, home.root, here, w)?, w.named.contains("json"))?
+        let put: Vec<str> = ["--project", home.dir.clone()]
+        if w.at(1) == "start" {
+            for x in ["add", t.src.clone()] { put.push(x.clone()) }
+            for name in ["at", "length", "track", "id"] { if w.named.contains(name) { put.push("--$name"); put.push(w.option(name)) } }
+        } else { for x in ["swap", t.task.clone(), t.src.clone()] { put.push(x.clone()) } }
+        let said = try {
+            let (good, answer) = run(put, here)?
+            if !good { fail oops(answer) }
+            answer
+        } catch {
+            Oops { said } => { t.drop(); fail oops(said) }
+            bloodshot.Error { detail, .. } => { t.drop(); fail oops(detail) }
+        }
+        // `reaction is on T2 from 3 to 5.5 (…).`
+        let clip = if w.at(1) == "start" { if seek(said, " is on ", 0) is .Some(k) { said[0..k].clone() } else { "" } } else { "" }
+        let started = t.go(clip)?
+        return (true, if t.json { started } else { "$started\n$said" })
+    }
     if verb == "task" || verb == "library" { return (true, catalog_command(home.dir, home.root, here, w)?) }
     if verb == "export" { return (true, export(home, w)?) }
     if verb == "levels" {
@@ -128,6 +149,7 @@ priv fn run(args: [str], here: str) -> (bool, str) needs { std.sys.Fs, std.sys.C
     let w2 = words_of(sent)
     if verb == "check" || verb == "still" || verb == "state" {
         u.collect_assets()
+        if u.e.rev != u.saved { u.save()? }
         let d = Desk.open(home.dir, u.e.p, "${home.work}/side", "${home.work}/films", home.root)?
         defer d.close()
         d.meet(mut u.e)

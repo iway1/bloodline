@@ -19,6 +19,8 @@ pub struct Clip {
     src: str
     /// Canonical Blood source. src names the exact file this block renders.
     asset: str = ""
+    /// The version that takes over once its task has delivered it. Until then `src` stays on screen.
+    next: str = ""
     start: f64 = 0.0
     length: f64 = 3.0
     /// Where in the file it begins.
@@ -189,6 +191,7 @@ pub fn Project.check(p: Project) fails { Oops } {
         if !(c.speed >= 0.1 && c.speed <= 10.0) { fail oops("The speed of ${c.id} has to be from 0.1 to 10.") }
         if c.src.starts_with("/") || c.src.contains("..") { fail oops("${c.id} needs a file inside the project's folder, not ${c.src}.") }
         if c.asset.len() > 0 && (!c.asset.starts_with("library/") || c.asset.contains("..") || !is_script(c.asset) || !is_script(c.src)) { fail oops("${c.id} needs a Blood asset in library/.") }
+        if c.next.len() > 0 && (!c.next.starts_with("library/") || c.next.contains("..")) { fail oops("${c.id} waits for ${c.next}, which has to be in library/.") }
         for e in c.effects { e.check()? }
     }
     for e in p.effects { e.check()? }
@@ -214,6 +217,7 @@ pub fn write_project(p: Project) -> str {
         o.push_str(if i > 0 { ",\n    { " } else { "\n    { " })
         o.push_str("\"id\": ${std.json.encode<str>(c.id)}, \"track\": ${std.json.encode<str>(c.track)}, \"src\": ${std.json.encode<str>(c.src)}, \"start\": ${short(c.start)}, \"length\": ${short(c.length)}")
         if c.asset.len() > 0 { o.push_str(", \"asset\": ${std.json.encode<str>(c.asset)}") }
+        if c.next.len() > 0 { o.push_str(", \"next\": ${std.json.encode<str>(c.next)}") }
         put_number(mut o, "from", c.from, 0.0)
         put_number(mut o, "speed", c.speed, 1.0)
         put_number(mut o, "whole", c.whole, 0.0)

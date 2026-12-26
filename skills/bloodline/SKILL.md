@@ -1,11 +1,11 @@
 ---
 name: bloodline
-description: Make and edit videos in Bloodline, a Mac video editor whose timeline blocks can be Blood scripts that reload the moment they are saved. Use when asked to make, cut, animate, title, score or export a video in a folder with a project.json from Bloodline, to generate, fetch, import or revise assets in a Bloodline project library, to manage background T3 Code tasks, to place pending or ready assets, to edit shared Blood assets, live links or local block overrides, to write or change a .blood clip, to fix or mix its sound, or to work in the open Bloodline window.
+description: Make and edit videos in Bloodline, a Mac video editor whose timeline blocks can be Blood scripts that reload the moment they are saved. Use when asked to make, cut, animate, title, score or export a video in a folder with a project.json from Bloodline, to generate, fetch, import or revise assets in a Bloodline project library, to manage background T3 Code tasks, to put placeholders for assets on the timeline and edit around them, to place pending or ready assets, to edit shared Blood assets, live links or local block overrides, to write or change a .blood clip, to fix or mix its sound, or to work in the open Bloodline window.
 ---
 
 # Bloodline
 
-Each video has its own project folder. `project.json` holds the timeline, `library/` holds assets and their versions, and `media/` holds footage and sound. Scripts live in `clips/` and 3D films in `films/`. People may be watching and editing while you work. Undo applies to timeline edits. Generating an asset leaves the timeline alone.
+Each video has its own project folder. `project.json` holds the timeline, `library/` holds assets and their versions, and `media/` holds footage and sound. Scripts live in `clips/` and 3D films in `films/`. People may be watching and editing while you work. Undo applies to timeline edits. **Never wait for an asset before you edit.** Start its task with a place on the timeline, and a placeholder stands there until the file arrives.
 
 If `bloodline` isn't a command here, try `~/.local/bin/bloodline`, or `target/bloodline` in the folder that Bloodline was built in.
 
@@ -78,9 +78,22 @@ Every start and iteration includes the current `~/.bloodline/AGENTS.md` (or `$BL
 - Reactions use Seedance 2.5 draft at 480p, 4–30 seconds (default 5), default 16:9, silent unless `--audio`. Narration uses ElevenLabs Turbo v2.5 with a voice name or ID, default Rachel. Both spend fal credits. Use only when requested. The helper reads `FAL_KEY` or runs the user's private `fal-key` executable in the global config folder. Never print the key. Preserve the request ID and any draft ID in your reply. Check a failed job before retrying to avoid duplicate charges.
 - Verify the output and report any failure. Never write to an earlier version or substitute a different provider.
 
-### Start a background task
+### Start a background task and place it at once
 
-Give the agent arbitrary instructions, including the source, desired format and timing where relevant. It can generate or retrieve assets using its own tools and permissions. For example, to extract a shot from footage already in this project, run
+When somebody asks for an asset in a video, decide where it goes and start it there, all in one command. It answers in a fraction of a second, whatever T3 is doing.
+
+```sh
+bloodline task start "A streamer gasps, 9:16" --output reaction.mp4 --label Reaction --size 1080x1920 --at 3 --length 2.5 --track front --id reaction --json
+bloodline set reaction scale=0.4 x=300 y=-500
+```
+
+- The picture shows a box that says "Reaction [Placeholder]" with a loading sign and the time so far, exactly where and as large as the file is going to be. The block says it too. Move, trim, split, scale, fade and copy it like any other block. The file takes all of that over.
+- `--at` places it, and `--length`, `--track` and `--id` work as in `add`. Without `--length` it's 4 seconds. `--label` is what people read, and comes from the filename otherwise. `--size` gives the proportions if they aren't the video's. The JSON has the block's name in `clip`. If there's no room, nothing is started.
+- Start every asset of the video like this, one after the other, then go on with cuts, titles and sound. Leave out `--at` only if somebody just wants the asset, or you can't tell where it belongs.
+- **When it arrives, make it fit.** Run `bloodline task wait "$id" --json` as a background command. It ends when the task is finished, or when T3 has a question. `blocks` has each block's `length` and its `file`'s length. Keep the block's timing for pictures and clips, and use `bloodline set reaction from=1` if another moment of the file is better. For narration the voice sets the pace: give its block the length of the file and move what belongs to it. If a file ends early, shorten the block or fill the gap. `state` says so as well.
+- **If it fails**, the block stays and says why. `bloodline task retry "$id"` or the Retry button does the same version again.
+
+More about the agent and its files follows. Give the agent arbitrary instructions, including the source, desired format and timing where relevant. It can generate or retrieve assets using its own tools and permissions. For example, to extract a shot from footage already in this project, run
 
 ```sh
 bloodline task start "Extract seconds 12 through 15 of media/walk.mov with its sound" --output walk-cut.mp4 --json
@@ -88,29 +101,31 @@ bloodline task start "Extract seconds 12 through 15 of media/walk.mov with its s
 
 - This registers the video folder with the running T3 Code and starts a visible thread. The command returns while the work continues. Use the project's default model or give both `--provider <id>` and `--model <slug>`. Bloodline uses `~/bin/t3` unless `BLOODLINE_T3` overrides it.
 - Give one primary filename without folders in `--output`. Omit it for a text task and the reply becomes `result.md`. **If you are the background agent**, write the primary file and any extra files directly into the absolute output folder in the prompt, even if T3 opened another checkout. Leave the timeline and earlier versions alone.
-- Save the returned `id` as the asset ID. Use it for Bloodline task commands. `controller` and `threadId` identify the originating thread. The last entry of `versions` gives the new `runId`, `status` and reserved project-relative `src`. Keep that exact path.
-- The editor collects results automatically. With it closed, run `bloodline task list --json` or `bloodline task show "$id" --json` to refresh. For `waiting`, follow the thread link and answer in T3 Code. For `failed`, inspect the version's `error` or `reply`. If a temporary connection problem appears in `notice`, retry the status check before starting duplicate work.
+- Save the returned `id` as the asset ID. Use it for Bloodline task commands. The last entry of `versions` gives the `status` and the reserved project-relative `src`. Keep that exact path. The status begins as `starting`. Once T3 has the job it's `running`, and `task show` has the `threadId`, `runId` and link.
+- The editor collects results automatically. With it closed, run `bloodline task list --json` or `bloodline task show "$id" --json` to refresh. For `waiting`, follow the thread link and answer in T3 Code. For `failed`, inspect the version's `error` or `reply`, then use `task retry`. If a temporary connection problem appears in `notice`, retry the status check before starting duplicate work.
 
 ### Place, compare or revert
 
-**Placement is optional.** If the request is only to generate an asset, verify its version is `completed` and the library shows the expected file as `ready`. Inspect the output and report its path. An unplaced asset never blocks export.
+If the request is only to generate an asset, leave it off the timeline. Verify its version is `completed` and the library shows the expected file as `ready`. Inspect the output and report its path. An unplaced asset never blocks export.
 
-To reserve timeline space, set `src` to the returned version path and run
+To place a version later, whether it has arrived or not, set `src` to the returned version path and run
 
 ```sh
 bloodline state --json
 bloodline add "$src" --id walk-cut --at 3 --length 3 --track front
 ```
 
-A pending version shows **Loading** in the library and on any placed block. `bloodline state --json` lists these paths in `loading`. Pending blocks default to four seconds and keep the chosen timing when the file arrives. Check and export require placed versions to be ready.
+`bloodline state --json` lists what's missing in `placeholders`, with `src`, `task`, `label`, `status`, `age` in seconds and `error`. `loading` has only the paths still being made that a block shows. Pending blocks default to four seconds and keep the chosen timing when the file arrives. Stills show placeholders and name them. `check` and `export` refuse them, so do that when everything has arrived.
 
 After the run finishes, use the original project folder on this Mac to resume the same thread. Set `id` to the asset ID from the start response.
 
 ```sh
-bloodline task iterate "$id" "Make the same shot brighter" --json
+bloodline task iterate "$id" "Make the same shot brighter" --swap --json
 ```
 
-Each iteration reserves a separate version. Compare the files in Finder or place both for review. To switch just the chosen block, read `bloodline state` again, then use `bloodline set walk-cut "src=$new_src"` with the new version's exact path. Use `bloodline set walk-cut "src=$src"` to restore the original. Generating another version never switches a pinned block. Live Blood links follow the shared source as described below.
+With `--swap` every pinned block of this asset goes on showing the old version, marked **Updating**, and changes over when the new one is there. That's one undo step. Use it whenever somebody wants the asset in their video changed. In `state` such a block has `next`, and `bloodline set walk-cut next=` calls it off. An update on its way doesn't stop an export, but `check` mentions it.
+
+Each iteration reserves a separate version. Without `--swap` nothing on the timeline changes. Compare the files in Finder or place both for review. To switch just the chosen block, read `bloodline state` again, then use `bloodline set walk-cut "src=$new_src"` with the new version's exact path. Use `bloodline set walk-cut "src=$src"` to restore the original. Without `--swap`, another version never switches a pinned block. Live Blood links follow the shared source as described below.
 
 ### Editable Blood assets
 
@@ -170,7 +185,7 @@ bloodline fx voice set compressor ratio=4
 For agents who see the screen and use the mouse. Files and commands are faster and exact, so use those if you can.
 
 - The timeline is below the picture, and every block has its name on it. Drag the middle of a block to move it, and its last few pixels at either end to trim it. It snaps to other blocks and to the playhead, and N turns that off and on.
-- Command and L opens Library. Click a ready filename to reveal it in Finder. Add at playhead places a ready or loading version. With its block selected, Replace on another version switches that block.
+- Command and L opens Library. Click a ready filename to reveal it in Finder. Add at playhead places a ready or loading version. With its block selected, Replace on another version switches that block. **Retry** on a failed block, or **Retry task** in Library, does a failed version again.
 - For Blood assets, **Edit asset** opens the shared file and **Add live** follows its changes. With a block selected, **Edit block** opens a local override. **Pin** freezes a live link and **Link live** reconnects it.
 - Click **Terminal** above the tracks or press Command-J. A zsh shell opens below the timeline in the project's folder. Type `bloodline state` and press Return to see what's open. Ordinary shell commands work here too.
 - Up recalls a command, Command-V pastes, and Control-C interrupts. Scroll to read earlier output. Drag the zsh bar to resize. Command-J hides the pane and leaves the shell running. After `exit`, press Return for a fresh shell.

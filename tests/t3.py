@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Test double for the installed T3 CLI. Files in the test project control completion."""
-import json, sys, uuid
+import json, sys, time, uuid
 from pathlib import Path
 
 args = sys.argv[1:]
@@ -10,6 +10,8 @@ if args[:2] == ["project", "add"]:
     sys.exit(0)
 assert args[0] == "thread" and "--json" in args and "--wait" not in args
 if args[1] in ("start", "send"):
+    if (project / "t3-slow").exists(): time.sleep(2)
+    if (project / "t3-down").exists(): sys.exit("T3 isn't running.")
     if args[1] == "start":
         assert args[-2] == str(project)
         thread = "mcp:" + str(uuid.uuid4())
