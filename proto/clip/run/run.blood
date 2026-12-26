@@ -1,5 +1,0 @@
-/// Lets the editor call the clip, which knows nothing about C itself.
-namespace run
-
-@export("clip_draw")
-pub fn clip_draw(t: f32, w: f32, h: f32, mut out: [bl.Shape]) -> u32 { title.draw(t, w, h, mut out) }

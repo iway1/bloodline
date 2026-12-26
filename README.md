@@ -1,14 +1,78 @@
 # Bloodline
 
-A small video editor for the Mac where any block on the timeline can be a [Blood](https://github.com/anomalyco/blood) script.
+A small video editor for the Mac where any block on the timeline can be a script. Save the script, and the block flashes and plays the new version about 0.2 seconds later.
 
-- **Edit like in any video editor:** tracks, clips, trimming, snapping, playback with sound.
-- **Or write the clip.** Save a `.blood` file, and its block flashes and plays the new version, about a tenth of a second later. If it doesn't compile, the old version keeps playing and the block shows the error.
-- **Clean up sound in the editor:** compression, EQ, ducking and more on every clip and track.
-- **Work with agents.** They can edit the scripts, run a command, or drag the blocks on your screen. You see each change as it happens, and can undo it.
+![The editor: a title over a timeline with four tracks](docs/editor.jpg)
 
-It's built on [Bloodshot](https://github.com/anomalyco/bloodshot), a film studio written in Blood.
+- **Edit as usual.** Tracks, clips, trimming, snapping, undo, playback with sound, export to mp4.
+- **Or write the clip.** Scripts are [Blood](https://blood-lang.org), a fast new language. If one has a mistake, the last good version goes on, and the block says what's wrong and in which line.
+- **Work with agents.** They edit the scripts, run commands or drag the blocks with the mouse. You see every change as it happens, and can undo it.
+- **Mix the sound.** Compressor, EQ, ducking, noise gate, reverb, loudness and more, on every clip, every track and the whole video.
+- **3D in the background.** A block can also be a whole [Bloodshot](https://github.com/anomalyco/bloodshot) film with real light and reflections. A draft is there after 10 to 20 seconds, and the full picture when it's done.
 
-> **Status: planned, not built yet.** Only the live reload works so far, as a test without a window: `node proto/reload.mjs <path to blood 0.0.23>`. [PLAN.md](PLAN.md) says how the rest will work and what comes first.
+## Install
+
+You need a Mac with Apple silicon, macOS 15 and Xcode's command line tools (`xcode-select --install`).
+
+```sh
+git clone <this repo> bloodline
+cd bloodline
+./setup
+bloodline example
+```
+
+`./setup` fetches Bloodshot and Blood into this folder and builds everything, which takes about a minute. `target/Bloodline.app` is the same editor to double-click. Leave the folder where it is: the editor compiles your scripts with what's in it.
+
+## Make something
+
+```sh
+bloodline create my-video
+bloodline my-video
+```
+
+Press **Script** for a new block, then **Open code**. Every time you save, the block reloads. A script is one function that draws one moment:
+
+```blood
+namespace hello
+
+pub fn draw(mut p: bl.Pen) {
+    let words = p.words("Words", "Hello")
+    let come = bl.out(p.ramp(0.0, 0.5))
+    p.text(words, x: p.w * 0.5, y: p.h * 0.5 + (1.0 - come) * 80.0, size: 200.0, align: .Center, color: bl.WHITE.fade(come))
+}
+```
+
+`p.words`, `p.color`, `p.number` and `p.toggle` show up as controls beside the video, so you can change those without the code. `bloodline help script` lists everything that a script can draw.
+
+| Key | |
+|---|---|
+| Space | play or stop |
+| Left, Right | one frame, or ten with Shift |
+| S | split at the playhead |
+| Backspace | delete, and close the gap with Shift |
+| ⌘Z, ⌘D | undo, duplicate |
+
+## For agents
+
+Every new project has an `AGENTS.md`, so an agent that works in its folder knows what to do. To teach yours for good, copy the skill:
+
+```sh
+cp -R skills/bloodline ~/.claude/skills/      # Claude Code
+cp -R skills/bloodline ~/.codex/skills/       # Codex
+```
+
+Then ask for what you want: "Open with a title that slides in, cut the walk to three seconds, and duck the music under the voice."
+
+## Is it safe to open somebody else's project?
+
+Scripts can't read files, use the network or start programs: the compiler refuses that, and they run in a process of their own. Films in `films/` are whole programs that could do anything, so those only run once you've allowed it for that project.
+
+## Limits
+
+- Playback is meant for up to 4K at 60 frames a second. With many layers, or while a 3D film renders, some frames are skipped. The export has all of them.
+- A frame can have 4096 shapes and 64 pictures.
+- It pins one version of Bloodshot, which is young and changes a lot.
+
+[How it works](docs/how-it-works.md) says why it's built this way, and what was measured. `tests/editor.py` tests the real editor, hidden and silent.
 
 MIT licensed.

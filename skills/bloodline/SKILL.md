@@ -5,7 +5,7 @@ description: Make and edit videos in Bloodline, a Mac video editor whose timelin
 
 # Bloodline
 
-A project is a folder: `project.json` is the timeline, `clips/*.blood` are blocks that a script draws, and `media/` is footage and sound. People often watch in the open editor while you work. They see every change as it lands, and each one can be undone.
+A project is a folder: `project.json` is the timeline, `clips/*.blood` are blocks that a script draws, `media/` is footage and sound, and `films/*.blood` are the few blocks in real 3D. People often watch in the open editor while you work. They see every change as it lands, and each one can be undone.
 
 If `bloodline` isn't a command here, use `target/bloodline` in the folder that Bloodline was built in.
 
@@ -14,7 +14,7 @@ If `bloodline` isn't a command here, use `target/bloodline` in the folder that B
 1. `bloodline state` shows tracks, clips, times and mistakes. Do this first, and again before you move things, because somebody may be editing too. `--json` gives the same for programs.
 2. Change something: a script, or the timeline with a command.
 3. `bloodline check` waits until every script is compiled, runs a few moments of each and says what's wrong and where. It ends with 1 if anything is. A script usually takes 0.2 seconds.
-4. **Look at it.** `bloodline still look.png --at 2.5` writes that frame. Open the picture. Take several times across a clip: its beginning, its middle, and just before it ends. A script that compiles can still look wrong.
+4. **Look at it.** `bloodline still look.png --at 2.5` writes that frame. Open the picture. If it says MISTAKE too, that's the version before yours. Take several times across a clip: its beginning, its middle, and just before it ends. A script that compiles can still look wrong.
 
 Times are seconds on the timeline, or `0:02.15` for minutes, seconds and frames. `+0.5` and `-0.5` are relative.
 
@@ -44,6 +44,15 @@ pub fn draw(mut p: bl.Pen) {
 - Nothing remembers anything from frame to frame. Work out where things are from `p.t` alone.
 - Nothing is behind a script unless it draws it, so tracks below show through.
 - Save as often as you like. Until a new version compiles, and if it has a mistake or crashes, the last good one goes on.
+
+## 3D
+
+Scripts draw flat pictures, and those reload at once. For real 3D with light and reflections, a block can be a whole Bloodshot film instead. It takes seconds to compile and up to minutes to render, in the background, while everything else goes on. So only use one when it has to be 3D.
+
+- `bloodline new cup --film` makes `films/cup.blood`, which works, and puts it on the timeline. Start from that, and read `bloodline help film` first.
+- `bloodline check` waits for a small draft, usually 10 to 20 seconds. `bloodline state` says how far the full picture is.
+- The block goes on with the old movie until there's a new one. Get the shapes, the camera and the timing right on drafts, and don't wait for the full picture in between.
+- Films of a project from somewhere else don't run before somebody allows it, because a film can do anything on this computer. Ask the person, and read the film first. Then: `bloodline allow`.
 
 ## The timeline
 
@@ -91,4 +100,4 @@ For agents who see the screen and use the mouse. Files and commands are faster a
 
 1. `bloodline check` ends with "All is well".
 2. You've looked at stills from every clip that you touched, and at the moments where one goes over into the next.
-3. `bloodline export` writes the movie next to the project. It refuses if a script has a mistake. Only export when somebody asked for the file.
+3. `bloodline export` writes the movie next to the project. It refuses if a script has a mistake, and waits for films. Only export when somebody asked for the file.
