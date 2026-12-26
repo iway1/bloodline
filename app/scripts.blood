@@ -144,6 +144,18 @@ pub fn Scripts.find(mut s: Scripts, src: str) -> u64 {
     n
 }
 
+/// A just-forked file may be saved again before its first build completes.
+/// Give its slot a private copy of the original render until it can draw.
+pub fn Scripts.keep_picture(mut s: Scripts, i: u64, old: u64) needs { std.sys.Fs, Mac } {
+    if s.all[i].runs || !s.all[old].runs { return }
+    let path = "${s.work}/out/previous-$i.dylib"
+    let _ = std.sys.Fs.copy_file(s.all[old].library, path) catch { _ => return }
+    s.all[i].library = path.clone()
+    if s.load(i).is_some() { s.all[i].library = ""; return }
+    s.all[i].runs = true
+    s.all[i].controls = s.all[old].controls.clone()
+}
+
 /// Looks for scripts that were saved, and goes on compiling. True if something changed that the window shows.
 pub fn Scripts.tick(mut s: Scripts) -> bool needs { std.sys.Fs, std.sys.Clock, Mac } {
     let news = false
@@ -177,7 +189,7 @@ pub fn Scripts.tick(mut s: Scripts) -> bool needs { std.sys.Fs, std.sys.Clock, M
         if s.all[i].state != .Waiting || s.trouble.len() > 0 { continue }
         let .Some(k) = s.free_for(i) else { continue }
         s.turn += 1
-        try { s.build(i, k)? } catch { _ => { s.all[i].state = .Wrong; s.all[i].said = "Can't write to ${s.work}." } }
+        try { s.build(i, k)? } catch { _ => { s.all[i].state = .Wrong; s.all[i].said = "Can't read ${s.all[i].src} or write to ${s.work}."; s.all[i].full = s.all[i].said.clone() } }
         news = true
     }
     news
@@ -317,6 +329,9 @@ pub fn Scripts.draw(mut s: Scripts, i: u64, t: f64, long: f64, w: f32, h: f32, g
         s.all[i].library = std.mem.replace(mut s.all[i].older, "")
         s.all[i].runs = s.all[i].library.len() > 0
         if !s.alive() { s.start() } else if s.all[i].runs { if s.load(i).is_some() { s.all[i].runs = false } }
+        // The failed frame itself can still show the previous render. The
+        // fallback has no older version, so this retries at most once.
+        if s.all[i].runs { s.draw(i, t, long, w, h, given, mut look) }
         return
     }
     if n < 12 { return }

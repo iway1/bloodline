@@ -35,6 +35,7 @@ This folder is a video. `project.json` is its timeline, `clips/` has the blocks 
 
 - Edit a script in `clips/` and save it. An open editor shows the new version at once.
 - `bloodline library --json` lists this video's assets. `bloodline task start "instructions" --output name.png` starts a T3 task. Use `task iterate <id> "changes"` for another version. Add the exact version path only if wanted, even while loading. For a background task, use the output folder you were given.
+- For a library script, `bloodline library source <src>` gives the shared file. `add <src>` pins it and `add <src> --live` follows edits. To edit only one block run `bloodline override <clip>` and edit the returned file.
 - Change the timeline with the `bloodline` command, for example `bloodline move title --at 3`. `bloodline help` lists everything.
 - `bloodline help script` says what a script can draw with. Read it before you write one: Blood is new, so don't guess.
 - After every change to a script run `bloodline check`. It says what's wrong, and where.
@@ -91,7 +92,7 @@ priv fn run(args: [str], here: str) -> (bool, str) needs { std.sys.Fs, std.sys.C
         if w.all.len() != 3 { fail oops("Give a Blood asset path to check.") }
         let src = asset_file(home.dir, w.at(2), 0u32)?
         let u = load(home, std.sys.Clock.now())?
-        u.e.p.clips = []
+        u.e.p = Project { width: u.e.p.width, height: u.e.p.height, fps: u.e.p.fps }
         let _ = u.e.add(src, src, "", 0.0, 4.0, 0.0, "preview", u.now)?
         let d = Desk.open(home.dir, u.e.p, "${home.work}/asset-check", "${home.work}/films", home.root)?
         defer d.close()

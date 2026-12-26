@@ -70,6 +70,10 @@ bloodline library
 
 Background tasks use a running T3 Code and `~/bin/t3`. If the project has no default model, pass both `--provider <id>` and `--model <slug>`. Use `bloodline task iterate <id> "Make it dusk"` for another version in the same thread. See [the skill](skills/bloodline/SKILL.md) for placement and version paths.
 
+### Editable Blood assets
+
+Import a `.blood` script or request one with `bloodline task start "Draw a title card" --output card.blood`. **Edit asset** opens the shared source. **Add at playhead** pins a version. **Add live** follows saves to the shared source. Select a block and choose **Edit block** for a private copy, **Pin** to freeze it, or **Link live** to follow the asset again. An open editor keeps the last good picture if a reload fails and shows the error on the block.
+
 ## For agents
 
 Every new project has an `AGENTS.md`, so an agent that works in its folder knows what to do. `./install` links [the skill](skills/bloodline/SKILL.md) into `~/.agents/skills` for ChatGPT and Codex, and into `~/.claude/skills` for Claude Code.

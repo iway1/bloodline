@@ -36,7 +36,7 @@ pub fn catalog_command(dir: str, here: str, w: Words) -> str needs { Mac } fails
         }
         if (op == "" || op == "list") && w.all.len() <= 2 { q.action = "assets" }
         else if op == "import" && w.all.len() == 3 { q.id = if w.at(2).starts_with("/") { w.at(2) } else { "$here/${w.at(2)}" } }
-        else { fail oops("Use bloodline library [list] or bloodline library import <file>.") }
+        else { fail oops("Use bloodline library [list], library import <file>, library source <src> or library check <src>.") }
     } else {
         for key in ["output", "provider", "model"] {
             if !w.named.contains(key) { continue }
@@ -124,7 +124,7 @@ pub fn Clip.binding(c: Clip) -> str {
 pub fn Ui.asset_edit(mut u: Ui, verb: str, id: str) -> str needs { Mac } fails { Oops } {
     let .Some(i) = u.e.p.clip(id) else { fail oops("There's no block $id.") }
     let c = u.e.p.clips[i].clone()
-    let shared = asset_file(u.dir, if c.asset.len() > 0 { c.asset } else { c.src }, 0u32)?
+    let shared = if c.asset.len() == 0 { asset_file(u.dir, c.src, 0u32)? } else if verb == "link" { asset_file(u.dir, c.asset, 0u32)? } else { c.asset.clone() }
     let path = shared.clone()
     if verb == "override" {
         let alone = true

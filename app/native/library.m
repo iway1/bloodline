@@ -1,6 +1,7 @@
 // A library is ordinary files. One folder per agent task, with a record and a
 // private inbox for each unfinished version. Only the editor's "add" edits a video.
 #import "controller.h"
+#import <AppKit/AppKit.h>
 #include <stdatomic.h>
 #include <sys/file.h>
 #include <sys/stat.h>
@@ -56,7 +57,7 @@ static BOOL publishSource(NSString *dir, NSString *name, NSUInteger n) {
         if ([NSFileManager.defaultManager contentsEqualAtPath:path andPath:latest]) return YES;
         for (NSUInteger i = n-1; i > 0; i--) {
             NSString *old = join(join(dir,version(i)),name);
-            if (!file(old,NO)) continue;
+            if (!file(old.stringByDeletingLastPathComponent,YES) || !file(old,NO)) continue;
             if (![NSFileManager.defaultManager contentsEqualAtPath:path andPath:old]) return NO;
             return [[NSData dataWithContentsOfFile:latest] writeToFile:path atomically:YES];
         }
@@ -111,8 +112,12 @@ static void refresh(NSString *project, NSString *dir, NSMutableDictionary *t) {
             if (!file(dest, YES) || !file(join(dest, t[@"name"]), NO)) {
                 status = @"failed";
                 v[@"error"] = [NSString stringWithFormat:@"Finished without %@.", t[@"name"]];
-            } else if (blood(t[@"name"]) && !publishSource(dir,t[@"name"],n)) {
-                v[@"notice"] = @"The new version is pinned separately. Check the shared source for local edits or a write error.";
+            } else {
+                for (NSString *name in [NSFileManager.defaultManager contentsOfDirectoryAtPath:dest error:nil]) {
+                    if (!component(name) || !blood(name) || !file(join(dest,name),NO)) continue;
+                    if (!publishSource(dir,name,n))
+                        v[@"notice"] = @"The new version is pinned separately. Check the shared source for local edits or a write error.";
+                }
             }
         }
         v[@"status"] = status;
@@ -153,7 +158,7 @@ static NSDictionary *launch(NSString *project, NSDictionary *q, NSString **error
         NSString *stage = inbox(dir, n);
         if (mkdir(stage.fileSystemRepresentation, 0755)) { *error = @"Can't reserve the next version."; return nil; }
         NSString *previous = n == 1 ? @"" : [NSString stringWithFormat:@"Previous published versions are in %@ (v1, v2, etc.). ",dir];
-        if (again && t[@"source"]) previous = [previous stringByAppendingFormat:@"Use the editable asset at %@ as your starting point if present. ", join(project,t[@"source"])];
+        if (again && blood(t[@"name"])) previous = [previous stringByAppendingFormat:@"Use the editable asset at %@ as your starting point if present. ", join(project,t[@"source"])];
         NSString *message = [NSString stringWithFormat:
             @"Bloodline background task, version %lu. Video project (absolute path): %@\n%@"
              "Even if your working directory differs, work only in this video project. Leave project.json, other files and previous versions untouched. "
@@ -208,7 +213,7 @@ static NSDictionary *catalog(NSString *project, BOOL poll, NSString *only) {
                     if (!component(name) || !file(join(folder,name), NO)) continue;
                     if ([name isEqual:t[@"name"]]) continue;
                     NSMutableDictionary *other = [row mutableCopy];
-                    [other removeObjectForKey:@"source"];
+                    if (blood(name)) other[@"source"] = shared(key,name); else [other removeObjectForKey:@"source"];
                     other[@"src"] = join(src.stringByDeletingLastPathComponent,name);
                     other[@"status"] = @"ready";
                     [assets addObject:other];
@@ -313,7 +318,6 @@ int32_t bl_pending(const uint8_t *p, size_t len, const uint8_t *s, size_t n) { @
     NSDictionary *t = readTask(join(root,parts[1]));
     return t && active([t[@"versions"] lastObject]) && ([src isEqual:source(t,[t[@"versions"] count])] ||
         (blood(t[@"name"]) && [src isEqual:shared(t[@"id"],t[@"name"])]));
-
 } }
 
 // Resolve a library entry to its editable file, including tasks created before
@@ -333,6 +337,8 @@ static NSString *workingSource(NSString *project, NSString *src) {
     if (![src isEqual:canonical]) {
         NSUInteger index = [parts[2] hasPrefix:@"v"] ? [[parts[2] substringFromIndex:1] integerValue] : 0;
         if (!index || index > n || ![parts[2] isEqual:version(index)]) return nil;
+        if (!(index == n && active([task[@"versions"] lastObject]) && [task[@"name"] isEqual:name]) &&
+            (!file(join(dir,version(index)),YES) || !file(join(project,src),NO))) return nil;
     }
     if (file(join(dir,@"source"),YES) && file(join(project,canonical),NO)) return canonical;
     for (NSUInteger i = n; i > 0; i--) {
@@ -373,4 +379,16 @@ uint64_t bl_asset_file(const uint8_t *p, size_t len, const uint8_t *s, size_t n,
     if (!data.length || data.length > cap) return 0;
     memcpy(out,data.bytes,data.length);
     return data.length;
+} }
+
+/// Honor the user's editor for Blood files. Plain text is the fallback on a
+/// Mac without a .blood association.
+void bl_edit_source(const uint8_t *p, size_t len) { @autoreleasepool {
+    NSString *path = [[NSString alloc] initWithBytes:p length:len encoding:NSUTF8StringEncoding];
+    if (!blood(path) || !file(path,NO)) return;
+    NSWorkspace *ws = NSWorkspace.sharedWorkspace;
+    NSURL *url = [NSURL fileURLWithPath:path];
+    NSURL *app = [ws URLForApplicationToOpenURL:url] ?: [ws URLForApplicationWithBundleIdentifier:@"com.apple.TextEdit"];
+    if (app) [ws openURLs:@[url] withApplicationAtURL:app configuration:NSWorkspaceOpenConfiguration.configuration completionHandler:nil];
+    else [ws activateFileViewerSelectingURLs:@[url]];
 } }

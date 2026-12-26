@@ -56,6 +56,18 @@ priv fn Words.need(w: Words, i: u64, what: str) -> str fails { Oops } {
     w.all[i].clone()
 }
 
+/// A block copied or split while its override is open in a text editor
+/// needs an independent file before the next save.
+pub fn Ui.copy_block(mut u: Ui, id: str, at: f64, track: str, split: bool) -> str needs { Mac } fails { Oops } {
+    let fork: str = ""
+    if u.e.p.clip(id) is .Some(i) {
+        let c = u.e.p.clips[i]
+        if c.binding() == "local" { fork = asset_file(u.dir, c.src, 2u32)? }
+    }
+    if split { return u.e.split(id, at, fork, u.now)? }
+    u.e.duplicate(id, at, track, fork, u.now)?
+}
+
 /// Commands that only change the project. The answer is a line that says what's true now.
 pub fn Ui.command(mut u: Ui, w: Words) -> str needs { Mac, std.sys.Fs } fails { Oops } {
     let verb = w.at(0)
@@ -76,6 +88,7 @@ pub fn Ui.command(mut u: Ui, w: Words) -> str needs { Mac, std.sys.Fs } fails { 
         let length = if w.option("length").len() > 0 { read_time(w.option("length"), 0.0, fps)? } else { 0.0 }
         // For a new script, `from` is the clip whose code it begins with.
         let from = if verb == "add" && w.option("from").len() > 0 { read_time(w.option("from"), 0.0, fps)? } else { 0.0 }
+        if w.named.contains("live") && w.option("live") != "yes" { fail oops("Use --live on its own to follow the asset.") }
         let (path, asset) = placement(u.dir, src, w.named.contains("live"))?
         let id = u.e.add(path, asset, track, start, length, from, w.option("id"), u.now)?
         u.pick = id.clone()
@@ -99,12 +112,12 @@ pub fn Ui.command(mut u: Ui, w: Words) -> str needs { Mac, std.sys.Fs } fails { 
     }
     if verb == "split" {
         let id = w.need(1, "the name of a clip")?
-        let two = u.e.split(id, if at.len() > 0 { read_time(at, u.at, fps)? } else { u.at }, u.now)?
+        let two = u.copy_block(id, if at.len() > 0 { read_time(at, u.at, fps)? } else { u.at }, "", true)?
         return "${u.where_is(id)}\n${u.where_is(two)}"
     }
     if verb == "copy" || verb == "duplicate" {
         let id = w.need(1, "the name of a clip")?
-        let two = u.e.duplicate(id, if at.len() > 0 { read_time(at, u.at, fps)? } else { -1.0 }, track, u.now)?
+        let two = u.copy_block(id, if at.len() > 0 { read_time(at, u.at, fps)? } else { -1.0 }, track, false)?
         return u.where_is(two)
     }
     if verb == "remove" || verb == "delete" {
@@ -457,11 +470,17 @@ These work with the editor open or closed. They find the project in this folder 
 
   library [list]                assets, versions and loading states in this project. All library and task commands take --json.
   library import <file>         copy a file into library/ without placing it
+  library source <src>         print the editable .blood path for an asset. Save here to update all its live blocks.
+  library check <src>          compile and try the shared Blood source separately, even without a placement
+  add <library-file.blood> --live    follow the shared source. Without --live, add pins a snapshot.
+  override <clip>              make or reuse a private .blood file and print its path. Edit that file for just this block.
+  link <clip>, pin <clip>      follow the shared source again, or freeze the current block source
+  In Library, Edit asset opens the shared file. Add live follows it. Edit block opens a private override.
   task start "instructions" [--output name.png]    start a visible T3 Code thread here, returning a task ID and version path
                                 Uses ~/bin/t3 and the project default model, or give --provider <id> --model <slug>.
                                 Without --output, a written reply goes into result.md.
   task list, task show <id>     refresh tasks and collect finished outputs. Answer waiting requests in T3 Code.
-  task iterate <id> "changes"   resume the same thread for another version. Existing blocks keep their version.
+  task iterate <id> "changes"   resume the same thread for another version. Pinned blocks keep their version.
   add library/<id>/v1/name.png --at 2 --length 3    optional, even while loading. Use the exact src returned by the task.
   set <clip> src=library/<id>/v2/name.png           switch a block to that version. Use the old path to revert.
   In the editor, Command-L opens Library. Add at playhead places a version. Replace changes the selected block.
@@ -517,7 +536,9 @@ priv const HELP_FILE: str = r##"project.json is the timeline. The library lives 
 }
 
 The first track is in front. Clips on one track can't overlap. What isn't there stands at its usual value: from 0, speed 1, x 0, y 0, scale 1, turn 0,
-opacity 1, fades 0, volume 0, muted false. Values of controls are always text. Files are inside the project's folder."##
+opacity 1, fades 0, volume 0, muted false. Values of controls are always text. Files are inside the project's folder.
+Blood asset clips also have "asset", the shared source path. "src" is the exact script drawn.
+When the paths match the link is live. A local override is under clips/overrides/. Other placements are pinned."##
 
 priv const HELP_CLIP: str = r##"A script draws one frame of its block. It's a file in clips/ with one function:
 

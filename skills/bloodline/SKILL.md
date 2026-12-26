@@ -1,6 +1,6 @@
 ---
 name: bloodline
-description: Make and edit videos in Bloodline, a Mac video editor whose timeline blocks can be Blood scripts that reload the moment they are saved. Use when asked to make, cut, animate, title, score or export a video in a folder with a project.json from Bloodline, to generate, fetch, import or revise assets in a Bloodline project library, to manage background T3 Code tasks, to place pending or ready assets, to write or change a .blood clip, to fix or mix its sound, or to work in the open Bloodline window.
+description: Make and edit videos in Bloodline, a Mac video editor whose timeline blocks can be Blood scripts that reload the moment they are saved. Use when asked to make, cut, animate, title, score or export a video in a folder with a project.json from Bloodline, to generate, fetch, import or revise assets in a Bloodline project library, to manage background T3 Code tasks, to place pending or ready assets, to edit shared Blood assets, live links or local block overrides, to write or change a .blood clip, to fix or mix its sound, or to work in the open Bloodline window.
 ---
 
 # Bloodline
@@ -91,7 +91,23 @@ After the run finishes, use the original project folder on this Mac to resume th
 bloodline task iterate "$id" "Make the same shot brighter" --json
 ```
 
-Each iteration reserves a separate version. Compare the files in Finder or place both for review. To switch just the chosen block, read `bloodline state` again, then use `bloodline set walk-cut "src=$new_src"` with the new version's exact path. Use `bloodline set walk-cut "src=$src"` to restore the original. Generating another version never switches a placed block.
+Each iteration reserves a separate version. Compare the files in Finder or place both for review. To switch just the chosen block, read `bloodline state` again, then use `bloodline set walk-cut "src=$new_src"` with the new version's exact path. Use `bloodline set walk-cut "src=$src"` to restore the original. Generating another version never switches a pinned block. Live Blood links follow the shared source as described below.
+
+### Editable Blood assets
+
+Use a `.blood` asset for a reusable scripted block. Read `bloodline help script` first. Import a script, save one directly in `library/`, or run a task with `--output card.blood`. In `bloodline library --json`, `source` is the shared editable file and `src` is the entry to place. For a loose script they start out as the same path. Use the returned version path for a task.
+
+```sh
+bloodline library source library/card.blood
+bloodline library check library/card.blood
+bloodline add library/card.blood --id fixed --at 0 --length 3
+bloodline add library/card.blood --id follower --at 3 --length 3 --live
+```
+
+- **Change the asset** by editing the path printed by `library source`. Run `library check` on the entry to compile and sample the shared script even before placing it. A task's numbered version files are snapshots. Keep them intact. A new iteration updates a clean shared file and preserves hand edits with a notice.
+- **Pin or follow**. Plain `add` pins a snapshot, including a pending task version. Only `--live` follows shared saves. `bloodline pin follower` freezes the current script. `bloodline link fixed` follows the shared source instead. The clip's `asset` in `state --json` is its shared path. Its `src` is what actually renders. Equal paths mean live.
+- **Change just one block** with `bloodline set follower "Name=Ada"` for a control it exposes. For a code change, run `bloodline override follower` and edit the private path it prints under `clips/overrides/`. Never edit a shared path for a block-only request. Linking again leaves the override file available for undo.
+- After saving, run `bloodline check` and inspect a still. On a failed reload, the open editor can still show the previous good render. Read the error in `check` or `state`, fix the indicated file and recheck. A visible picture alone doesn't mean the new code worked.
 
 ## The timeline
 
@@ -136,6 +152,7 @@ For agents who see the screen and use the mouse. Files and commands are faster a
 
 - The timeline is below the picture, and every block has its name on it. Drag the middle of a block to move it, and its last few pixels at either end to trim it. It snaps to other blocks and to the playhead, and N turns that off and on.
 - Command and L opens Library. Click a ready filename to reveal it in Finder. Add at playhead places a ready or loading version. With its block selected, Replace on another version switches that block.
+- For Blood assets, **Edit asset** opens the shared file and **Add live** follows its changes. With a block selected, **Edit block** opens a local override. **Pin** freezes a live link and **Link live** reconnects it.
 - Click **Terminal** above the tracks or press Command-J. A zsh shell opens below the timeline in the project's folder. Type `bloodline state` and press Return to see what's open. Ordinary shell commands work here too.
 - Up recalls a command, Command-V pastes, and Control-C interrupts. Scroll to read earlier output. Drag the zsh bar to resize. Command-J hides the pane and leaves the shell running. After `exit`, press Return for a fresh shell.
 - Click the timeline before using editing keys. While the terminal has focus, keys go to the shell.

@@ -16,6 +16,8 @@ pub linear struct Desk {
     shows: Map<str, str>
     /// The frames that are ready, by clip.
     ready: Map<str, u64>
+    /// Last script slot for each asset block, to carry its picture into a new override.
+    previous: Map<str, u64> = Map.new<str, u64>()
     tile: Vec<u8>
 }
 
@@ -44,10 +46,17 @@ pub fn Desk.close(move d: Desk) needs { Mac, bloodshot.Host, ui.WindowHost } {
 }
 
 /// Opens what the project uses and tells the project how long its files are. Goes after every change.
-pub fn Desk.meet(mut d: Desk, mut e: Edit) needs { Mac, bloodshot.Host } {
+pub fn Desk.meet(mut d: Desk, mut e: Edit) needs { std.sys.Fs, Mac, bloodshot.Host } {
     for c in e.p.clips {
         if is_script(c.src) {
             let i = d.s.find(c.src)
+            if c.asset.len() > 0 {
+                let key = "${c.id}/${c.asset}"
+                if d.previous.lookup(key) is .Some(old) {
+                    if old != i && Mac.stamp("${d.dir}/${c.src}") != 0i64 { d.s.keep_picture(i, old) }
+                }
+                d.previous.insert(key.clone(), i)
+            }
             if d.s.all[i].controls.len() > 0 { e.controls.insert(c.src.clone(), d.s.all[i].controls.clone()) }
         } else {
             if kind_of(c.src) is .Film { let _ = d.f.find(c.src) }

@@ -24,7 +24,7 @@ pub enum Msg {
 pub enum Act { Play, First, Last, Back, On, BackMore, OnMore, Split, Delete, CloseGap, Twice, Undo, Redo, In, Out, Fit, New, Export, Nothing, Snap, Allow, Catalog, Folder, Terminal }
 
 /// What the window asks of the part that can reach files and other programs.
-pub enum Wish { Allow, New, Export, Seek, Folder, BloodAction { src: str, what: str }, Reveal { src: str }, UseAsset { src: str, replace: bool } }
+pub enum Wish { Allow, New, Export, Seek, Folder, CopyBlock { id: str, split: bool }, BloodAction { src: str, what: str }, Reveal { src: str }, UseAsset { src: str, replace: bool } }
 
 @derive(Copy, Eq)
 pub enum Part { All, Start, End }
@@ -198,7 +198,7 @@ pub fn Ui.act(mut u: Ui, what: Act) {
             let all: Vec<str> = []
             for c in u.e.p.clips { if u.at > c.start + 0.001 && u.at < c.start + c.length - 0.001 && (c.id == u.pick || !u.under(u.pick)) { all.push(c.id.clone()) } }
             if all.len() == 0 { u.tell("Put the playhead over a clip to cut it there.", true); return }
-            for id in all { let why: Option<str> = try { u.pick = u.e.split(id, u.at, u.now)?; .None } catch { Oops { said } => .Some(said.clone()) }; u.done(why) }
+            for id in all { u.wishes.push(.CopyBlock { id: id.clone(), split: true }) }
         }
         .Delete | .CloseGap => {
             if !u.e.p.clip(u.pick).is_some() {
@@ -216,7 +216,7 @@ pub fn Ui.act(mut u: Ui, what: Act) {
             u.done(why)
             u.pick = ""
         }
-        .Twice => { let id = u.pick.clone(); if u.e.p.clip(id).is_some() { let why: Option<str> = try { u.pick = u.e.duplicate(id, -1.0, "", u.now)?; .None } catch { Oops { said } => .Some(said.clone()) }; u.done(why) } }
+        .Twice => { if u.e.p.clip(u.pick).is_some() { u.wishes.push(.CopyBlock { id: u.pick.clone(), split: false }) } }
         .Undo => { if !u.e.back() { u.tell("There's nothing to undo.", false) } }
         .Redo => { if !u.e.again() { u.tell("There's nothing to do again.", false) } }
         .In => u.zoom_by(1.4)

@@ -185,13 +185,14 @@ pub fn Edit.trim(mut e: Edit, id: str, start: f64, end: f64, tag: str, now: u64)
 }
 
 /// Cuts a clip in two and answers the name of the second one.
-pub fn Edit.split(mut e: Edit, id: str, at: f64, now: u64) -> str fails { Oops } {
+pub fn Edit.split(mut e: Edit, id: str, at: f64, fork: str, now: u64) -> str fails { Oops } {
     let i = e.need(id)?
     let p = e.p.clone()
     let t = p.frame_at(at)
     let c = p.clips[i].clone()
     if t < c.start + SHORTEST - 0.0001 || t > c.start + c.length - SHORTEST + 0.0001 { fail oops("$id goes from ${short(c.start)} to ${short(c.start + c.length)}. ${short(at)} isn't inside it.") }
     let two = c.clone()
+    if fork.len() > 0 { two.src = fork.clone() }
     if is_script(c.src) && c.whole == 0.0 { let w = c.from + c.length * c.speed; c.whole = w; two.whole = w }
     c.length = t - c.start
     c.fade_out = 0.0
@@ -207,11 +208,12 @@ pub fn Edit.split(mut e: Edit, id: str, at: f64, now: u64) -> str fails { Oops }
     name
 }
 
-pub fn Edit.duplicate(mut e: Edit, id: str, at: f64, track: str, now: u64) -> str fails { Oops } {
+pub fn Edit.duplicate(mut e: Edit, id: str, at: f64, track: str, fork: str, now: u64) -> str fails { Oops } {
     let i = e.need(id)?
     let p = e.p.clone()
     let c = p.clips[i].clone()
     c.id = p.free_id(id)
+    if fork.len() > 0 { c.src = fork.clone() }
     c.start = p.frame_at(if at >= 0.0 { at } else { c.start + c.length })
     if track.len() > 0 { c.track = e.place(mut p, track)? }
     else if !p.room(c.track, c.start, c.length, "") { c.track = find_track(mut p, c.src, c.start, c.length) }

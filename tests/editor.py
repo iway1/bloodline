@@ -678,6 +678,134 @@ def test_library(e):
     finally: other.close()
 
 
+def test_blood_asset(e):
+    """Loose asset edits fan out only to explicit live placements. Block edits are private."""
+    e.write("card.blood", SCRIPT)
+    row = json.loads(e.do("library", "import", "card.blood", "--json"))
+    src = row["src"]
+    assert row["source"] == src == e.do("library", "source", src)
+    e.do("library", "check", src)
+    assert len(e.state()["project"]["clips"]) == 1
+    e.refuse("add", "clips/title.blood", "--live")
+    e.refuse("override", "title")
+    e.refuse("library", "source", "library/../clips/title.blood")
+    for name, start in [("still", 4), ("first", 6), ("second", 8)]:
+        e.do("add", src, "--id", name, "--at", start, "--length", 2, *([] if name == "still" else ["--live"]))
+    e.do("check")
+    pin = e.clip("still")["src"]
+    assert pin != src and e.read(pin) == SCRIPT
+    assert e.clip("first")["src"] == e.clip("second")["src"] == src
+    def colors(first, second):
+        for t, rgb in [(5, (255, 0, 0)), (7, first), (9, second)]:
+            got = pixel(e.still(t), 300, 200)
+            assert alike(got, rgb), (t, got, rgb)
+    blue, green = (0, 0, 255), (0, 255, 0)
+    e.write(src, SCRIPT.replace("0xff0000", "0x0000ff"))
+    e.do("check")
+    colors(blue, blue)
+    e.do("set", "first", "Wide=0.8")
+    local = e.do("override", "first")
+    assert local.startswith("clips/overrides/") and e.clip("first")["asset"] == src
+    e.write(local, "namespace broken\npub fn")
+    assert local in e.refuse("check")
+    colors(blue, blue)
+    e.write(local, SCRIPT.replace("0xff0000", "0x00ff00"))
+    e.do("check")
+    assert e.do("override", "first") == local
+    colors(green, blue)
+    e.write(src, SCRIPT.replace("p.h,", "p.hh,"))
+    assert src in e.refuse("check") and "MISTAKE" in e.do("state")
+    assert src in e.refuse("library", "check", src)
+    colors(green, blue)
+    e.write(src, SCRIPT.replace("let color", "let bad: Vec<f32> = []; let fail_here = bad[3]\n    let color"))
+    assert src in e.refuse("check")
+    colors(green, blue)
+    e.write(src, SCRIPT)
+    e.do("check")
+    colors(green, (255, 0, 0))
+    assert e.do("link", "first") == src
+    e.do("undo")
+    assert e.clip("first")["src"] == local
+    e.do("close")
+    e.window.wait(10)
+    e.window.stdout.close()
+    e.open()
+    colors(green, (255, 0, 0))
+    assert e.clip("first")["controls"]["Wide"] == "0.8"
+    e.do("link", "first")
+    frozen = e.do("pin", "second")
+    e.write(src, SCRIPT.replace("0xff0000", "0x0000ff"))
+    e.do("check")
+    colors(blue, (255, 0, 0))
+    assert e.read(frozen) == SCRIPT and e.read(pin) == SCRIPT
+
+
+def test_blood_task(e):
+    """A pending task can feed a live and a fixed block. New runs respect hand edits."""
+    task = json.loads(e.do("task", "start", "Draw a card", "--output", "card.blood", "--json"))
+    v1 = task["versions"][0]["src"]
+    shared = task["source"]
+    assert shared == json.loads(e.do("library", "--json"))[0]["source"]
+    e.do("add", v1, "--at", 4, "--id", "frozen")
+    e.do("add", v1, "--at", 8, "--id", "follow", "--live")
+    assert set(e.state()["loading"]) == {v1, shared}
+    e.refuse("override", "follow")
+    def finish(t, code):
+        assert t["threadId"] == task["threadId"]
+        with open(json.loads(e.read(t["threadId"]))["path"], "w") as f: f.write(code)
+        e.write(t["versions"][-1]["runId"], "completed")
+        assert "completed" in e.do("task", "show", t["id"])
+        wait_for(lambda: not e.state()["loading"])
+        e.do("check")
+    finish(task, SCRIPT)
+    assert e.do("library", "source", v1) == shared
+    assert e.clip("follow")["src"] == shared and e.clip("frozen")["src"] == v1
+    v2 = json.loads(e.do("task", "iterate", task["id"], "Turn it blue", "--json"))
+    finish(v2, SCRIPT.replace("0xff0000", "0x0000ff"))
+    assert alike(pixel(e.still(9), 300, 200), (0, 0, 255))
+    assert alike(pixel(e.still(5), 300, 200), (255, 0, 0))
+    e.write(shared, SCRIPT.replace("0xff0000", "0x00ff00"))
+    e.do("check")
+    v3 = json.loads(e.do("task", "iterate", task["id"], "Try white", "--json"))
+    finish(v3, SCRIPT.replace("0xff0000", "0xffffff"))
+    assert "notice" in json.loads(e.do("task", "show", task["id"], "--json"))["versions"][-1]
+    assert alike(pixel(e.still(9), 300, 200), (0, 255, 0))
+    assert e.read(v1) == SCRIPT and e.read(v2["versions"][-1]["src"]) != e.read(shared)
+    e.do("set", "frozen", "src=" + v3["versions"][-1]["src"])
+    e.do("check")
+    assert alike(pixel(e.still(5), 300, 200), (255, 255, 255))
+    e.do("undo")
+    assert e.clip("frozen")["src"] == v1
+
+
+def test_blood_buttons(e):
+    """The Library distinguishes shared source, live placements and local edits."""
+    src = json.loads(e.do("library", "import", "clips/title.blood", "--json"))["src"]
+    click_button(e, "Project library")
+    wait_for(lambda: e.ask("where", "Edit asset")[0] == 0)
+    click_button(e, "Edit asset")
+    click_button(e, "Add live")
+    wait_for(lambda: e.clip("title-2") is not None)
+    assert e.clip("title-2")["src"] == src
+    click_button(e, "Pin")
+    assert e.clip("title-2")["src"].startswith("library/.pins/")
+    click_button(e, "Link live")
+    assert e.clip("title-2")["src"] == src
+    click_button(e, "Edit block")
+    local = e.clip("title-2")["src"]
+    assert local.startswith("clips/overrides/") and e.read(local) == e.read(src)
+    e.do("copy", "title-2")
+    other = e.clip("title-2-2")["src"]
+    assert other != local and e.read(local) == e.read(other)
+    e.do("split", "title-2", "--at", 2)
+    fork = e.clip("title-2-3")["src"]
+    assert fork != local and fork != other
+    e.write(local, SCRIPT.replace("0xff0000", "0x0000ff"))
+    assert e.read(fork) == e.read(other) == e.read(src)
+    e.do("undo")
+    assert not e.clip("title-2-3")
+
+
 def test_task_versions(e):
     """A pending version can be placed, finishes after reopen, and stays pinned across iteration."""
     prompt = 'Make a color card.\nKeep "$HOME" literal.'
