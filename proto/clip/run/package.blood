@@ -1,0 +1,6 @@
+Package {
+    name: "run"
+    deps: [Dep { name: "bl", caps: [] }, Dep { name: "title", caps: [] }]
+    caps: []
+    ffi: Ffi { symbols: ["clip_draw"] }
+}

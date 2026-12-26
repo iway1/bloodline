@@ -28,7 +28,11 @@ my-video/
   .cache/             drawn frames and processed sound, safe to delete
 ```
 
-**Each Blood clip runs as a process of its own.** A script that crashes or hangs then costs its own block and never the editor. Blood can also build a hot-reload library, but for a whole clip that was no faster (below).
+**A code edit shows up in about a tenth of a second.** So a clip never compiles together with Bloodshot, which is what took 2 to 4 seconds. It compiles alone, against a small interface of our own (`bl`), and only says what to draw: boxes, text, paths, pictures, footage, effects. The editor keeps Bloodshot loaded and does the drawing.
+
+**Heavy clips compile in the background.** A clip that needs all of Bloodshot, such as path-traced 3D, can be a full Bloodshot film. The last finished version keeps playing meanwhile. Files for the two kinds look different, so that nobody ends up in the slow one by accident.
+
+**Clip code runs in a small process beside the editor.** It loads each new version while it runs, and passes back a list of shapes, not pictures. A script that crashes or hangs costs its own block and never the editor.
 
 **Playback never waits for a script.** A clip is a pure function of time, so a frame can be drawn ahead and kept until the code, controls or size change. A thin bar on the block shows which part is ready, as in other editors.
 
@@ -36,19 +40,29 @@ my-video/
 
 ## Reloading a clip
 
-1. The editor sees that `clips/title.blood` was saved, and builds it in the background. The old version keeps playing.
-2. If it compiles, the new program starts, draws the frame under the playhead, and only then replaces the old one. The block flashes with what changed and who changed it.
+1. The editor sees that `clips/title.blood` was saved and compiles it at once. The old version keeps playing.
+2. If it compiles, the clip's process loads the new version, and the next frame comes from it. The block flashes with what changed and who changed it.
 3. If it doesn't, the block turns red and shows the compiler's message. The old version stays.
 
-Measured with Bloodshot's Copper Relay example on a busy 16-core Linux PC. The Mac still has to be measured.
+`proto/reload.mjs` does this for real: it saves a clip, waits for the running program to answer with the new version's shapes, and checks that they changed. Middle of 15 edits each, on a 16-core Linux PC that was busy with other work (load 28):
 
-| Change | Time |
+| Edit | From saving to the new version |
 |---|---|
-| Edit the script, development build | 2.0–3.7 s |
-| The same as a hot-reload library | 2.1–2.4 s |
-| A mistake that doesn't compile | 0.8 s until the message |
+| A number | 73 ms |
+| A new line of code | 73 ms |
+| A number in a clip of 500 lines | 98 ms |
+| A new function | 242 ms |
+| A mistake, until the message | 34 ms |
 
-So a code change takes a few seconds. Moving, trimming and turning a control need no build. Scripts should therefore declare controls for whatever people like to fiddle with.
+Showing it on screen adds up to one frame. For comparison, the same kind of edit compiled together with Bloodshot took 2.0 to 3.7 s.
+
+What makes it fast:
+
+- **The clip compiles alone.** This is nearly all of it.
+- **The compiler stays in memory** (`BLOOD_DAEMON=1`). It matters most for new functions, which took about 350 ms without it.
+- **Only `build` touches the clip's cache.** After a separate `blood check` in the same cache, builds took about 500 ms.
+
+Dragging a slider has to be smoother than that, so a script's declared controls are passed in with each frame and never compile anything.
 
 ## Sound effects
 
@@ -73,7 +87,7 @@ A skill, `skills/bloodline/SKILL.md`, will teach agents all of this. It gets wri
 
 ## Order
 
-1. **Prove the core on the Mac.** One window with one video and one Blood clip: play, scrub, save the script, see it flash and change. Measure reload time and playback speed.
+1. **Prove the core on the Mac.** One window with one video and one Blood clip: play, scrub, save the script, see it flash and change. Start with `proto/reload.mjs`, and measure playback speed.
 2. **A real timeline.** Drag, trim, split, snap, undo, several tracks, live sound.
 3. **Sound effects** with a panel for the selected clip. The same panel shows a script's controls.
 4. **Agents.** The command, the skill, and a test in which an agent makes a short video with each of the three ways.
@@ -81,6 +95,8 @@ A skill, `skills/bloodline/SKILL.md`, will teach agents all of this. It gets wri
 
 ## Risks
 
+- **Reload speed on a Mac isn't measured yet.** macOS checks every new library when it's first loaded, which could add time. Run `node proto/reload.mjs <blood>` there before anything else. If that check is slow, Blood can also put arm64 code straight into memory for tests, and we'd look at using that.
+- **Fast clips can only draw what `bl` offers.** It has to grow with what people want to make, or everybody ends up writing slow ones.
 - **Drawing speed on a Mac is unknown.** We expect simple 2D clips to play live. Path-traced 3D won't, so it depends on frames drawn ahead. Step 1 answers this.
 - **Bloodshot will change a lot before 1.0.** We pin one commit and update on purpose.
 - **Letting a project name its own scripts needs a change in Bloodshot.** It's small, and we should offer it to them. Until they take it, we carry it as a patch.
