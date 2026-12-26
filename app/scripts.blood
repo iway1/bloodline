@@ -1,0 +1,302 @@
+/// Blood clips: compiled as soon as they're saved, and drawn by a process of their own (`native/clip_host.c`).
+///
+/// Each script is compiled alone against the small package `bl`, which is why it takes about a tenth of a second.
+/// Until the new version is here, and if it has a mistake, the old one goes on.
+namespace bloodline
+
+@derive(Copy, Eq)
+pub enum Progress { Waiting, Building, Ready, Wrong }
+
+pub struct Control { kind: u32, name: str, value: f64 = 0.0, words: str = "", from: f64 = 0.0, to: f64 = 1.0 }
+
+pub struct Script {
+    /// `clips/title.blood`
+    src: str
+    /// What its package is called while it's compiled.
+    pkg: str
+    slot: u32
+    stamp: i64 = 0i64
+    state: Progress = .Waiting
+    /// Does any version of it run?
+    runs: bool = false
+    /// What's wrong: one line for the block, and all of it.
+    said: str = ""
+    full: str = ""
+    /// Counts the versions that worked.
+    version: u64 = 0
+    /// When it was found to have changed, and when the new version could be drawn.
+    seen_ns: u64 = 0
+    done_ns: u64 = 0
+    /// How long that took: the last one, in milliseconds.
+    took_ms: u64 = 0
+    library: str = ""
+    controls: Vec<Control> = []
+}
+
+pub struct Scripts {
+    dir: str
+    /// Where they're compiled. Outside the project's folder, because Blood wants that.
+    work: str
+    home: str
+    blood: str
+    all: Vec<Script> = []
+    building: Option<u64> = .None
+    built: u64 = 0
+    running: bool = false
+    buf: Vec<u8> = []
+    /// What went wrong with the compiler itself.
+    trouble: str = ""
+}
+
+priv const ANSWER: u64 = 400000
+
+pub fn Scripts.open(dir: str, work: str, home: str) -> Scripts needs { std.sys.Fs, Mac } {
+    let s = Scripts { dir: dir.clone(), work: work.clone(), home: home.clone(), blood: find_blood(home), buf: Vec.filled<u8>(ANSWER, 0u8) }
+    if s.blood.len() == 0 { s.trouble = "Blood isn't here. Run ./setup in $home." }
+    try {
+        std.sys.Fs.make_dir_all("$work/scripts/bl")?
+        std.sys.Fs.make_dir_all("$work/out")?
+        std.sys.write_text("$work/scripts/bl/package.blood", "Package { name: \"bl\", caps: [] }\n")?
+        std.sys.write_text("$work/scripts/bl/bl.blood", std.sys.Fs.read_text("$home/bl/bl.blood")?)?
+    } catch { _ => s.trouble = "Can't write to $work." }
+    Mac.setenv("BLOOD_DAEMON", "1")
+    Mac.setenv("BLOOD_CACHE_DIR", "$work/blood")
+    s.start()
+    s
+}
+
+priv fn find_blood(home: str) -> str needs { std.sys.Fs } {
+    let dir = "$home/vendor/bloodshot/.toolchain"
+    let all = std.sys.Fs.list(dir) catch { _ => return "" }
+    for e in all {
+        let path = "$dir/${e.name}/bin/blood"
+        if std.sys.Fs.exists(path) ?? false { return path }
+    }
+    ""
+}
+
+/// Starts the process that draws, and gives it every version that worked.
+priv fn Scripts.start(mut s: Scripts) needs { Mac } {
+    s.running = Mac.clips_start("${s.home}/target/clip-host") == 1i32
+    if !s.running { s.trouble = "target/clip-host doesn't start. Run ./build again."; return }
+    for i in 0..s.all.len() { if s.all[i].runs { let _ = s.load(i) } }
+}
+
+pub fn Scripts.stop(mut s: Scripts) needs { Mac } {
+    Mac.clips_stop()
+    Mac.job_stop(0u32)
+    // The compiler stays in memory between builds. Nobody needs it any more.
+    if s.blood.len() > 0 && Mac.job_start(0u32, "${s.work}/scripts", "${s.blood}\ndaemon\nstop") == 1i32 {
+        for _ in 0..100 { if Mac.job_poll(0u32, mut s.buf) != -1i64 { break }; Mac.nap(20u32) }
+    }
+}
+
+priv fn Scripts.load(mut s: Scripts, i: u64) -> Option<str> needs { Mac } {
+    let b = std.bytes.Bytes.with_capacity(256)
+    b.push_u32_le(s.all[i].slot)
+    b.push_str(s.all[i].library)
+    let r = Mac.clips_ask(1u32, b, mut s.buf, 3000u32)
+    if r >> 32 == 0i64 { return .None }
+    if r >> 32 == 1i64 { return .Some(std.text.from_utf8_slice(s.buf[0..(r & 0xffffffffi64).to_u64()]) ?? "it can't be loaded") }
+    .Some("the process that draws scripts stopped")
+}
+
+/// The script with this file, which starts to be watched if this is the first time.
+pub fn Scripts.find(mut s: Scripts, src: str) -> u64 {
+    for i in 0..s.all.len() { if s.all[i].src == src { return i } }
+    let pkg: str = "c_"
+    let name = stem(src)
+    for i in 0..name.len() {
+        let c = name.byte(i)
+        let plain = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')
+        pkg.push(if plain { name[i..i + 1] } else { "_" })
+    }
+    let n = s.all.len()
+    let taken = false
+    for o in s.all { if o.pkg == pkg { taken = true } }
+    if taken { pkg.push("_$n") }
+    s.all.push(Script { src: src.clone(), pkg, slot: n.to_u32() })
+    n
+}
+
+/// Looks for scripts that were saved, and goes on compiling. True if something changed that the window shows.
+pub fn Scripts.tick(mut s: Scripts) -> bool needs { std.sys.Fs, std.sys.Clock, Mac } {
+    let news = false
+    for i in 0..s.all.len() {
+        let now = Mac.stamp("${s.dir}/${s.all[i].src}")
+        if now == s.all[i].stamp { continue }
+        s.all[i].stamp = now
+        s.all[i].seen_ns = std.sys.Clock.now()
+        news = true
+        if now == 0i64 { s.all[i].state = .Wrong; s.all[i].said = "There's no file ${s.all[i].src}."; s.all[i].full = s.all[i].said.clone(); continue }
+        s.all[i].state = .Waiting
+    }
+    if s.building is .Some(i) {
+        let r = Mac.job_poll(0u32, mut s.buf)
+        if r == -1i64 { return news }
+        s.building = .None
+        news = true
+        let said = std.text.from_utf8_slice(s.buf[0..(std.num.max<i64>(r, 0i64) & 0xffffffffi64).to_u64()]) ?? ""
+        // It was saved again meanwhile. That version counts.
+        if s.all[i].state == .Building {
+            if r >> 32 == 0i64 {
+                let old = s.all[i].library.clone()
+                s.all[i].library = "${s.work}/out/${s.all[i].pkg}-${s.built}.dylib"
+                let bad = s.load(i)
+                if bad is .Some(why) {
+                    s.all[i].state = .Wrong; s.all[i].said = why.clone(); s.all[i].full = why.clone(); s.all[i].library = move old
+                    if !s.alive() { s.start() }
+                } else {
+                    s.all[i].state = .Ready; s.all[i].runs = true; s.all[i].said = ""; s.all[i].full = ""
+                    s.all[i].version += 1
+                    s.all[i].done_ns = std.sys.Clock.now()
+                    s.all[i].took_ms = (s.all[i].done_ns - s.all[i].seen_ns) / 1000000
+                    if old.len() > 0 { std.sys.Fs.remove(old) catch { _ => () } }
+                }
+            } else {
+                s.all[i].state = .Wrong
+                let (line, full) = plain_words(said, s.all[i].pkg, s.all[i].src)
+                s.all[i].said = move line; s.all[i].full = move full
+            }
+        }
+    }
+    for i in 0..s.all.len() {
+        if s.all[i].state != .Waiting || s.trouble.len() > 0 { continue }
+        try { s.build(i)? } catch { _ => { s.all[i].state = .Wrong; s.all[i].said = "Can't write to ${s.work}." } }
+        news = true
+        break
+    }
+    news
+}
+
+priv fn Scripts.alive(s: Scripts) -> bool needs { Mac } { Mac.clips_alive() == 1i32 }
+
+priv fn Scripts.build(mut s: Scripts, i: u64) needs { std.sys.Fs, Mac } fails { std.sys.IoError, std.Malformed } {
+    let pkg = s.all[i].pkg.clone()
+    let dir = "${s.work}/scripts"
+    let code = std.sys.Fs.read_text("${s.dir}/${s.all[i].src}")?
+    if s.all[i].library.len() == 0 {
+        std.sys.Fs.make_dir_all("$dir/$pkg")?
+        std.sys.Fs.make_dir_all("$dir/run_$pkg")?
+        std.sys.write_text("$dir/$pkg/package.blood", "Package { name: \"$pkg\", deps: [Dep { name: \"bl\", caps: [] }], caps: [] }\n")?
+        std.sys.write_text("$dir/run_$pkg/package.blood", "Package { name: \"run_$pkg\", deps: [Dep { name: \"bl\", caps: [] }, Dep { name: \"$pkg\", caps: [] }], caps: [], ffi: Ffi { symbols: [\"clip_draw\"] } }\n")?
+        std.sys.write_text("$dir/run_$pkg/run.blood", "namespace run_$pkg\n\n@export(\"clip_draw\")\npub fn clip_draw(head: [f32], given: [u8], mut shapes: [bl.Shape], mut words: [u8], mut controls: [bl.Control], mut counts: [u32]) {\n    let p = bl.pen(head, given)\n    $pkg.draw(mut p)\n    bl.answer(p, mut shapes, mut words, mut controls, mut counts)\n}\n")?
+        let members: str = "\"bl\""
+        for o in s.all { members.push(", \"${o.pkg}\", \"run_${o.pkg}\"") }
+        for o in s.all {
+            if !(std.sys.Fs.exists("$dir/${o.pkg}/package.blood") ?? false) {
+                // The workspace names all of them, so all have to be there.
+                std.sys.Fs.make_dir_all("$dir/${o.pkg}")?
+                std.sys.Fs.make_dir_all("$dir/run_${o.pkg}")?
+                std.sys.write_text("$dir/${o.pkg}/package.blood", "Package { name: \"${o.pkg}\", caps: [] }\n")?
+                std.sys.write_text("$dir/${o.pkg}/clip.blood", "namespace ${o.pkg}\n")?
+                std.sys.write_text("$dir/run_${o.pkg}/package.blood", "Package { name: \"run_${o.pkg}\", caps: [] }\n")?
+                std.sys.write_text("$dir/run_${o.pkg}/run.blood", "namespace run_${o.pkg}\n")?
+            }
+        }
+        std.sys.write_text("$dir/workspace.blood", "Workspace { members: [$members] }\n")?
+    }
+    std.sys.write_text("$dir/$pkg/clip.blood", renamed(code, pkg))?
+    s.built += 1
+    let out = "${s.work}/out/$pkg-${s.built}.dylib"
+    if Mac.job_start(0u32, dir, "${s.blood}\nbuild\nrun_$pkg\n--dev\n--emit\ncdylib\n-o\n$out") == 1i32 { s.all[i].state = .Building; s.building = .Some(i) }
+    else { s.trouble = "${s.blood} doesn't start." }
+}
+
+/// The code with the package's name in its `namespace` line. So a script can be copied or renamed without
+/// touching what's in it.
+priv fn renamed(code: str, pkg: str) -> str {
+    let at: u64 = 0
+    while at < code.len() {
+        let end = at
+        while end < code.len() && code.byte(end) != 10u8 { end += 1 }
+        if code[at..end].starts_with("namespace ") { return "${code[0..at]}namespace $pkg${code[end..code.len()]}" }
+        at = end + 1
+    }
+    "namespace $pkg; $code"
+}
+
+/// Where `what` comes next in `s`, from byte `from` on.
+pub fn seek(s: str, what: str, from: u64) -> Option<u64> { try { .Some(s.find_from(what, from)?) } catch { _ => .None } }
+
+/// What the compiler said, for people: `line 9: bl.eaze is not bound; did you mean bl.ease?`, and in full.
+priv fn plain_words(said: str, pkg: str, src: str) -> (str, str) {
+    let full = said.replace("$pkg/clip.blood", src).replace("$pkg.", "").trim().clone()
+    let first: str = full.lines().get(0) ?? "It can't be compiled."
+    if full.contains("run_$pkg") && first.contains("unbound_name") { return ("It needs a function that begins with: pub fn draw(mut p: bl.Pen)", full) }
+    let line: str = ""
+    if seek(first, "$src:", 0) is .Some(k) {
+        let i = k + src.len() + 1
+        while i < first.len() && first.byte(i) >= '0' && first.byte(i) <= '9' { line.push(first[i..i + 1]); i += 1 }
+    }
+    let from: u64 = 0
+    if seek(first, "rejected ", 0) is .Some(k) { from = k + 9; if seek(first, ": ", from) is .Some(c) { from = c + 2 } }
+    let to = first.len()
+    if seek(first, " at $src", 0) is .Some(k) {
+        // Before that it names the function, in brackets.
+        to = k
+        let at = seek(first, " (", from)
+        while at is .Some(j) { if j < k { to = j; at = seek(first, " (", j + 1) } else { break } }
+    }
+    let what = first[std.num.min<u64>(from, to)..to].clone()
+    (if line.len() > 0 { "line $line: $what" } else { what }, full)
+}
+
+priv fn u32_at(b: [u8], at: u64) -> u32 { b[at].to_u32() | (b[at + 1].to_u32() << 8) | (b[at + 2].to_u32() << 16) | (b[at + 3].to_u32() << 24) }
+priv fn f32_at(b: [u8], at: u64) -> f32 { std.f32.from_bits(u32_at(b, at)) }
+
+/// Draws one frame of a script. `t` and `long` are what it gets to see. An empty answer means that there's nothing to show.
+pub fn Scripts.draw(mut s: Scripts, i: u64, t: f64, long: f64, w: f32, h: f32, given: Map<str, str>, mut look: Look) needs { Mac } {
+    if !s.all[i].runs { return }
+    let b = std.bytes.Bytes.with_capacity(256)
+    b.push_u32_le(s.all[i].slot)
+    b.push_u32_le(std.f32.to_bits(t.to_f32()))
+    b.push_u32_le(std.f32.to_bits(long.to_f32()))
+    b.push_u32_le(std.f32.to_bits(w))
+    b.push_u32_le(std.f32.to_bits(h))
+    for k in given.keys_view() { b.push_str(k); b.push_byte(0u8); b.push_str(given.lookup(k) ?? ""); b.push_byte(0u8) }
+    let r = Mac.clips_ask(2u32, b, mut s.buf, 400u32)
+    let n = (r & 0xffffffffi64).to_u64()
+    if r >> 32 != 0i64 {
+        // This version isn't asked again. The others go on.
+        s.all[i].runs = false; s.all[i].state = .Wrong
+        s.all[i].said = match r >> 32 {
+            1 => "It stopped at ${short(t)} s: ${std.text.from_utf8_slice(s.buf[0..n]) ?? "no reason"}"
+            3 => "It took too long to draw one frame, at ${short(t)} s. Does a loop never end?"
+            _ => "It crashed at ${short(t)} s."
+        }
+        s.all[i].full = s.all[i].said.clone()
+        if !s.alive() { s.start() }
+        return
+    }
+    if n < 12 { return }
+    let shapes = u32_at(s.buf, 0).to_u64()
+    let words = u32_at(s.buf, 4).to_u64()
+    let controls = u32_at(s.buf, 8).to_u64()
+    if 12 + shapes * 64 + words + controls * 32 > n { return }
+    let at: u64 = 12
+    for _ in 0..shapes {
+        look.shapes.push(bl.Shape {
+            kind: u32_at(s.buf, at), at: u32_at(s.buf, at + 4), len: u32_at(s.buf, at + 8), flags: u32_at(s.buf, at + 12)
+            x: f32_at(s.buf, at + 16), y: f32_at(s.buf, at + 20), w: f32_at(s.buf, at + 24), h: f32_at(s.buf, at + 28)
+            round: f32_at(s.buf, at + 32), r: f32_at(s.buf, at + 36), g: f32_at(s.buf, at + 40), b: f32_at(s.buf, at + 44), a: f32_at(s.buf, at + 48)
+            e: f32_at(s.buf, at + 52), f: f32_at(s.buf, at + 56), k: f32_at(s.buf, at + 60)
+        })
+        at += 64
+    }
+    look.words = s.buf[at..at + words].to_vec()
+    at += words
+    s.all[i].controls.clear()
+    for _ in 0..controls {
+        let from = u32_at(s.buf, at + 4).to_u64()
+        let len = u32_at(s.buf, at + 8).to_u64()
+        let more = u32_at(s.buf, at + 12).to_u64()
+        if from + len + more <= words {
+            s.all[i].controls.push(Control {
+                kind: u32_at(s.buf, at), name: std.text.from_utf8_slice(look.words[from..from + len]) ?? "", words: std.text.from_utf8_slice(look.words[from + len..from + len + more]) ?? ""
+                value: f32_at(s.buf, at + 16).to_f64(), from: f32_at(s.buf, at + 20).to_f64(), to: f32_at(s.buf, at + 24).to_f64()
+            })
+        }
+        at += 32
+    }
+}

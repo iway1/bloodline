@@ -1,0 +1,45 @@
+namespace bloodline
+
+pub fn main() fails { bloodshot.Error, std.sys.IoError } {
+    provide { std.sys.Host, ui.WindowHost, bloodshot.Host, Mac } {
+        let home = "/tmp/code/bloodline"
+        let work = "/tmp/bl-test"
+        let s = Scripts.open("/tmp/bl-proj", work, home)
+        let k = s.find("clips/title.blood")
+        for _ in 0..2000 { let _ = s.tick(); if s.all[k].state != .Waiting && s.all[k].state != .Building { break }; Mac.nap(2u32) }
+        std.sys.Stdio.eprintln("trouble: ${s.trouble}, said: ${s.all[k].full}, version ${s.all[k].version}, ${s.all[k].took_ms} ms")
+        let scene = scene_of(Project {}, [])
+        let r = bloodshot.SceneReader.open(scene, scene.spec)?
+        defer r.close()
+        let look = Look {}
+        let given: Map<str, str> = Map.new<str, str>()
+        given.insert("Title", "It works")
+        given.insert("Accent", "#33dd88")
+        s.draw(k, 1.5, 4.0, 1920.0, 1080.0, given, mut look)
+        for c in s.all[k].controls { std.sys.Stdio.eprintln("control ${c.kind} ${c.name} ${c.value} ${c.words} ${c.from} ${c.to}") }
+        scene.rig.looks.push(move look)
+        let px: Vec<u8> = Vec.filled<u8>(scene.spec.frame_bytes(), 0u8)
+        r.read_bgra(scene, 1, one_sample(), mut px)?
+        std.sys.Fs.write("target/first.bgra", px)?
+
+        let l = Library.open("/tmp/bl-proj")
+        defer l.close()
+        let f = l.find("media/voice.wav")
+        std.sys.Stdio.eprintln("file $f: ${l.files[f - 1].bad}")
+        while l.busy() { let _ = l.tick(); Mac.nap(2u32) }
+        let p = Project { tracks: [Track { id: "T1" }] }
+        p.clips.push(Clip { id: "voice", track: "T1", src: "media/voice.wav", length: 3.0 })
+        let out: Vec<f32> = Vec.filled<f32>(BLOCK * 2, 0.0)
+        for e in effect_kinds() {
+            if e.does == .Picture { continue }
+            p.clips[0].effects = [filled(Effect { kind: e.kind.clone() })]
+            let m = Mixer {}
+            m.seek(p, l, 0)
+            let (peak, sum) = (0.0f32, 0.0f64)
+            let a = std.sys.Clock.now()
+            for _ in 0..281 { m.block(p, l, mut out); for x in out { if x.abs() > peak { peak = x.abs() }; sum += (x * x).to_f64() } }
+            std.sys.Stdio.eprintln("${e.kind}: peak $peak, rms ${std.f64.sqrt(sum / (281.0 * BLOCK.to_f64() * 2.0))}, ${(std.sys.Clock.now() - a) / 1000} us")
+        }
+        s.stop()
+    }
+}

@@ -1,0 +1,19 @@
+/// A title that comes in letter by letter over a warm glow.
+namespace title
+
+pub fn draw(mut p: bl.Pen) {
+    let words = p.words("Title", "Bloodline")
+    let under = p.words("Below", "every block is a script")
+    let accent = p.color("Accent", 0xff4d2e)
+    let speed = p.number("Speed", 1.0, 0.25, 4.0)
+    let gone = bl.ease(p.leave(0.5))
+
+    p.glow(x: p.w * 0.5, y: p.h * 0.62, r: 900.0, color: accent.fade(0.35 * gone * bl.out(p.t)))
+    p.group(bl.Group { opacity: gone, y: (1.0 - gone) * 60.0 }) { mut p =>
+        let u = bl.out((p.t * speed - 0.1) / 0.7)
+        p.text(words, x: p.w * 0.5, y: p.h * 0.46 + (1.0 - u) * 120.0, size: 210.0, align: .Center, spacing: -0.03, color: bl.WHITE.fade(u))
+        let bar = bl.back((p.t * speed - 0.5) / 0.6)
+        p.box(x: p.w * 0.5 - 260.0 * bar, y: p.h * 0.6, w: 520.0 * bar, h: 10.0, round: 5.0, color: accent)
+        p.text(under, x: p.w * 0.5, y: p.h * 0.67, size: 46.0, align: .Center, weight: .Medium, color: bl.WHITE.fade(0.8 * bl.ease((p.t * speed - 0.8) / 0.5)))
+    }
+}

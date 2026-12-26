@@ -2,3 +2,4 @@
 .blood/
 target/
 .DS_Store
+vendor/

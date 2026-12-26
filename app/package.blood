@@ -1,0 +1,22 @@
+/// The editor: window, timeline, playback, export and the way in for agents.
+Package {
+    name: "bloodline"
+    entry: "bloodline.main"
+    caps: [.Fs, .Process, .Clock, .Env, .Stdio, .Net, .Scheduler]
+    deps: [
+        Dep { name: "bloodshot", allow_ffi: true, caps: [.Fs, .Process, .Clock, .Env, .Stdio, .Net, .Scheduler] }
+        Dep { name: "ui", allow_ffi: true }
+        Dep { name: "ui.tokens" }
+        Dep { name: "audio", caps: [.Fs] }
+        Dep { name: "timeline" }
+        Dep { name: "bl", caps: [] }
+    ]
+    ffi: Ffi {
+        symbols: ["bl_*"]
+        macos: Link {
+            c_sources: ["native/bridge.m"]
+            c_flags: ["-std=c23", "-fobjc-arc", "-Wall", "-Wextra", "-Werror"]
+            frameworks: ["AVFoundation", "AudioToolbox", "AppKit", "CoreMedia", "Foundation", "CoreGraphics", "ImageIO"]
+        }
+    }
+}

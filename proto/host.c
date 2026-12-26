@@ -1,6 +1,9 @@
 // Stands in for the editor: keeps running while the clip's code is swapped under it.
 // "load <file>" opens a new version, "draw <seconds>" draws the newest one.
 // Both answer with one line: how many shapes, a sum over all of them, and milliseconds.
+#ifdef __APPLE__
+#include "../native/load_mac.h"
+#endif
 #include <dlfcn.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -19,9 +22,14 @@ int main(void) {
         line[strcspn(line, "\n")] = 0;
         double from = ms();
         if (!strncmp(line, "load ", 5)) {
-            void *lib = dlopen(line + 5, RTLD_NOW | RTLD_LOCAL);
+#ifdef __APPLE__
+            char room[256]; Image im; const char *bad = image_open(&im, line + 5, room, sizeof room);
+            Draw next = bad ? NULL : (Draw)image_symbol(&im, "clip_draw");
+#else
+            void *lib = dlopen(line + 5, RTLD_NOW | RTLD_LOCAL); const char *bad = lib ? "no clip_draw" : dlerror();
             Draw next = lib ? (Draw)dlsym(lib, "clip_draw") : NULL;
-            if (!next) { printf("error %s\n", dlerror()); fflush(stdout); continue; }
+#endif
+            if (!next) { printf("error %s\n", bad ? bad : "no clip_draw"); fflush(stdout); continue; }
             draw = next; // the old version stays open, since closing it could pull code from under a frame
         } else if (!strncmp(line, "draw ", 5)) sscanf(line + 5, "%f", &at);
         uint32_t n = draw ? draw(at, 1920, 1080, shapes, 4096) : 0;

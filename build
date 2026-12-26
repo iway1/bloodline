@@ -1,0 +1,16 @@
+#!/bin/sh
+# Builds the editor: ./build, or ./build --dev for a quicker build of a slower program.
+#
+# Bloodshot's packages only build inside their own workspace. So the editor's folder is copied into the
+# pinned Bloodshot in `vendor/`, and built there. Paths in errors still fit this folder.
+set -e
+cd "$(dirname "$0")"
+shot=$PWD/vendor/bloodshot
+[ -d "$shot/pkg/ui" ] || { echo "Run ./setup first: it fetches Bloodshot and Blood." >&2; exit 1; }
+for d in app bl; do rsync -a --delete "$d/" "$shot/$d/"; done
+grep -q '"app",' "$shot/workspace.blood" || perl -pi -e 's/(\s*)"src",/$1"app",$1"bl",$1"src",/' "$shot/workspace.blood"
+mkdir -p target
+[ target/clip-host -nt native/clip_host.c ] && [ target/clip-host -nt native/load_mac.h ] && [ target/clip-host -nt native/shapes.h ] ||
+    cc -O2 -std=c23 -Wall -Wextra -Werror -o target/clip-host native/clip_host.c
+blood=$(ls -d "$shot"/.toolchain/*/bin/blood | head -1)
+cd "$shot" && exec "$blood" "${VERB:-build}" bloodline.main "$@" -o "$OLDPWD/target/bloodline"

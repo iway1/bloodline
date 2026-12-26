@@ -1,0 +1,282 @@
+/// A video, as it's saved in `project.json`: tracks from front to back, and what lies on them. Times are in
+/// seconds, places in pixels of the finished video, and loudness in decibels.
+namespace bloodline
+
+/// Something done to the sound or the picture of a clip, a track or the whole video. `effects.blood` has the list.
+@derive(std.Json, Eq)
+pub struct Effect {
+    kind: str
+    on: bool = true
+    set: Map<str, f64> = Map.new<str, f64>()
+}
+
+@derive(std.Json, Eq)
+pub struct Clip {
+    /// What people and agents call it. No two clips have the same.
+    id: str
+    track: str
+    /// A script (`clips/title.blood`), a video, a picture or sound (`media/cat.mp4`), inside the project's folder.
+    src: str
+    start: f64 = 0.0
+    length: f64 = 3.0
+    /// Where in the file it begins.
+    from: f64 = 0.0
+    speed: f64 = 1.0
+    /// How far it's moved from the middle.
+    x: f64 = 0.0
+    y: f64 = 0.0
+    scale: f64 = 1.0
+    turn: f64 = 0.0
+    opacity: f64 = 1.0
+    fade_in: f64 = 0.0
+    fade_out: f64 = 0.0
+    volume: f64 = 0.0
+    muted: bool = false
+    /// Where a script's controls stand, by name. Colors look like #ff4d2e.
+    controls: Map<str, str> = Map.new<str, str>()
+    effects: Vec<Effect> = []
+}
+
+@derive(std.Json, Eq)
+pub struct Track {
+    id: str
+    hidden: bool = false
+    muted: bool = false
+    volume: f64 = 0.0
+    effects: Vec<Effect> = []
+}
+
+@derive(std.Json, Eq)
+pub struct Project {
+    version: u32 = 1u32
+    width: u32 = 1920u32
+    height: u32 = 1080u32
+    fps: u32 = 30u32
+    /// The first one is in front.
+    tracks: Vec<Track> = []
+    clips: Vec<Clip> = []
+    /// Done to the sound of everything together.
+    effects: Vec<Effect> = []
+}
+
+pub struct Oops { said: str }
+pub fn oops(said: str) -> Oops { Oops { said: said.clone() } }
+
+pub fn Project.long(p: Project) -> f64 {
+    let end: f64 = 0.0
+    for c in p.clips { end = std.num.max<f64>(end, c.start + c.length) }
+    end
+}
+
+/// The closest moment at which a frame begins.
+pub fn Project.frame_at(p: Project, t: f64) -> f64 {
+    let fps = p.fps.to_f64()
+    std.f64.round(std.num.max<f64>(t, 0.0) * fps) / fps
+}
+
+pub fn Project.clip(p: Project, id: str) -> Option<u64> {
+    for i in 0..p.clips.len() { if p.clips[i].id == id { return .Some(i) } }
+    .None
+}
+
+pub fn Project.track(p: Project, id: str) -> Option<u64> {
+    for i in 0..p.tracks.len() { if p.tracks[i].id == id { return .Some(i) } }
+    .None
+}
+
+/// `wish`, or `wish-2` and so on if there's one already.
+pub fn Project.free_id(p: Project, wish: str) -> str {
+    if !p.clip(wish).is_some() { return wish.clone() }
+    let n: u64 = 2
+    while p.clip("$wish-$n").is_some() { n += 1 }
+    "$wish-$n"
+}
+
+/// Is that stretch of the track empty? `except` doesn't count.
+pub fn Project.room(p: Project, track: str, start: f64, length: f64, except: str) -> bool {
+    for c in p.clips {
+        if c.track == track && c.id != except && c.start < start + length - 0.0005 && start < c.start + c.length - 0.0005 { return false }
+    }
+    true
+}
+
+/// The track with this name, or a new one in front or behind if it's `+` or `-`.
+pub fn Project.add_track(mut p: Project, front: bool) -> str {
+    let n: u64 = 1
+    while p.track("T$n").is_some() { n += 1 }
+    let id: str = "T$n"
+    let t = Track { id: id.clone() }
+    if front { p.tracks.insert(0, move t) } else { p.tracks.push(move t) }
+    id
+}
+
+pub enum Kind { Script, Video, Picture, Sound, Unknown }
+
+pub fn kind_of(src: str) -> Kind {
+    let dot = src.len()
+    while dot > 0 && src.byte(dot - 1) != '.' { dot -= 1 }
+    let end = lower(src[dot..src.len()])
+    if end == "blood" { return .Script }
+    for e in ["mp4", "mov", "m4v"] { if end == e { return .Video } }
+    for e in ["png", "jpg", "jpeg", "webp", "heic", "gif", "tiff"] { if end == e { return .Picture } }
+    for e in ["wav", "mp3", "m4a", "aac", "aif", "aiff", "flac", "caf"] { if end == e { return .Sound } }
+    .Unknown
+}
+
+pub fn lower(s: str) -> str {
+    let b = std.bytes.Bytes.with_capacity(s.len())
+    for i in 0..s.len() { let c = s.byte(i); b.push_byte(if c >= 'A' && c <= 'Z' { c + 32u8 } else { c }) }
+    b.to_str() ?? ""
+}
+
+/// `cat` for `media/cat.mp4`.
+pub fn stem(path: str) -> str {
+    let from = path.len()
+    while from > 0 && path.byte(from - 1) != '/' { from -= 1 }
+    let dot = path.len()
+    while dot > from && path.byte(dot - 1) != '.' { dot -= 1 }
+    if dot <= from + 1 { path[from..path.len()].clone() } else { path[from..dot - 1].clone() }
+}
+
+pub fn file_name(path: str) -> str {
+    let from = path.len()
+    while from > 0 && path.byte(from - 1) != '/' { from -= 1 }
+    path[from..path.len()].clone()
+}
+
+pub fn read_project(text: str) -> Project fails { Oops } {
+    let p = try { std.json.decode<Project>(text)? } catch { std.json.Bad { .. } => fail oops("project.json isn't right. It has to be JSON as `bloodline help file` shows it.") }
+    p.check()?
+    p.fill()
+    p
+}
+
+/// Gives every knob of every effect a place, so that nobody has to look up the usual ones while it plays.
+pub fn Project.fill(mut p: Project) {
+    for t in mut p.tracks { for e in mut t.effects { e = filled(e) } }
+    for c in mut p.clips { for e in mut c.effects { e = filled(e) } }
+    for e in mut p.effects { e = filled(e) }
+}
+
+/// Refuses what the editor couldn't show or play.
+pub fn Project.check(p: Project) fails { Oops } {
+    if p.width < 16u32 || p.width > 7680u32 || p.height < 16u32 || p.height > 7680u32 || p.width % 2u32 == 1u32 || p.height % 2u32 == 1u32 {
+        fail oops("The video's width and height have to be even numbers from 16 to 7680.")
+    }
+    if !(p.fps == 24u32 || p.fps == 25u32 || p.fps == 30u32 || p.fps == 50u32 || p.fps == 60u32) { fail oops("fps has to be 24, 25, 30, 50 or 60.") }
+    for i in 0..p.tracks.len() {
+        for j in 0..i { if p.tracks[i].id == p.tracks[j].id { fail oops("Two tracks are called ${p.tracks[i].id}.") } }
+        for e in p.tracks[i].effects { e.check()? }
+    }
+    for i in 0..p.clips.len() {
+        let c = p.clips[i]
+        for j in 0..i { if c.id == p.clips[j].id { fail oops("Two clips are called ${c.id}.") } }
+        if !p.track(c.track).is_some() { fail oops("${c.id} is on track ${c.track}, which doesn't exist.") }
+        if !(c.start >= 0.0 && c.start < 86400.0) { fail oops("${c.id} has to start at 0 or later.") }
+        if !(c.length >= 0.01 && c.length < 86400.0) { fail oops("${c.id} has to be longer than 0.") }
+        if !(c.from >= 0.0) { fail oops("${c.id} can't begin before its file does.") }
+        if !(c.speed >= 0.1 && c.speed <= 10.0) { fail oops("The speed of ${c.id} has to be from 0.1 to 10.") }
+        if c.src.starts_with("/") || c.src.contains("..") { fail oops("${c.id} needs a file inside the project's folder, not ${c.src}.") }
+        for e in c.effects { e.check()? }
+    }
+    for e in p.effects { e.check()? }
+}
+
+/// JSON that's easy to read and to compare: one property in each line, and nothing that stands at its usual value.
+pub fn write_project(p: Project) -> str {
+    let o = std.bytes.Bytes.with_capacity(4096)
+    o.push_str("{\n  \"version\": ${p.version},\n  \"width\": ${p.width},\n  \"height\": ${p.height},\n  \"fps\": ${p.fps},\n  \"tracks\": [")
+    for i in 0..p.tracks.len() {
+        let t = p.tracks[i]
+        o.push_str(if i > 0 { ",\n    { " } else { "\n    { " })
+        o.push_str("\"id\": ${std.json.encode<str>(t.id)}")
+        if t.hidden { o.push_str(", \"hidden\": true") }
+        if t.muted { o.push_str(", \"muted\": true") }
+        put_number(mut o, "volume", t.volume, 0.0)
+        put_effects(mut o, t.effects.view_of(), "      ")
+        o.push_str(" }")
+    }
+    o.push_str(if p.tracks.len() > 0 { "\n  ],\n  \"clips\": [" } else { "],\n  \"clips\": [" })
+    for i in 0..p.clips.len() {
+        let c = p.clips[i]
+        o.push_str(if i > 0 { ",\n    { " } else { "\n    { " })
+        o.push_str("\"id\": ${std.json.encode<str>(c.id)}, \"track\": ${std.json.encode<str>(c.track)}, \"src\": ${std.json.encode<str>(c.src)}, \"start\": ${short(c.start)}, \"length\": ${short(c.length)}")
+        put_number(mut o, "from", c.from, 0.0)
+        put_number(mut o, "speed", c.speed, 1.0)
+        put_number(mut o, "x", c.x, 0.0)
+        put_number(mut o, "y", c.y, 0.0)
+        put_number(mut o, "scale", c.scale, 1.0)
+        put_number(mut o, "turn", c.turn, 0.0)
+        put_number(mut o, "opacity", c.opacity, 1.0)
+        put_number(mut o, "fade_in", c.fade_in, 0.0)
+        put_number(mut o, "fade_out", c.fade_out, 0.0)
+        put_number(mut o, "volume", c.volume, 0.0)
+        if c.muted { o.push_str(", \"muted\": true") }
+        if c.controls.len() > 0 {
+            o.push_str(",\n      \"controls\": { ")
+            let first = true
+            for k in c.controls.keys_view() {
+                if !first { o.push_str(", ") }
+                first = false
+                o.push_str("${std.json.encode<str>(k)}: ${std.json.encode<str>(c.controls.lookup(k) ?? "")}")
+            }
+            o.push_str(" }")
+        }
+        put_effects(mut o, c.effects.view_of(), "      ")
+        o.push_str(" }")
+    }
+    o.push_str(if p.clips.len() > 0 { "\n  ]" } else { "]" })
+    put_effects(mut o, p.effects.view_of(), "  ")
+    o.push_str("\n}\n")
+    o.to_str() ?? ""
+}
+
+priv fn put_number(mut o: std.bytes.Bytes, name: str, x: f64, usual: f64) {
+    if x != usual { o.push_str(", \"$name\": ${short(x)}") }
+}
+
+priv fn put_effects(mut o: std.bytes.Bytes, all: [Effect], indent: str) {
+    if all.len() == 0 { return }
+    o.push_str(",\n$indent\"effects\": [")
+    for i in 0..all.len() {
+        let e = all[i]
+        o.push_str(if i > 0 { ", " } else { "" })
+        o.push_str("{ \"kind\": ${std.json.encode<str>(e.kind)}")
+        if !e.on { o.push_str(", \"on\": false") }
+        let first = true
+        if effect_kind(e.kind) is .Some(k) {
+            for n in k.knobs {
+                if e.set.lookup(n.name) is .Some(x) {
+                    if x != n.usual { o.push_str(if first { ", \"set\": { " } else { ", " }); first = false; o.push_str("\"${n.name}\": ${short(x)}") }
+                }
+            }
+        }
+        if !first { o.push_str(" }") }
+        o.push_str(" }")
+    }
+    o.push_str("]")
+}
+
+/// A number with at most four digits after the point, and none that aren't needed.
+pub fn short(x: f64) -> str {
+    if !std.f64.is_finite(x) { return "0" }
+    let n = std.f64.round(x.abs() * 10000.0).to_u64()
+    let s: str = if x < 0.0 && n > 0 { "-" } else { "" }
+    std.text.push_u64(mut s, n / 10000)
+    let part = n % 10000
+    if part > 0 {
+        s.push(".")
+        let place: u64 = 1000
+        while part > 0 { std.text.push_u64(mut s, part / place); part = part % place; place = place / 10 }
+    }
+    s
+}
+
+/// `0:04.27`: minutes, seconds and frames.
+pub fn clock(t: f64, fps: u32) -> str {
+    let f = std.f64.round(t * fps.to_f64()).to_u64()
+    let per = fps.to_u64()
+    let s = f / per
+    "${s / 60}:${two(s % 60)}.${two(f % per)}"
+}
+priv fn two(n: u64) -> str { if n < 10 { "0$n" } else { "$n" } }

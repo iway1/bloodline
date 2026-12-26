@@ -1,0 +1,254 @@
+/// One frame of the video, drawn by Bloodshot: for the window, for a still and for the finished file. All three
+/// use this and nothing else, so what you see is what you get.
+namespace bloodline
+
+/// A video or a picture that's ready to draw.
+@derive(Copy)
+pub struct Placed { plate: Option<bloodshot.VideoPlate> = .None, slot: u32 = 0u32, w: f32 = 0.0, h: f32 = 0.0 }
+
+/// A clip as it stands at one moment.
+pub struct Look {
+    /// A video or a picture: which of `Frame.media`, plus one. 0 for a script.
+    file: u64 = 0
+    at_ns: u64 = 0
+    /// What a script drew. Shapes that show a file have its number in `flags`, counted like `file`.
+    shapes: Vec<bl.Shape> = []
+    words: Vec<u8> = []
+    x: f32 = 0.0
+    y: f32 = 0.0
+    scale: f32 = 1.0
+    turn: f32 = 0.0
+    opacity: f32 = 1.0
+    effects: Vec<Effect> = []
+}
+
+pub struct Frame {
+    w: f32 = 1920.0
+    h: f32 = 1080.0
+    /// Which frame of the video it is. Film grain needs that.
+    n: u64 = 0
+    looks: Vec<Look> = []
+    media: Vec<Placed> = []
+}
+
+/// Moves a point: [xx xy x; yx yy y].
+@derive(Copy)
+priv struct Move { xx: f32 = 1.0, xy: f32 = 0.0, x: f32 = 0.0, yx: f32 = 0.0, yy: f32 = 1.0, y: f32 = 0.0 }
+
+priv fn moving(scale: f32, turn: f32, around_x: f32, around_y: f32, dx: f32, dy: f32) -> Move {
+    let a = turn * 0.017453293
+    let c = std.f32.cos(a) * scale
+    let s = std.f32.sin(a) * scale
+    Move { xx: c, xy: 0.0 - s, x: around_x + dx - c * around_x + s * around_y, yx: s, yy: c, y: around_y + dy - s * around_x - c * around_y }
+}
+/// First `b`, then `a`.
+priv fn Move.after(a: Move, b: Move) -> Move {
+    Move {
+        xx: a.xx * b.xx + a.xy * b.yx, xy: a.xx * b.xy + a.xy * b.yy, x: a.xx * b.x + a.xy * b.y + a.x
+        yx: a.yx * b.xx + a.yy * b.yx, yy: a.yx * b.xy + a.yy * b.yy, y: a.yx * b.x + a.yy * b.y + a.y
+    }
+}
+
+// Within one layer the graphics card draws band after band, and in each of them boxes first, then triangles,
+// pictures and words. Words are always in the first band. So a shape gets the lowest band in which it still
+// lies above everything that it covers, and words that would need a higher one begin a new layer.
+priv const BOXES: u32 = 0u32
+priv const TRIANGLES: u32 = 1u32
+priv const PICTURES: u32 = 2u32
+priv const WORDS: u32 = 5u32
+
+@derive(Copy)
+priv struct Spot { x0: f32, y0: f32, x1: f32, y1: f32, band: u32, rank: u32 }
+
+priv fn band_for(spots: Vec<Spot>, x0: f32, y0: f32, x1: f32, y1: f32, rank: u32) -> u32 {
+    let band: u32 = 0u32
+    for s in spots {
+        if s.x0 < x1 && x0 < s.x1 && s.y0 < y1 && y0 < s.y1 {
+            let need = if s.rank > rank { s.band + 1u32 } else { s.band }
+            if need > band { band = need }
+        }
+    }
+    band
+}
+
+priv fn ink(r: f32, g: f32, b: f32, a: f32) -> ui.Color {
+    ui.Color.srgb((ui.clamp01(r) * 255.0 + 0.5).to_u8(), (ui.clamp01(g) * 255.0 + 0.5).to_u8(), (ui.clamp01(b) * 255.0 + 0.5).to_u8(), ui.clamp01(a))
+}
+
+impl bloodshot.Painter for Frame {
+    fn draw(f: Frame, _sample: bloodshot.Sample, mut stage: bloodshot.Stage, mut v: ui.View<bloodshot.PreviewMsg>) {
+        v.stack("root", ui.Box { w: ui.Sizing.Fill, h: ui.Sizing.Fill, style: v.style(ui.Style { bg: .Some(ink(0.0, 0.0, 0.0, 1.0)) }) }) { mut v =>
+            stage.bleed_begin(v)
+            let base = true
+            for i in 0..f.looks.len() {
+                let l = f.looks[i]
+                let still = l.turn == 0.0 && l.opacity >= 0.999 && l.effects.len() == 0
+                if l.file > 0 && base && still {
+                    // Nothing lies above the ground yet, so a plain video needs no layer of its own.
+                    draw_file(mut stage, f, l.file, l.at_ns, f.w * 0.5 + l.x, f.h * 0.5 + l.y, l.scale, 1.0)
+                    continue
+                }
+                base = false
+                let m = moving(l.scale, l.turn, f.w * 0.5, f.h * 0.5, l.x, l.y)
+                if l.file > 0 {
+                    open(mut stage, v, m, l.opacity, 0.0)
+                    draw_file(mut stage, f, l.file, l.at_ns, f.w * 0.5, f.h * 0.5, 1.0, 1.0)
+                    finish(mut stage, v, f, l.effects.view_of())
+                } else { draw_script(mut stage, mut v, f, l, m, i) }
+            }
+            stage.bleed_end(v)
+        }
+    }
+}
+
+priv fn open(mut stage: bloodshot.Stage, v: ui.View<bloodshot.PreviewMsg>, m: Move, opacity: f32, blur: f32) {
+    let x = bloodshot.gpu.LayerTransform { opacity: ui.clamp01(opacity), blur_px: blur }
+    stage.layer_begin(v, x.with_affine(m.xx, m.xy, m.x, m.yx, m.yy, m.y))
+}
+
+priv fn finish(mut stage: bloodshot.Stage, v: ui.View<bloodshot.PreviewMsg>, f: Frame, effects: [Effect]) {
+    for e in effects {
+        if !e.on { continue }
+        if e.kind == "blur" {
+            stage.layer_effect(bloodshot.gpu.LayerEffect.gaussian_blur(e.at("radius").to_f32(), .Transparent))
+        } else if e.kind == "glow" {
+            stage.layer_effect(bloodshot.gpu.LayerEffect.glow(bloodshot.gpu.Glow {
+                intensity: e.at("amount").to_f32(), radius_px: e.at("radius").to_f32(), threshold: e.at("threshold").to_f32(), knee: 0.2
+            }))
+        } else if e.kind == "shadow" {
+            stage.layer_effect(bloodshot.gpu.LayerEffect.drop_shadow(bloodshot.gpu.DropShadow {
+                radius_px: e.at("radius").to_f32(), dy_px: e.at("down").to_f32(), tint: ui.Color.from_rgb(0u32, e.at("amount").to_f32())
+            }))
+        } else if e.kind == "color" {
+            let warm = e.at("warmth").to_f32()
+            // Our scale is even in both directions. Color temperature isn't: 6500 K is neutral.
+            let kelvin: f32 = if warm >= 0.0 { 6500.0 - warm * 3300.0 } else { 6500.0 - warm * 7500.0 }
+            stage.layer_effect(bloodshot.gpu.LayerEffect.grade(bloodshot.gpu.LayerGrade {
+                stops: e.at("brightness").to_f32(), contrast: 1.0 + e.at("contrast").to_f32(), saturation: e.at("saturation").to_f32(), kelvin: kelvin
+            }))
+        } else if e.kind == "grain" {
+            stage.layer_effect(bloodshot.gpu.LayerEffect.film_grain(bloodshot.gpu.FilmGrain { amount: e.at("amount").to_f32() }, f.n))
+        } else if e.kind == "greenscreen" {
+            stage.layer_effect(bloodshot.gpu.LayerEffect.chroma_key(bloodshot.gpu.ChromaKey { tolerance: e.at("tolerance").to_f32(), feather: e.at("soft").to_f32() }))
+        }
+    }
+    stage.layer_end(v)
+}
+
+/// A whole file in the middle of the picture, as large as it fits.
+priv fn draw_file(mut stage: bloodshot.Stage, f: Frame, file: u64, at_ns: u64, x: f32, y: f32, scale: f32, alpha: f32) {
+    let m = f.media[file - 1]
+    if !(m.w > 0.0 && m.h > 0.0) { return }
+    let fit = std.num.min<f32>(f.w / m.w, f.h / m.h) * scale
+    let r = ui.Rect.new(x - m.w * fit * 0.5, y - m.h * fit * 0.5, m.w * fit, m.h * fit)
+    if m.plate is .Some(plate) { stage.video(plate, at_ns, r, alpha) } else { stage.image(m.slot, r, alpha) }
+}
+
+priv fn draw_script(mut stage: bloodshot.Stage, mut v: ui.View<bloodshot.PreviewMsg>, f: Frame, l: Look, whole: Move, nth: u64) {
+    let m = whole
+    let alpha = l.opacity
+    let blur: f32 = 0.0
+    let spots: Vec<Spot> = Vec.with_capacity(64)
+    open(mut stage, v, m, alpha, blur)
+    for i in 0..l.shapes.len() {
+        let s = l.shapes[i]
+        if s.kind == bl.GROUP || s.kind == bl.END {
+            finish(mut stage, v, f, l.effects.view_of())
+            m = whole; alpha = l.opacity; blur = 0.0
+            if s.kind == bl.GROUP {
+                m = whole.after(moving(s.w, s.h, s.e, s.f, s.x, s.y))
+                alpha = l.opacity * s.a
+                blur = s.round
+            }
+            spots.clear()
+            open(mut stage, v, m, alpha, blur)
+            continue
+        }
+        if s.a <= 0.002 { continue }
+        let color = ink(s.r, s.g, s.b, s.a)
+        let none = ui.Color.clear()
+        if s.kind == bl.TEXT {
+            let words = std.text.from_utf8_slice(l.words[s.at.to_u64()..(s.at + s.len).to_u64()]) ?? ""
+            let face: u8 = match s.flags >> 4 { 0 => ui.FACE_REGULAR, 1 => ui.FACE_MEDIUM, 2 => ui.FACE_BOLD, _ => ui.FACE_MONO }
+            let style = bloodshot.TypeStyle.new(s.h, face, color).tracking(s.e)
+            let wide = style.width(words)
+            let x = match s.flags & 15u32 { 1 => s.x - wide * 0.5, 2 => s.x - wide, _ => s.x }
+            let tall = bloodshot.line_height(s.h)
+            let (x0, y0, x1, y1) = (x, s.y - tall * 0.5, x + wide, s.y + tall * 0.5)
+            if band_for(spots, x0, y0, x1, y1, WORDS) > 0u32 {
+                finish(mut stage, v, f, l.effects.view_of())
+                spots.clear()
+                open(mut stage, v, m, alpha, blur)
+            }
+            spots.push(Spot { x0, y0, x1, y1, band: 0u32, rank: WORDS })
+            stage.type_line(mut v, "w${nth}_$i", words, x, y0, style)
+            continue
+        }
+        let wide = s.round * 0.5 + 1.0
+        let (x0, y0, x1, y1) = if s.kind == bl.LINE {
+            (least(s.x, s.w) - wide, least(s.y, s.h) - wide, most(s.x, s.w) + wide, most(s.y, s.h) + wide)
+        } else if s.kind == bl.TRIANGLE {
+            (least(least(s.x, s.w), s.e), least(least(s.y, s.h), s.f), most(most(s.x, s.w), s.e), most(most(s.y, s.h), s.f))
+        } else if s.kind == bl.GLOW { (s.x - s.w, s.y - s.w, s.x + s.w, s.y + s.w) }
+        else { (s.x, s.y, s.x + s.w, s.y + s.h) }
+        let rank = if s.kind == bl.LINE || s.kind == bl.TRIANGLE { TRIANGLES } else if s.kind == bl.IMAGE || s.kind == bl.VIDEO { PICTURES } else { BOXES }
+        let band = std.num.min<u32>(band_for(spots, x0, y0, x1, y1, rank), ui.engine.MAX_DRAW_BAND)
+        // A long list of old places costs time and hardly ever matters.
+        if spots.len() < 600 { spots.push(Spot { x0, y0, x1, y1, band, rank }) }
+        let bits = band << ui.engine.QUAD_DRAW_BAND_SHIFT
+        let r = ui.Rect.new(x0, y0, x1 - x0, y1 - y0)
+        if s.kind == bl.BOX || s.kind == bl.CIRCLE {
+            let round = std.num.min<f32>(s.round, std.num.min<f32>(s.w, s.h) * 0.5)
+            let dark: f32 = if s.kind == bl.BOX { s.f } else { 0.0 }
+            let (fill, line) = if s.e > 0.0 { (none, color) } else { (color, none) }
+            stage.light(ui.engine.quad(r, ui.Rect.zero(), ui.engine.QUAD_RECT, bits, round, s.e, fill, line, if dark > 0.0 { 24.0 } else { 0.0 }, if dark > 0.0 { 12.0 } else { 0.0 }, dark, 1.0))
+        } else if s.kind == bl.GLOW {
+            stage.light(ui.engine.quad(r, ui.Rect.zero(), ui.engine.QUAD_GLOW, bits, 0.0, 0.0, color, none, 0.45, 0.0, 0.0, 1.0))
+        } else if s.kind == bl.SHADE {
+            stage.light(ui.engine.quad(r, ui.Rect.zero(), ui.engine.QUAD_GRADIENT, bits, 0.0, 0.0, color, ink(s.e, s.f, s.k, s.round), 1.0, 0.0, 0.0, 1.0))
+        } else if s.kind == bl.LINE {
+            let dx = s.w - s.x
+            let dy = s.h - s.y
+            let d = std.f32.sqrt(dx * dx + dy * dy)
+            if d > 0.001 {
+                let nx = 0.0 - dy / d * s.round * 0.5
+                let ny = dx / d * s.round * 0.5
+                stage.tri(ui.engine.tri_solid(s.x + nx, s.y + ny, s.w + nx, s.h + ny, s.w - nx, s.h - ny, color, 1.0, ui.engine.NO_CLIP, ui.engine.TRI_SHARP_CA).with_band(band))
+                stage.tri(ui.engine.tri_solid(s.x + nx, s.y + ny, s.w - nx, s.h - ny, s.x - nx, s.y - ny, color, 1.0, ui.engine.NO_CLIP, ui.engine.TRI_SHARP_AB).with_band(band))
+            }
+        } else if s.kind == bl.TRIANGLE {
+            stage.tri(ui.engine.tri_solid(s.x, s.y, s.w, s.h, s.e, s.f, color, 1.0, ui.engine.NO_CLIP, 0u32).with_band(band))
+        } else if s.flags > 0u32 && s.flags.to_u64() <= f.media.len() {
+            let p = f.media[s.flags.to_u64() - 1]
+            if p.w > 0.0 && p.h > 0.0 {
+                let (w, h) = if s.w <= 0.0 && s.h <= 0.0 { (f.w, f.h) } else if s.w <= 0.0 { (s.h * p.w / p.h, s.h) } else if s.h <= 0.0 { (s.w, s.w * p.h / p.w) } else { (s.w, s.h) }
+                let at = ui.Rect.new(s.x, s.y, w, h)
+                let n = stage.images.len()
+                if p.plate is .Some(plate) { stage.video(plate, (std.num.max<f32>(s.e, 0.0).to_f64() * 1000000000.0).to_u64(), at, s.a) } else { stage.image(p.slot, at, s.a) }
+                if stage.images.len() > n { stage.images[n].flags = stage.images[n].flags | bits }
+            }
+        }
+    }
+    finish(mut stage, v, f, l.effects.view_of())
+}
+
+priv fn least(a: f32, b: f32) -> f32 { if a < b { a } else { b } }
+priv fn most(a: f32, b: f32) -> f32 { if a > b { a } else { b } }
+
+/// Draws frames one after the other, in any order.
+pub fn scene_of(p: Project, move pictures: Vec<bloodshot.ImageSpec>) -> bloodshot.Scene<Frame> {
+    let spec = bloodshot.CanvasSpec {
+        width_px: bloodshot.EvenPx(p.width), height_px: bloodshot.EvenPx(p.height), fps: bloodshot.Fps(p.fps), scale: bloodshot.BackingScale.OneX
+        ..bloodshot.CanvasSpec.hd1080p60()
+    }
+    // Long enough for any project. The frames themselves say what they show.
+    let long: u64 = 86_400_000_000_000
+    bloodshot.Scene<Frame> {
+        title: "Bloodline", spec, duration_ns: long, rig: Frame { w: p.width.to_f32(), h: p.height.to_f32() }
+        tl: bloodshot.CompiledTimeline { tracks: [], segs: [], beats: [], duration_ns: long }, audio: [], images: move pictures
+    }
+}
+
+pub fn one_sample() -> bloodshot.BlurConfig {
+    bloodshot.BlurConfig { mode: bloodshot.ShutterMode.Fixed { samples: bloodshot.SubSamples(1u8) }, kernel: bloodshot.ShutterKernel.Box, dither: false }
+}

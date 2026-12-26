@@ -1,0 +1,373 @@
+/// Everything a clip can draw with. A clip is one function:
+///
+///     pub fn draw(mut p: bl.Pen) { p.text("Hello", x: p.w * 0.5, y: p.h * 0.5, size: 160.0, align: .Center) }
+///
+/// Lengths are pixels of the finished video, from the top left. Times are seconds, and `p.t` is 0 where
+/// the clip begins. Whatever is drawn later lies on top. The same `p.t` must always draw the same thing.
+namespace bl
+
+// ── What the editor gets ─────────────────────────────────────────────────────────────────────
+
+pub const BOX: u32 = 0
+pub const CIRCLE: u32 = 1
+pub const TEXT: u32 = 2
+pub const LINE: u32 = 3
+pub const TRIANGLE: u32 = 4
+pub const IMAGE: u32 = 5
+pub const VIDEO: u32 = 6
+pub const GLOW: u32 = 7
+pub const GROUP: u32 = 8
+pub const END: u32 = 9
+pub const SHADE: u32 = 10
+
+/// One thing on the picture. Which numbers mean what depends on `kind`; `picture.blood` in the editor reads them.
+@repr(C)
+@derive(Copy)
+pub struct Shape {
+    pub kind: u32 = 0
+    /// Where its text or file name is in the clip's words.
+    pub at: u32 = 0
+    pub len: u32 = 0
+    pub flags: u32 = 0
+    pub x: f32 = 0.0
+    pub y: f32 = 0.0
+    pub w: f32 = 0.0
+    pub h: f32 = 0.0
+    pub round: f32 = 0.0
+    pub r: f32 = 1.0
+    pub g: f32 = 1.0
+    pub b: f32 = 1.0
+    pub a: f32 = 1.0
+    pub e: f32 = 0.0
+    pub f: f32 = 0.0
+    pub k: f32 = 0.0
+}
+
+/// Something people can change in the editor without touching the code.
+@repr(C)
+@derive(Copy)
+pub struct Control {
+    /// 0 a number, 1 a color, 2 words, 3 on or off.
+    pub kind: u32 = 0
+    pub at: u32 = 0
+    pub len: u32 = 0
+    /// For words: the length of what's in there, which comes right after the name.
+    pub more: u32 = 0
+    pub value: f32 = 0.0
+    pub from: f32 = 0.0
+    pub to: f32 = 0.0
+    pub pad: f32 = 0.0
+}
+
+/// What draws a clip.
+pub struct Pen {
+    /// Seconds since the clip began.
+    pub t: f32
+    /// How long the clip is, in seconds.
+    pub long: f32
+    pub w: f32
+    pub h: f32
+    pub shapes: Vec<Shape>
+    pub words: Vec<u8>
+    pub controls: Vec<Control>
+    /// What the editor's controls stand at: a name, a 0, the value, a 0, and so on.
+    pub given: Vec<u8>
+}
+
+// ── Colors ───────────────────────────────────────────────────────────────────────────────────
+
+@derive(Copy)
+pub struct Color { pub r: f32, pub g: f32, pub b: f32, pub a: f32 = 1.0 }
+
+pub const WHITE: Color = Color { r: 1.0, g: 1.0, b: 1.0 }
+pub const BLACK: Color = Color { r: 0.0, g: 0.0, b: 0.0 }
+
+/// `bl.rgb(0xff5a36)`
+pub fn rgb(hex: u32) -> Color {
+    Color {
+        r: ((hex >> 16) & 255u32).to_f32() / 255.0
+        g: ((hex >> 8) & 255u32).to_f32() / 255.0
+        b: (hex & 255u32).to_f32() / 255.0
+    }
+}
+
+/// `hue` goes around once from 0 to 1.
+pub fn hsl(hue: f32, much: f32, light: f32) -> Color {
+    let c = (1.0 - (2.0 * light - 1.0).abs()) * much
+    let h = (hue - std.f32.floor(hue)) * 6.0
+    let x = c * (1.0 - (h - 2.0 * std.f32.floor(h * 0.5) - 1.0).abs())
+    let m = light - c * 0.5
+    let (r, g, b) = if h < 1.0 { (c, x, 0.0) } else if h < 2.0 { (x, c, 0.0) } else if h < 3.0 { (0.0, c, x) }
+        else if h < 4.0 { (0.0, x, c) } else if h < 5.0 { (x, 0.0, c) } else { (c, 0.0, x) }
+    Color { r: r + m, g: g + m, b: b + m }
+}
+
+/// The same color, only as visible as `a` says: 0 not at all, 1 fully.
+pub fn Color.fade(c: Color, a: f32) -> Color { Color { a: c.a * clamp01(a), ..c } }
+
+pub fn Color.mix(c: Color, other: Color, u: f32) -> Color {
+    Color { r: mix(c.r, other.r, u), g: mix(c.g, other.g, u), b: mix(c.b, other.b, u), a: mix(c.a, other.a, u) }
+}
+
+// ── Time and numbers ─────────────────────────────────────────────────────────────────────────
+
+pub const TAU: f32 = 6.2831855
+
+pub fn clamp01(x: f32) -> f32 { if x < 0.0 { 0.0 } else if x > 1.0 { 1.0 } else { x } }
+pub fn mix(a: f32, b: f32, u: f32) -> f32 { a + (b - a) * u }
+/// Slow, fast, slow.
+pub fn ease(u: f32) -> f32 { let x = clamp01(u); x * x * (3.0 - 2.0 * x) }
+/// Fast at first, then gently to a stop. For things that arrive.
+pub fn out(u: f32) -> f32 { let x = 1.0 - clamp01(u); 1.0 - x * x * x }
+/// Slow at first, then faster. For things that leave.
+pub fn into(u: f32) -> f32 { let x = clamp01(u); x * x * x }
+/// Shoots a little past the end, and comes back.
+pub fn back(u: f32) -> f32 { let x = clamp01(u) - 1.0; 1.0 + 2.70158 * x * x * x + 1.70158 * x * x }
+pub fn sin(x: f32) -> f32 { std.f32.sin(x) }
+pub fn cos(x: f32) -> f32 { std.f32.cos(x) }
+/// A number from 0 to 1 that looks random, and is always the same for the same `n`.
+pub fn random(n: u32) -> f32 {
+    let x = (n ^ 0x9e3779b9u32).to_u64()
+    x = ((x ^ (x >> 15)) * 0x2c1b3c6d) & 0xffffffff
+    x = ((x ^ (x >> 12)) * 0x297a2d39) & 0xffffffff
+    x = x ^ (x >> 15)
+    (x & 0xffffff).to_f32() / 16777216.0
+}
+/// Wanders smoothly between 0 and 1 as `x` grows.
+pub fn wander(x: f32, seed: u32) -> f32 {
+    let i = std.f32.floor(x)
+    let n = (i + 65536.0).to_u32()
+    mix(random(n * 7919u32 + seed), random((n + 1u32) * 7919u32 + seed), ease(x - i))
+}
+
+/// 0 before `from`, 1 after `from + lasts`, and straight in between.
+pub fn Pen.ramp(p: Pen, from: f32, lasts: f32) -> f32 { clamp01((p.t - from) / lasts) }
+/// 1 until `lasts` seconds before the clip ends, then down to 0. For leaving.
+pub fn Pen.leave(p: Pen, lasts: f32) -> f32 { clamp01((p.long - p.t) / lasts) }
+
+// ── Drawing ──────────────────────────────────────────────────────────────────────────────────
+
+@derive(Copy)
+pub struct Box {
+    x: f32 = 0.0, y: f32 = 0.0, w: f32 = 100.0, h: f32 = 100.0
+    round: f32 = 0.0
+    color: Color = WHITE
+    /// Only the edge, this thick. 0 fills it.
+    edge: f32 = 0.0
+    /// How dark a shadow lies under it, from 0 to 1.
+    shadow: f32 = 0.0
+}
+pub fn Pen.box(mut p: Pen, b: Box) {
+    p.put(Shape { kind: BOX, x: b.x, y: b.y, w: b.w, h: b.h, round: b.round, e: b.edge, f: b.shadow }, b.color)
+}
+
+/// The whole picture in one color.
+pub fn Pen.fill(mut p: Pen, color: Color) { p.put(Shape { kind: BOX, w: p.w, h: p.h }, color) }
+
+@derive(Copy)
+pub struct Shade { x: f32 = 0.0, y: f32 = 0.0, w: f32 = 0.0, h: f32 = 0.0, top: Color = WHITE, bottom: Color = BLACK }
+/// A box that goes from one color at the top to another at the bottom. Without a size it fills the picture.
+pub fn Pen.shade(mut p: Pen, s: Shade) {
+    let w = if s.w > 0.0 { s.w } else { p.w }
+    let h = if s.h > 0.0 { s.h } else { p.h }
+    p.put(Shape { kind: SHADE, x: s.x, y: s.y, w: w, h: h, round: s.bottom.a, e: s.bottom.r, f: s.bottom.g, k: s.bottom.b }, s.top)
+}
+
+@derive(Copy)
+pub struct Circle { x: f32 = 0.0, y: f32 = 0.0, r: f32 = 50.0, color: Color = WHITE, edge: f32 = 0.0 }
+pub fn Pen.circle(mut p: Pen, c: Circle) {
+    p.put(Shape { kind: CIRCLE, x: c.x - c.r, y: c.y - c.r, w: c.r * 2.0, h: c.r * 2.0, round: c.r, e: c.edge }, c.color)
+}
+
+@derive(Copy)
+pub struct Glow { x: f32 = 0.0, y: f32 = 0.0, r: f32 = 300.0, color: Color = WHITE }
+/// Soft light, brightest in the middle.
+pub fn Pen.glow(mut p: Pen, g: Glow) { p.put(Shape { kind: GLOW, x: g.x, y: g.y, w: g.r }, g.color) }
+
+@derive(Copy)
+pub struct Line { x: f32 = 0.0, y: f32 = 0.0, to_x: f32 = 100.0, to_y: f32 = 100.0, wide: f32 = 4.0, color: Color = WHITE }
+pub fn Pen.line(mut p: Pen, l: Line) { p.put(Shape { kind: LINE, x: l.x, y: l.y, w: l.to_x, h: l.to_y, round: l.wide }, l.color) }
+
+/// Three corners, filled.
+pub fn Pen.triangle(mut p: Pen, x1: f32, y1: f32, x2: f32, y2: f32, x3: f32, y3: f32, color: Color) {
+    p.put(Shape { kind: TRIANGLE, x: x1, y: y1, w: x2, h: y2, e: x3, f: y3 }, color)
+}
+
+@derive(Copy)
+pub enum Align { Left, Center, Right }
+@derive(Copy)
+pub enum Weight { Regular, Medium, Bold, Mono }
+
+@derive(Copy)
+pub struct Text {
+    /// Its left edge, middle or right edge, as `align` says.
+    x: f32 = 0.0
+    /// The middle of the line.
+    y: f32 = 0.0
+    size: f32 = 80.0
+    color: Color = WHITE
+    align: Align = Align.Left
+    weight: Weight = Weight.Bold
+    /// Extra room between letters, in parts of the size. -0.03 suits big titles.
+    spacing: f32 = 0.0
+}
+pub fn Pen.text(mut p: Pen, words: str, t: Text) {
+    if words.len() == 0 { return }
+    let align: u32 = match t.align { .Left => 0, .Center => 1, .Right => 2 }
+    let weight: u32 = match t.weight { .Regular => 0, .Medium => 1, .Bold => 2, .Mono => 3 }
+    let (at, len) = p.say(words)
+    p.put(Shape { kind: TEXT, at: at, len: len, flags: align | (weight << 4), x: t.x, y: t.y, h: t.size, e: t.spacing }, t.color)
+}
+
+@derive(Copy)
+pub struct Picture { x: f32 = 0.0, y: f32 = 0.0, w: f32 = 0.0, h: f32 = 0.0, opacity: f32 = 1.0 }
+/// A picture from the project, such as `media/logo.png`. With only one of `w` and `h` it keeps its proportions,
+/// and with neither it fills the video.
+pub fn Pen.image(mut p: Pen, file: str, i: Picture) {
+    let (at, len) = p.say(file)
+    p.put(Shape { kind: IMAGE, at: at, len: len, x: i.x, y: i.y, w: i.w, h: i.h }, WHITE.fade(i.opacity))
+}
+/// The picture that a video shows `at` seconds after its start.
+pub fn Pen.video(mut p: Pen, file: str, at: f32, i: Picture) {
+    let (from, len) = p.say(file)
+    p.put(Shape { kind: VIDEO, at: from, len: len, x: i.x, y: i.y, w: i.w, h: i.h, e: at }, WHITE.fade(i.opacity))
+}
+
+@derive(Copy)
+pub struct Group {
+    /// Moves everything in it.
+    x: f32 = 0.0, y: f32 = 0.0
+    scale: f32 = 1.0
+    /// Degrees, clockwise.
+    turn: f32 = 0.0
+    opacity: f32 = 1.0
+    blur: f32 = 0.0
+    /// The point that it grows and turns around. The middle of the picture unless you say so.
+    around_x: f32 = -1.0, around_y: f32 = -1.0
+}
+/// Moves, turns, fades or blurs all that `inside` draws, as one thing. A group can't have another one in it.
+pub fn Pen.group(mut p: Pen, g: Group, inside: |mut Pen| -> ()) {
+    let ax = if g.around_x < 0.0 { p.w * 0.5 } else { g.around_x }
+    let ay = if g.around_y < 0.0 { p.h * 0.5 } else { g.around_y }
+    p.put(Shape { kind: GROUP, x: g.x, y: g.y, w: g.scale, h: g.turn, round: g.blur, e: ax, f: ay }, WHITE.fade(g.opacity))
+    inside(mut p)
+    p.put(Shape { kind: END }, WHITE)
+}
+
+// ── Controls ─────────────────────────────────────────────────────────────────────────────────
+
+/// A slider in the editor. Answers where it stands.
+pub fn Pen.number(mut p: Pen, name: str, start: f32, from: f32, to: f32) -> f32 {
+    let now = match p.find(name) { .Some((lo, hi)) => read_number(p.given[lo..hi]), .None => start }
+    let (at, len) = p.say(name)
+    p.controls.push(Control { at: at, len: len, value: now, from: from, to: to })
+    now
+}
+
+/// A box to tick in the editor.
+pub fn Pen.toggle(mut p: Pen, name: str, start: bool) -> bool {
+    let now = match p.find(name) { .Some((lo, hi)) => read_number(p.given[lo..hi]) > 0.5, .None => start }
+    let (at, len) = p.say(name)
+    p.controls.push(Control { kind: 3, at: at, len: len, value: if now { 1.0 } else { 0.0 }, to: 1.0 })
+    now
+}
+
+/// A color to pick in the editor: `p.color("Accent", 0xff5a36)`.
+pub fn Pen.color(mut p: Pen, name: str, start: u32) -> Color {
+    let now = match p.find(name) { .Some((lo, hi)) => read_number(p.given[lo..hi]).to_u32(), .None => start }
+    let (at, len) = p.say(name)
+    p.controls.push(Control { kind: 1, at: at, len: len, value: now.to_f32() })
+    rgb(now)
+}
+
+/// Words that people can type in the editor.
+pub fn Pen.words(mut p: Pen, name: str, start: str) -> str {
+    let now: str = match p.find(name) {
+        .Some((lo, hi)) => std.text.from_utf8_slice(p.given[lo..hi]) ?? start.clone()
+        .None => start.clone()
+    }
+    let (at, len) = p.say(name)
+    let (_, more) = p.say(now)
+    p.controls.push(Control { kind: 2, at: at, len: len, more: more })
+    now
+}
+
+// ── Inside ───────────────────────────────────────────────────────────────────────────────────
+
+/// The most shapes in one frame of a clip. What comes after them isn't drawn.
+pub const MOST: u64 = 4096
+
+priv fn Pen.put(mut p: Pen, s: Shape, c: Color) {
+    if p.shapes.len() < MOST { p.shapes.push(Shape { r: c.r, g: c.g, b: c.b, a: c.a, ..s }) }
+}
+
+priv fn Pen.say(mut p: Pen, text: str) -> (u32, u32) {
+    let at = p.words.len()
+    for i in 0..text.len() { p.words.push(text.byte(i)) }
+    (at.to_u32(), text.len().to_u32())
+}
+
+priv fn Pen.find(p: Pen, name: str) -> Option<(u64, u64)> {
+    let i: u64 = 0
+    let n = p.given.len()
+    while i < n {
+        let k = i
+        while k < n && p.given[k] != 0u8 { k += 1 }
+        let v = k + 1
+        let e = v
+        while e < n && p.given[e] != 0u8 { e += 1 }
+        if k - i == name.len() {
+            let same = true
+            for j in 0..name.len() { if name.byte(j) != p.given[i + j] { same = false } }
+            if same && v <= n { return .Some((v, e)) }
+        }
+        i = e + 1
+    }
+    .None
+}
+
+priv fn read_number(s: [u8]) -> f32 {
+    let whole: f64 = 0.0
+    let part: f64 = 0.0
+    let below = false
+    let neg = false
+    if s.len() > 0 && s[0] == '#' {
+        // A color, as in #ff4d2e.
+        let n: u32 = 0
+        for c in s {
+            if c >= '0' && c <= '9' { n = n * 16 + (c - '0').to_u32() }
+            else if c >= 'a' && c <= 'f' { n = n * 16 + (c - 'a').to_u32() + 10 }
+            else if c >= 'A' && c <= 'F' { n = n * 16 + (c - 'A').to_u32() + 10 }
+        }
+        return n.to_f32()
+    }
+    if s.len() > 0 && (s[0] == 't' || s[0] == 'y') { return 1.0 }
+    for c in s {
+        if c == '-' { neg = true }
+        else if c == '.' { below = true; part = 1.0 }
+        else if c >= '0' && c <= '9' {
+            whole = whole * 10.0 + (c - '0').to_f64()
+            part = part * 10.0
+        }
+    }
+    let x = if below { whole / part } else { whole }
+    (if neg { 0.0 - x } else { x }).to_f32()
+}
+
+/// How the editor calls a clip: `head` has the time, the length, the width and the height. `counts` gets how many
+/// shapes, bytes of words and controls there are.
+pub fn answer(p: Pen, mut shapes: [Shape], mut words: [u8], mut controls: [Control], mut counts: [u32]) {
+    let a = std.num.min<u64>(p.shapes.len(), shapes.len())
+    for i in 0..a { shapes[i] = p.shapes[i] }
+    let b = std.num.min<u64>(p.words.len(), words.len())
+    for i in 0..b { words[i] = p.words[i] }
+    let c = std.num.min<u64>(p.controls.len(), controls.len())
+    for i in 0..c { controls[i] = p.controls[i] }
+    counts[0] = a.to_u32()
+    counts[1] = b.to_u32()
+    counts[2] = c.to_u32()
+}
+
+pub fn pen(head: [f32], given: [u8]) -> Pen {
+    Pen { t: head[0], long: head[1], w: head[2], h: head[3], shapes: Vec.with_capacity(64), words: Vec.with_capacity(256), controls: [], given: given.to_vec() }
+}

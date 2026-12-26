@@ -1,0 +1,110 @@
+/// The effects that are built in: their names, what can be set about each, and where that begins and ends.
+/// The panel, the commands and the help all come from this list.
+namespace bloodline
+
+pub struct Knob { name: str, usual: f64, from: f64, to: f64, unit: str }
+
+@derive(Copy, Eq)
+pub enum For { Sound, Picture }
+
+pub struct EffectKind { kind: str, title: str, about: str, does: For, knobs: Vec<Knob> }
+
+pub fn effect_kinds() -> Vec<EffectKind> {
+    [
+        EffectKind { kind: "compressor", title: "Compressor", about: "makes loud and quiet parts more alike", does: .Sound, knobs: [
+            Knob { name: "threshold", usual: -22.0, from: -60.0, to: 0.0, unit: "dB" }, Knob { name: "ratio", usual: 3.0, from: 1.0, to: 20.0, unit: ":1" }
+            Knob { name: "attack", usual: 8.0, from: 0.1, to: 200.0, unit: "ms" }, Knob { name: "release", usual: 140.0, from: 10.0, to: 2000.0, unit: "ms" }
+            Knob { name: "makeup", usual: 6.0, from: 0.0, to: 30.0, unit: "dB" }
+        ] }
+        EffectKind { kind: "eq", title: "Equalizer", about: "raises or lowers the lows, the mids and the highs", does: .Sound, knobs: [
+            Knob { name: "low", usual: 0.0, from: -24.0, to: 24.0, unit: "dB" }, Knob { name: "mid", usual: 0.0, from: -24.0, to: 24.0, unit: "dB" }
+            Knob { name: "high", usual: 0.0, from: -24.0, to: 24.0, unit: "dB" }, Knob { name: "low_hz", usual: 120.0, from: 20.0, to: 1000.0, unit: "Hz" }
+            Knob { name: "mid_hz", usual: 1500.0, from: 100.0, to: 10000.0, unit: "Hz" }, Knob { name: "high_hz", usual: 7000.0, from: 1000.0, to: 20000.0, unit: "Hz" }
+        ] }
+        EffectKind { kind: "gate", title: "Noise gate", about: "turns down what's quieter than the voice", does: .Sound, knobs: [
+            Knob { name: "threshold", usual: -45.0, from: -90.0, to: 0.0, unit: "dB" }, Knob { name: "down", usual: 24.0, from: 0.0, to: 90.0, unit: "dB" }
+            Knob { name: "release", usual: 180.0, from: 10.0, to: 2000.0, unit: "ms" }
+        ] }
+        EffectKind { kind: "deesser", title: "De-esser", about: "softens a sharp s", does: .Sound, knobs: [
+            Knob { name: "threshold", usual: -32.0, from: -60.0, to: 0.0, unit: "dB" }, Knob { name: "hz", usual: 6000.0, from: 2000.0, to: 12000.0, unit: "Hz" }
+        ] }
+        EffectKind { kind: "highpass", title: "Low cut", about: "takes away rumble below a pitch", does: .Sound, knobs: [Knob { name: "hz", usual: 80.0, from: 10.0, to: 8000.0, unit: "Hz" }] }
+        EffectKind { kind: "lowpass", title: "High cut", about: "takes away everything above a pitch", does: .Sound, knobs: [Knob { name: "hz", usual: 9000.0, from: 100.0, to: 20000.0, unit: "Hz" }] }
+        EffectKind { kind: "reverb", title: "Reverb", about: "puts it in a room", does: .Sound, knobs: [
+            Knob { name: "amount", usual: 0.25, from: 0.0, to: 1.0, unit: "" }, Knob { name: "seconds", usual: 1.6, from: 0.1, to: 10.0, unit: "s" }
+        ] }
+        EffectKind { kind: "delay", title: "Echo", about: "repeats it, left and right", does: .Sound, knobs: [
+            Knob { name: "amount", usual: 0.3, from: 0.0, to: 1.0, unit: "" }, Knob { name: "ms", usual: 320.0, from: 20.0, to: 1500.0, unit: "ms" }
+            Knob { name: "feedback", usual: 0.35, from: 0.0, to: 0.9, unit: "" }
+        ] }
+        EffectKind { kind: "chorus", title: "Chorus", about: "makes one voice sound like a few", does: .Sound, knobs: [Knob { name: "amount", usual: 0.5, from: 0.0, to: 1.0, unit: "" }] }
+        EffectKind { kind: "saturate", title: "Warmth", about: "soft distortion, like tape", does: .Sound, knobs: [Knob { name: "drive", usual: 0.4, from: 0.0, to: 1.0, unit: "" }] }
+        EffectKind { kind: "pitch", title: "Pitch", about: "higher or lower, just as long", does: .Sound, knobs: [Knob { name: "semitones", usual: -3.0, from: -24.0, to: 24.0, unit: "st" }] }
+        EffectKind { kind: "loudness", title: "Loudness", about: "brings it to an even loudness overall", does: .Sound, knobs: [Knob { name: "lufs", usual: -16.0, from: -40.0, to: -6.0, unit: "LUFS" }] }
+        EffectKind { kind: "duck", title: "Ducking", about: "goes quiet while there's sound on tracks further to the front", does: .Sound, knobs: [
+            Knob { name: "down", usual: 12.0, from: 0.0, to: 60.0, unit: "dB" }, Knob { name: "threshold", usual: -40.0, from: -80.0, to: 0.0, unit: "dB" }
+            Knob { name: "release", usual: 450.0, from: 20.0, to: 3000.0, unit: "ms" }
+        ] }
+        EffectKind { kind: "limiter", title: "Limiter", about: "never lets it get louder than this", does: .Sound, knobs: [Knob { name: "ceiling", usual: -1.0, from: -20.0, to: 0.0, unit: "dB" }] }
+
+        EffectKind { kind: "color", title: "Color", about: "brightness, contrast, saturation and warmth", does: .Picture, knobs: [
+            Knob { name: "brightness", usual: 0.0, from: -3.0, to: 3.0, unit: "" }, Knob { name: "contrast", usual: 0.0, from: -1.0, to: 1.0, unit: "" }
+            Knob { name: "saturation", usual: 1.0, from: 0.0, to: 3.0, unit: "" }, Knob { name: "warmth", usual: 0.0, from: -1.0, to: 1.0, unit: "" }
+        ] }
+        EffectKind { kind: "blur", title: "Blur", about: "out of focus", does: .Picture, knobs: [Knob { name: "radius", usual: 12.0, from: 0.0, to: 200.0, unit: "px" }] }
+        EffectKind { kind: "glow", title: "Glow", about: "bright parts shine", does: .Picture, knobs: [
+            Knob { name: "amount", usual: 1.5, from: 0.0, to: 10.0, unit: "" }, Knob { name: "radius", usual: 60.0, from: 1.0, to: 400.0, unit: "px" }
+            Knob { name: "threshold", usual: 0.5, from: 0.0, to: 1.0, unit: "" }
+        ] }
+        EffectKind { kind: "shadow", title: "Shadow", about: "a soft shadow under it", does: .Picture, knobs: [
+            Knob { name: "amount", usual: 0.6, from: 0.0, to: 1.0, unit: "" }, Knob { name: "radius", usual: 30.0, from: 0.0, to: 250.0, unit: "px" }
+            Knob { name: "down", usual: 14.0, from: -200.0, to: 200.0, unit: "px" }
+        ] }
+        EffectKind { kind: "grain", title: "Film grain", about: "fine noise, like on film", does: .Picture, knobs: [Knob { name: "amount", usual: 3.0, from: 0.0, to: 20.0, unit: "" }] }
+        EffectKind { kind: "greenscreen", title: "Green screen", about: "makes the green see-through", does: .Picture, knobs: [
+            Knob { name: "tolerance", usual: 0.12, from: 0.0, to: 1.0, unit: "" }, Knob { name: "soft", usual: 0.15, from: 0.0, to: 1.0, unit: "" }
+        ] }
+    ]
+}
+
+pub fn effect_kind(kind: str) -> Option<EffectKind> {
+    for k in move effect_kinds() { if k.kind == kind { return .Some(move k) } }
+    .None
+}
+
+/// Where a knob stands. `filled` has seen to it that all of them do.
+pub fn Effect.at(e: Effect, name: str) -> f64 { e.set.lookup(name) ?? 0.0 }
+
+/// The effect with a place for every knob: the usual one, unless something was set.
+pub fn filled(e: Effect) -> Effect {
+    let f = Effect { kind: e.kind.clone(), on: e.on }
+    if effect_kind(e.kind) is .Some(k) { for n in k.knobs { f.set.insert(n.name.clone(), e.set.lookup(n.name) ?? n.usual) } }
+    f
+}
+
+pub fn Effect.is_sound(e: Effect) -> bool {
+    for k in ["color", "blur", "glow", "shadow", "grain", "greenscreen"] { if e.kind == k { return false } }
+    true
+}
+
+pub fn Effect.check(e: Effect) fails { Oops } {
+    let .Some(k) = effect_kind(e.kind) else {
+        let all: str = ""
+        for x in effect_kinds() { all.push(if all.len() > 0 { ", " } else { "" }); all.push(x.kind) }
+        fail oops("There's no effect called ${e.kind}. There are $all.")
+    }
+    for name in e.set.keys_view() {
+        let known = false
+        let all: str = ""
+        for n in k.knobs {
+            all.push(if all.len() > 0 { ", " } else { "" })
+            all.push(n.name)
+            if n.name == name {
+                known = true
+                let x = e.set.lookup(name) ?? 0.0
+                if !(x >= n.from && x <= n.to) { fail oops("$name of ${e.kind} goes from ${short(n.from)} to ${short(n.to)}, not ${short(x)}.") }
+            }
+        }
+        if !known { fail oops("${e.kind} has no $name. It has $all.") }
+    }
+}

@@ -1,0 +1,358 @@
+/// Everything that can be heard: each clip through its effects, then its track, then all of them together. It's
+/// mixed in small blocks, and the same code does it for the loudspeakers and for the finished file.
+namespace bloodline
+
+pub const RATE: f64 = 48000.0
+/// Frames in one block.
+pub const BLOCK: u64 = 512
+
+/// A second-order filter, after Robert Bristow-Johnson's cookbook.
+@derive(Copy)
+priv struct Filter { b0: f64 = 1.0, b1: f64 = 0.0, b2: f64 = 0.0, a1: f64 = 0.0, a2: f64 = 0.0, l1: f64 = 0.0, l2: f64 = 0.0, r1: f64 = 0.0, r2: f64 = 0.0 }
+
+@derive(Copy)
+priv enum Bend { LowCut, HighCut, LowShelf, HighShelf, Bell }
+
+priv fn Filter.tune(mut f: Filter, bend: Bend, hz: f64, q: f64, db: f64) {
+    let w = 6.283185307179586 * std.num.clamp<f64>(hz, 10.0, RATE * 0.49) / RATE
+    let c = std.f64.cos(w)
+    let al = std.f64.sin(w) / (2.0 * q)
+    let a = std.f64.pow(10.0, db / 40.0)
+    let s = 2.0 * std.f64.sqrt(a) * al
+    let (b0, b1, b2, a0, a1, a2) = match bend {
+        .LowCut => ((1.0 + c) * 0.5, 0.0 - (1.0 + c), (1.0 + c) * 0.5, 1.0 + al, -2.0 * c, 1.0 - al)
+        .HighCut => ((1.0 - c) * 0.5, 1.0 - c, (1.0 - c) * 0.5, 1.0 + al, -2.0 * c, 1.0 - al)
+        .Bell => (1.0 + al * a, -2.0 * c, 1.0 - al * a, 1.0 + al / a, -2.0 * c, 1.0 - al / a)
+        .LowShelf => (
+            a * ((a + 1.0) - (a - 1.0) * c + s), 2.0 * a * ((a - 1.0) - (a + 1.0) * c), a * ((a + 1.0) - (a - 1.0) * c - s)
+            (a + 1.0) + (a - 1.0) * c + s, -2.0 * ((a - 1.0) + (a + 1.0) * c), (a + 1.0) + (a - 1.0) * c - s
+        )
+        .HighShelf => (
+            a * ((a + 1.0) + (a - 1.0) * c + s), -2.0 * a * ((a - 1.0) + (a + 1.0) * c), a * ((a + 1.0) + (a - 1.0) * c - s)
+            (a + 1.0) - (a - 1.0) * c + s, 2.0 * ((a - 1.0) - (a + 1.0) * c), (a + 1.0) - (a - 1.0) * c - s
+        )
+    }
+    f.b0 = b0 / a0; f.b1 = b1 / a0; f.b2 = b2 / a0; f.a1 = a1 / a0; f.a2 = a2 / a0
+}
+
+@inline
+priv fn Filter.step(mut f: Filter, l: f64, r: f64) -> (f64, f64) {
+    let x = f.b0 * l + f.l1
+    f.l1 = f.b1 * l - f.a1 * x + f.l2
+    f.l2 = f.b2 * l - f.a2 * x
+    let y = f.b0 * r + f.r1
+    f.r1 = f.b1 * r - f.a1 * y + f.r2
+    f.r2 = f.b2 * r - f.a2 * y
+    (x, y)
+}
+
+/// One effect at work. It remembers what it needs from one block to the next.
+priv struct Unit {
+    kind: str
+    one: Filter = Filter {}
+    two: Filter = Filter {}
+    three: Filter = Filter {}
+    /// How much it turns down right now, in decibels, or how loud it hears the sound.
+    env: f64 = 0.0
+    hold: Vec<f32> = []
+    at: u64 = 0
+    room: Vec<audio.HouseholderFdnReverb> = []
+    echo: Vec<audio.PingPongDelay> = []
+    many: Vec<audio.EnsembleChorus> = []
+    tape: Vec<audio.TapeSaturator> = []
+}
+
+/// The effects of one clip, one track or the whole video, in order.
+pub struct Rack { units: Vec<Unit> = [] }
+
+priv fn db(x: f64) -> f64 { if x > 0.000001 { 20.0 * std.f64.log10(x) } else { -120.0 } }
+pub fn from_db(d: f64) -> f64 { std.f64.pow(10.0, d / 20.0) }
+/// How far something gets in one frame that needs `ms` for most of the way.
+priv fn pace(ms: f64) -> f64 { 1.0 - std.f64.exp(-1.0 / (ms * 0.001 * RATE)) }
+
+pub fn Rack.fit(mut k: Rack, effects: [Effect]) {
+    let n: u64 = 0
+    let same = true
+    for e in effects { if e.on && e.is_sound() { if n >= k.units.len() || k.units[n].kind != e.kind { same = false }; n += 1 } }
+    if same && n == k.units.len() { return }
+    k.units.clear()
+    for e in effects {
+        if !e.on || !e.is_sound() { continue }
+        let u = Unit { kind: e.kind.clone() }
+        if e.kind == "reverb" { u.room.push(audio.HouseholderFdnReverb.new(e.at("seconds").to_f32(), 18.0, 0.35)) }
+        if e.kind == "delay" { u.echo.push(audio.PingPongDelay.new(e.at("ms").to_f32(), e.at("feedback").to_f32())) }
+        if e.kind == "chorus" { u.many.push(audio.EnsembleChorus.new(.JunoII, 0.5)) }
+        if e.kind == "saturate" { u.tape.push(audio.TapeSaturator.new()) }
+        if e.kind == "limiter" { u.hold = Vec.filled<f32>(480, 0.0) }
+        k.units.push(move u)
+    }
+}
+
+/// Sends a block through. `key` is what `duck` listens to.
+pub fn Rack.run(mut k: Rack, effects: [Effect], mut b: Vec<f32>, key: Vec<f32>, frames: u64) {
+    let i: u64 = 0
+    for e in effects {
+        if !e.on || !e.is_sound() { continue }
+        if i >= k.units.len() { return }
+        k.units[i].run(e, mut b, key, frames)
+        i += 1
+    }
+}
+
+priv fn Unit.run(mut u: Unit, e: Effect, mut b: Vec<f32>, key: Vec<f32>, frames: u64) {
+    if e.kind == "compressor" {
+        let (over, ratio) = (e.at("threshold"), e.at("ratio"))
+        let (fast, slow) = (pace(e.at("attack")), pace(e.at("release")))
+        let up = from_db(e.at("makeup"))
+        for i in 0..frames {
+            let (l, r) = (b[i * 2].to_f64(), b[i * 2 + 1].to_f64())
+            let loud = db(std.num.max<f64>(l.abs(), r.abs()))
+            // A soft knee of 6 dB, so that it doesn't start with a jerk.
+            let x = loud - over
+            let down = if x <= -3.0 { 0.0 } else if x >= 3.0 { x * (1.0 - 1.0 / ratio) } else { (x + 3.0) * (x + 3.0) / 12.0 * (1.0 - 1.0 / ratio) }
+            u.env += (down - u.env) * (if down > u.env { fast } else { slow })
+            let g = (from_db(0.0 - u.env) * up).to_f32()
+            b[i * 2] = b[i * 2] * g; b[i * 2 + 1] = b[i * 2 + 1] * g
+        }
+    } else if e.kind == "gate" || e.kind == "duck" {
+        let duck = e.kind == "duck"
+        let (over, most) = (e.at("threshold"), e.at("down"))
+        let (fast, slow) = (pace(if duck { 25.0 } else { 2.0 }), pace(e.at("release")))
+        for i in 0..frames {
+            let near = if duck { std.num.max<f32>(key[i * 2].abs(), key[i * 2 + 1].abs()) } else { std.num.max<f32>(b[i * 2].abs(), b[i * 2 + 1].abs()) }
+            // `hold` is how loud it was lately, so that a gap between two waves doesn't count as silence.
+            u.one.l1 = std.num.max<f64>(near.to_f64(), u.one.l1 * 0.9995)
+            let on = db(u.one.l1) > over
+            let down = if on == duck { most } else { 0.0 }
+            u.env += (down - u.env) * (if (down > u.env) == duck { fast } else { slow })
+            let g = from_db(0.0 - u.env).to_f32()
+            b[i * 2] = b[i * 2] * g; b[i * 2 + 1] = b[i * 2 + 1] * g
+        }
+    } else if e.kind == "deesser" {
+        let over = e.at("threshold")
+        u.one.tune(.LowCut, e.at("hz"), 0.707, 0.0)
+        let (fast, slow) = (pace(1.0), pace(60.0))
+        for i in 0..frames {
+            let (l, r) = (b[i * 2].to_f64(), b[i * 2 + 1].to_f64())
+            let (hl, hr) = u.one.step(l, r)
+            let x = db(std.num.max<f64>(hl.abs(), hr.abs())) - over
+            let down = if x > 0.0 { std.num.min<f64>(x * 0.75, 18.0) } else { 0.0 }
+            u.env += (down - u.env) * (if down > u.env { fast } else { slow })
+            let less = 1.0 - from_db(0.0 - u.env)
+            b[i * 2] = (l - hl * less).to_f32(); b[i * 2 + 1] = (r - hr * less).to_f32()
+        }
+    } else if e.kind == "eq" {
+        u.one.tune(.LowShelf, e.at("low_hz"), 0.707, e.at("low"))
+        u.two.tune(.Bell, e.at("mid_hz"), 0.8, e.at("mid"))
+        u.three.tune(.HighShelf, e.at("high_hz"), 0.707, e.at("high"))
+        for i in 0..frames {
+            let (a, c) = u.one.step(b[i * 2].to_f64(), b[i * 2 + 1].to_f64())
+            let (d, f) = u.two.step(a, c)
+            let (g, h) = u.three.step(d, f)
+            b[i * 2] = g.to_f32(); b[i * 2 + 1] = h.to_f32()
+        }
+    } else if e.kind == "highpass" || e.kind == "lowpass" {
+        let bend: Bend = if e.kind == "highpass" { .LowCut } else { .HighCut }
+        // Two in a row are 24 dB for each octave, and these qualities make them one smooth curve.
+        u.one.tune(bend, e.at("hz"), 0.5412, 0.0)
+        u.two.tune(bend, e.at("hz"), 1.3066, 0.0)
+        for i in 0..frames {
+            let (a, c) = u.one.step(b[i * 2].to_f64(), b[i * 2 + 1].to_f64())
+            let (d, f) = u.two.step(a, c)
+            b[i * 2] = d.to_f32(); b[i * 2 + 1] = f.to_f32()
+        }
+    } else if e.kind == "reverb" {
+        let wet = e.at("amount").to_f32()
+        u.room[0].set_params(e.at("seconds").to_f32(), 18.0, 0.35)
+        for i in 0..frames {
+            let (l, r) = u.room[0].step(b[i * 2], b[i * 2 + 1], false)
+            b[i * 2] = b[i * 2] * (1.0 - wet * 0.5) + l * wet; b[i * 2 + 1] = b[i * 2 + 1] * (1.0 - wet * 0.5) + r * wet
+        }
+    } else if e.kind == "delay" {
+        let wet = e.at("amount").to_f32()
+        u.echo[0].set_params(e.at("ms").to_f32(), e.at("feedback").to_f32())
+        for i in 0..frames {
+            let (l, r) = u.echo[0].step(b[i * 2], b[i * 2 + 1])
+            b[i * 2] = b[i * 2] + l * wet; b[i * 2 + 1] = b[i * 2 + 1] + r * wet
+        }
+    } else if e.kind == "chorus" {
+        u.many[0].set_params(0.7, 0.5, e.at("amount").to_f32())
+        for i in 0..frames { let (l, r) = u.many[0].step(b[i * 2], b[i * 2 + 1]); b[i * 2] = l; b[i * 2 + 1] = r }
+    } else if e.kind == "saturate" {
+        let drive = e.at("drive").to_f32()
+        for i in 0..frames { let (l, r) = u.tape[0].step(b[i * 2], b[i * 2 + 1], drive, drive * 0.6); b[i * 2] = l; b[i * 2 + 1] = r }
+    } else if e.kind == "limiter" {
+        // It hears 5 ms ahead, so it's already down when the peak comes.
+        let top = from_db(e.at("ceiling"))
+        let slow = pace(80.0)
+        for i in 0..frames {
+            let k = u.at * 2
+            let (l, r) = (u.hold[k], u.hold[k + 1])
+            u.hold[k] = b[i * 2]; u.hold[k + 1] = b[i * 2 + 1]
+            u.at = (u.at + 1) % 240
+            let peak = std.num.max<f32>(b[i * 2].abs(), b[i * 2 + 1].abs()).to_f64()
+            let down = if peak > top { db(peak / top) } else { 0.0 }
+            // `two.l1` is how far down it has to be, and it stays there until that peak is through.
+            if down >= u.two.l1 { u.two.l1 = down; u.two.l2 = 240.0 }
+            else if u.two.l2 > 0.0 { u.two.l2 -= 1.0 }
+            else { u.two.l1 += (down - u.two.l1) * slow }
+            u.env += (u.two.l1 - u.env) * 0.02
+            let g = from_db(0.0 - u.env).to_f32()
+            let t = top.to_f32()
+            b[i * 2] = std.num.clamp<f32>(l * g, 0.0 - t, t); b[i * 2 + 1] = std.num.clamp<f32>(r * g, 0.0 - t, t)
+        }
+    }
+}
+
+/// What can't be done block by block: a clip in another pitch, and how loud it is as a whole.
+priv struct Prepared { id: str, src: str, from: f64, span: f64, pitch: f64, samples: Vec<f32> = [], first: u64 = 0, lufs: f64 = -120.0, measured: bool = false }
+
+pub struct Mixer {
+    /// The next frame to mix.
+    at: u64 = 0
+    clips: Map<str, Rack> = Map.new<str, Rack>()
+    tracks: Map<str, Rack> = Map.new<str, Rack>()
+    all: Rack = Rack {}
+    prepared: Vec<Prepared> = []
+    /// Buffers that are used again and again.
+    clip: Vec<f32> = []
+    track: Vec<f32> = []
+    front: Vec<f32> = []
+    none: Vec<f32> = []
+    /// How loud each track is right now, for the window.
+    levels: Map<str, f32> = Map.new<str, f32>()
+}
+
+priv const TAIL: f64 = 4.0
+
+priv fn knob(effects: Vec<Effect>, kind: str, name: str) -> Option<f64> {
+    for e in effects { if e.on && e.kind == kind { return .Some(e.at(name)) } }
+    .None
+}
+
+/// Playback goes on from here. Effects start fresh, and hear a little of what came before.
+pub fn Mixer.seek(mut m: Mixer, p: Project, l: Library, frame: u64) {
+    m.clips.clear(); m.tracks.clear(); m.all = Rack {}
+    let early = std.num.min<u64>(frame, 24 * BLOCK)
+    m.at = frame - early
+    let spare: Vec<f32> = Vec.filled<f32>(BLOCK * 2, 0.0)
+    while m.at < frame { m.block(p, l, mut spare) }
+    m.at = frame
+}
+
+/// Mixes the next block into `out`, which has room for `BLOCK` frames, left and right in turn.
+pub fn Mixer.block(mut m: Mixer, p: Project, l: Library, mut out: Vec<f32>) {
+    if m.clip.len() == 0 {
+        m.clip = Vec.filled<f32>(BLOCK * 2, 0.0); m.track = Vec.filled<f32>(BLOCK * 2, 0.0)
+        m.front = Vec.filled<f32>(BLOCK * 2, 0.0); m.none = Vec.filled<f32>(BLOCK * 2, 0.0)
+    }
+    for i in 0..BLOCK * 2 { out[i] = 0.0; m.front[i] = 0.0 }
+    let t0 = m.at.to_f64() / RATE
+    let t1 = (m.at + BLOCK).to_f64() / RATE
+    for t in p.tracks {
+        for i in 0..BLOCK * 2 { m.track[i] = 0.0 }
+        let any = false
+        for c in p.clips {
+            if c.track != t.id || c.muted || c.start >= t1 { continue }
+            let rings = c.start + c.length + (if knob(c.effects, "reverb", "amount").is_some() || knob(c.effects, "delay", "amount").is_some() { TAIL } else { 0.0 })
+            if rings <= t0 { continue }
+            let .Some(f) = l.get(c.src) else { continue }
+            if l.files[f].sound != .Here { continue }
+            m.read(c, l.files[f], t0)
+            any = true
+            let rack = m.clips.remove(c.id) ?? Rack {}
+            rack.fit(c.effects)
+            rack.run(c.effects, mut m.clip, m.none, BLOCK)
+            m.clips.insert(c.id.clone(), move rack)
+            for i in 0..BLOCK * 2 { m.track[i] = m.track[i] + m.clip[i] }
+        }
+        let rack = m.tracks.remove(t.id) ?? Rack {}
+        rack.fit(t.effects)
+        if any || rack.units.len() > 0 { rack.run(t.effects, mut m.track, m.front, BLOCK) }
+        m.tracks.insert(t.id.clone(), move rack)
+        let g: f32 = if t.muted { 0.0 } else { from_db(t.volume).to_f32() }
+        let peak: f32 = 0.0
+        for i in 0..BLOCK * 2 {
+            let x = m.track[i] * g
+            out[i] = out[i] + x
+            m.front[i] = m.front[i] + x
+            if x.abs() > peak { peak = x.abs() }
+        }
+        m.levels.insert(t.id.clone(), std.num.max<f32>(peak, (m.levels.lookup(t.id) ?? 0.0) * 0.86))
+    }
+    m.all.fit(p.effects)
+    m.all.run(p.effects, mut out, m.none, BLOCK)
+    for i in 0..BLOCK * 2 { out[i] = std.num.clamp<f32>(if std.f32.is_finite(out[i]) { out[i] } else { 0.0 }, -1.0, 1.0) }
+    m.at += BLOCK
+}
+
+/// Puts a clip's own sound into `m.clip`, with its volume and its fades.
+priv fn Mixer.read(mut m: Mixer, c: Clip, f: File, t0: f64) {
+    let pitch = knob(c.effects, "pitch", "semitones") ?? 0.0
+    let lufs = knob(c.effects, "loudness", "lufs")
+    let which: Option<u64> = .None
+    if pitch != 0.0 || lufs.is_some() { which = .Some(m.prepare(c, f, pitch, lufs.is_some())) }
+    let level = from_db(c.volume)
+    if which is .Some(k) { if lufs is .Some(to) { if m.prepared[k].lufs > -70.0 { level = level * from_db(std.num.clamp<f64>(to - m.prepared[k].lufs, -40.0, 40.0)) } } }
+    let shifted = pitch != 0.0
+    let frames = if shifted { m.prepared[which ?? 0].samples.len() / 2 } else { f.samples.len() / 2 }
+    let first = if shifted { m.prepared[which ?? 0].first } else { 0 }
+    for i in 0..BLOCK {
+        let t = t0 + i.to_f64() / RATE - c.start
+        if t < 0.0 || t >= c.length { m.clip[i * 2] = 0.0; m.clip[i * 2 + 1] = 0.0; continue }
+        let at = (c.from + t * c.speed) * RATE - first.to_f64()
+        if at < 0.0 { m.clip[i * 2] = 0.0; m.clip[i * 2 + 1] = 0.0; continue }
+        let k = at.to_u64()
+        if k + 1 >= frames { m.clip[i * 2] = 0.0; m.clip[i * 2 + 1] = 0.0; continue }
+        let u = (at - k.to_f64()).to_f32()
+        let (l, r) = if shifted {
+            let s = m.prepared[which ?? 0].samples
+            (s[k * 2] + (s[k * 2 + 2] - s[k * 2]) * u, s[k * 2 + 1] + (s[k * 2 + 3] - s[k * 2 + 1]) * u)
+        } else { (f.samples[k * 2] + (f.samples[k * 2 + 2] - f.samples[k * 2]) * u, f.samples[k * 2 + 1] + (f.samples[k * 2 + 3] - f.samples[k * 2 + 1]) * u) }
+        // Three milliseconds at each end keep a cut from clicking.
+        let g = level * std.num.min<f64>(1.0, std.num.min<f64>(t, c.length - t) / 0.003) * fade(c, t)
+        m.clip[i * 2] = l * g.to_f32(); m.clip[i * 2 + 1] = r * g.to_f32()
+    }
+}
+
+/// How visible and how loud a clip is, `t` seconds after its start.
+pub fn fade(c: Clip, t: f64) -> f64 {
+    let g: f64 = 1.0
+    if c.fade_in > 0.0 && t < c.fade_in { g = g * t / c.fade_in }
+    if c.fade_out > 0.0 && c.length - t < c.fade_out { g = g * std.num.max<f64>(c.length - t, 0.0) / c.fade_out }
+    g
+}
+
+priv fn Mixer.prepare(mut m: Mixer, c: Clip, f: File, pitch: f64, measure: bool) -> u64 {
+    let span = c.length * c.speed
+    for i in 0..m.prepared.len() {
+        let q = m.prepared[i]
+        if q.id == c.id {
+            if q.src == c.src && q.from == c.from && q.span == span && q.pitch == pitch && (q.measured || !measure) { return i }
+            try { let _ = m.prepared.remove(i)? } catch { _ => () }
+            break
+        }
+    }
+    let total = f.samples.len() / 2
+    let first = std.num.min<u64>((c.from * RATE).to_u64(), total)
+    let last = std.num.min<u64>(((c.from + span) * RATE).to_u64() + 2, total)
+    let q = Prepared { id: c.id.clone(), src: c.src.clone(), from: c.from, span, pitch, first, measured: measure }
+    if last > first {
+        if pitch != 0.0 {
+            let n = last - first
+            let l: Vec<f32> = Vec.with_capacity(n)
+            let r: Vec<f32> = Vec.with_capacity(n)
+            for i in first..last { l.push(f.samples[i * 2]); r.push(f.samples[i * 2 + 1]) }
+            let a = audio.phase_vocoder_pitch_shift(l, pitch.to_f32())
+            let b = audio.phase_vocoder_pitch_shift(r, pitch.to_f32())
+            q.samples = Vec.filled<f32>(n * 2, 0.0)
+            for i in 0..std.num.min<u64>(n, a.len()) { q.samples[i * 2] = a[i]; q.samples[i * 2 + 1] = b[i] }
+        }
+        if measure { q.lufs = audio.measure_lufs(f.samples[first * 2..last * 2], 48000u32).integrated_lufs.to_f64() }
+    }
+    m.prepared.push(move q)
+    m.prepared.len() - 1
+}
+
+/// The first of a clip's effects that needs all of it before it can be heard, being made for the first time, may take a moment.
+pub fn Mixer.forget(mut m: Mixer) { m.prepared.clear() }
