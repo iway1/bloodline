@@ -48,7 +48,7 @@ priv fn Ui.watch(mut u: Ui) needs { std.sys.Fs, Mac } {
     if now == u.stamp || now == 0i64 { return }
     u.stamp = now
     let .Some(text) = read_text(path) else { return }
-    if text == u.text { return }
+    if text == u.text { u.broken = ""; return }
     let why: Option<str> = try {
         let p = read_project(text)?
         u.e.commit(move p, "", u.now)?
@@ -130,6 +130,7 @@ pub fn edit(home: Home, quiet: bool, hidden: bool) needs { std.sys.Fs, std.sys.C
                     if !sh.screenshot(to) { fail oops("The window can't be written to $to.") }
                     "0$to"
                 }
+                else if verb == "save" { if u.broken.len() > 0 { fail oops("project.json: ${u.broken}") }; if u.e.rev != u.saved { u.save()? }; "0" }
                 else if verb == "close" { scene.quit = true; "0Closed." }
                 else if verb == "poke" { poke(mut scene, mut u, w)?; "0" }
                 else {
@@ -252,6 +253,8 @@ pub fn edit(home: Home, quiet: bool, hidden: bool) needs { std.sys.Fs, std.sys.C
         }
         if !u.playing && going { going = false; Mac.sound_end(); u.at = u.e.p.frame_at(u.at) }
 
+        if u.fits && !u.e.holding && u.x_of(u.e.p.long()) > u.lanes_w().to_f64() { u.act(.Fit); news = true }
+
         // The picture.
         let n = (u.at * u.e.p.fps.to_f64() + 0.001).to_i64()
         if n != drawn || u.e.rev != drawn_rev {
@@ -340,6 +343,10 @@ priv fn poke(mut scene: ui.Scene<Msg>, mut u: Ui, w: Words) fails { Oops } {
 
 /// Renders the whole video with its sound into a file.
 pub fn export(home: Home, w: Words) -> str needs { std.sys.Fs, std.sys.Clock, std.sys.Env, std.sys.Process, Mac, ui.WindowHost, bloodshot.Host } fails { Oops, bloodshot.Error } {
+    // An open editor writes a change down a moment after it was made. The movie shouldn't miss that moment.
+    let answer: Vec<u8> = Vec.filled<u8>(4096, 0u8)
+    let said_n = Mac.send(home.door, "save", mut answer)
+    if said_n > 1i64 && answer[0] == '1' { fail oops(std.text.from_utf8_slice(answer[1..said_n.to_u64()]) ?? "") }
     let u = load(home, std.sys.Clock.now())?
     let long = u.e.p.long()
     if long <= 0.0 { fail oops("There's nothing on the timeline yet.") }

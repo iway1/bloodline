@@ -1,0 +1,348 @@
+#!/usr/bin/env python3
+"""Tests of the real editor: each one makes a project, opens it in a hidden and silent window, and does to it what
+people and agents do. They need a Mac, ffmpeg, and a finished ./build.
+
+    tests/editor.py            all of them
+    tests/editor.py drag undo  only those with that in their name
+"""
+import concurrent.futures, json, math, os, shutil, struct, subprocess, sys, tempfile, time, traceback, wave
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+BLOODLINE = os.path.join(ROOT, "target", "bloodline")
+SCRIPT = """namespace title
+pub fn draw(mut p: bl.Pen) {
+    let color = p.color("Color", 0xff0000)
+    let wide = p.number("Wide", 1.0, 0.0, 1.0)
+    p.box(x: 0.0, y: 0.0, w: p.w * wide, h: p.h, color: color)
+}
+"""
+
+
+class Editor:
+    """A project of its own, and an editor that has it open."""
+
+    def __init__(self, name, opened=True, size=(640, 360)):
+        self.dir = os.path.realpath(tempfile.mkdtemp(prefix=f"bloodline-{name}-"))
+        self.window = None
+        os.makedirs(self.dir + "/clips")
+        self.write("clips/title.blood", SCRIPT)
+        self.write("project.json", json.dumps({
+            "version": 1, "width": size[0], "height": size[1], "fps": 30, "tracks": [{"id": "T1"}],
+            "clips": [{"id": "title", "track": "T1", "src": "clips/title.blood", "start": 0, "length": 4}]}))
+        if opened: self.open()
+
+    def open(self):
+        self.window = subprocess.Popen([BLOODLINE, self.dir, "--hidden", "yes", "--quiet", "yes"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        until = time.time() + 20
+        while time.time() < until:
+            if self.window.poll() is not None: raise AssertionError("the editor stopped: " + self.window.stdout.read().decode())
+            if self.state()["open"]: break
+            time.sleep(0.05)
+        self.do("check")
+
+    def ask(self, *words):
+        r = subprocess.run([BLOODLINE, *map(str, words)], cwd=self.dir, env={**os.environ, "PWD": self.dir}, capture_output=True, text=True, timeout=60)
+        return r.returncode, (r.stdout + r.stderr).strip()
+
+    def do(self, *words):
+        code, said = self.ask(*words)
+        assert code == 0, f"{words}: {said}"
+        return said
+
+    def refuse(self, *words):
+        code, said = self.ask(*words)
+        assert code != 0, f"{words} should be refused, but: {said}"
+        return said
+
+    def state(self): return json.loads(self.do("state", "--json"))
+    def clip(self, id): return next((c for c in self.state()["project"]["clips"] if c["id"] == id), None)
+    def file(self): return json.loads(self.read("project.json"))
+    def read(self, path): return open(f"{self.dir}/{path}").read()
+    def write(self, path, text):
+        with open(f"{self.dir}/{path}", "w") as f: f.write(text)
+
+    def sound(self, path, seconds, hz=440, loud=0.25):
+        os.makedirs(os.path.dirname(f"{self.dir}/{path}"), exist_ok=True)
+        with wave.open(f"{self.dir}/{path}", "wb") as w:
+            w.setnchannels(1); w.setsampwidth(2); w.setframerate(48000)
+            w.writeframes(b"".join(struct.pack("<h", int(32767 * loud * math.sin(2 * math.pi * hz * i / 48000))) for i in range(int(seconds * 48000))))
+
+    # ── The window ──
+    def poke(self, *words): self.do("poke", *words)
+    def place(self, id):
+        """Where a block is in the window: left, right and its middle, in points."""
+        s = self.state(); p = s["project"]
+        y = 640 - s["down"]
+        for t in p["tracks"]:
+            on = [c for c in p["clips"] if c["track"] == t["id"]]
+            h = 48 if on and all(c["src"].endswith((".wav", ".mp3")) for c in on) else 62
+            for c in on:
+                if c["id"] == id: return 148 + (c["start"] - s["left"]) * s["zoom"], 148 + (c["start"] + c["length"] - s["left"]) * s["zoom"], y + h / 2
+            y += h + 5
+        raise AssertionError(f"no block {id}")
+    def drag(self, x, y, dx, dy, let_go=True):
+        self.poke("down", x, y)
+        for k in (0.1, 0.5, 1): self.poke("move", x + dx * k, y + dy * k)
+        if let_go: self.poke("up", x + dx, y + dy)
+    def shot(self): return self.do("shot", self.dir + "/shot.png")
+    def still(self, at): return self.do("still", self.dir + "/still.png", "--at", at)
+
+    def close(self):
+        if self.window:
+            if self.window.poll() is None: self.ask("close")
+            try: self.window.wait(10)
+            except subprocess.TimeoutExpired: self.window.kill(); raise AssertionError("the editor doesn't close")
+            finally: self.window.stdout.close()
+        shutil.rmtree(self.dir, ignore_errors=True)
+
+
+def pixel(path, x, y):
+    out = subprocess.run(["ffmpeg", "-v", "error", "-i", path, "-vf", f"crop=1:1:{int(x)}:{int(y)}", "-f", "rawvideo", "-pix_fmt", "rgb24", "-"], capture_output=True).stdout
+    return tuple(out[:3])
+def near(a, b, far=0.02): return abs(a - b) <= far
+def alike(a, b, far=30): return len(a) == len(b) and all(abs(x - y) <= far for x, y in zip(a, b))
+def is_near(what, a, b, far=0.02): assert near(a, b, far), f"{what} is {a}, not {b}"
+def probe(path): return json.loads(subprocess.run(["ffprobe", "-v", "error", "-show_streams", "-show_format", "-of", "json", path], capture_output=True, text=True).stdout)
+
+
+# ── Scripts ──────────────────────────────────────────────────────────────────────────────────
+
+def test_reload(e):
+    """A saved script is on the screen at once, and its block flashes."""
+    took = []
+    for n, color in enumerate((0x00FF00, 0x0000FF, 0xFFFF00, 0x00FFFF, 0xFF00FF)):
+        e.write("clips/title.blood", SCRIPT.replace("0xff0000", hex(color)))
+        t = time.time(); e.do("check"); took.append((time.time() - t) * 1000)
+        assert "title" in e.state()["flashing"], "the block doesn't flash"
+        want = (color >> 16, color >> 8 & 255, color & 255)
+        got = pixel(e.still(1), 300, 200)
+        assert alike(got, want), f"after save {n + 1} the picture is {got}, not {want}"
+        time.sleep(0.3)
+    e.reload = sorted(took)[len(took) // 2]
+    assert e.reload < 400, f"a reload took {took}"
+
+def test_reload_twice(e):
+    """Saved again while the first version still compiles: the last one counts."""
+    for color in ("0x00ff00", "0x0000ff", "0x00ff00", "0xffffff"): e.write("clips/title.blood", SCRIPT.replace("0xff0000", color)); time.sleep(0.03)
+    e.do("check")
+    assert alike(pixel(e.still(1), 300, 200), (255, 255, 255)), "an old version is on the screen"
+
+def test_bad_scripts(e):
+    """Whatever a script does wrong, the last version that worked goes on, and somebody says what's wrong and where."""
+    begin = "    let color"
+    for name, code, said in (
+        ("a mistake", SCRIPT.replace("p.h, color: color", "p.hh, color: color"), "clips/title.blood:5"),
+        ("a crash", SCRIPT.replace(begin, "    let v: Vec<f32> = []; let bad = v[3]\n" + begin), "line 3"),
+        ("a crash near its end", SCRIPT.replace(begin, "    let v: Vec<f32> = [1.0]; let bad = v[if p.t > 3.0 { 7 } else { 0 }]\n" + begin), "line 3"),
+        ("a loop without an end", SCRIPT.replace(begin, "    let k = 1.0f32; while k > 0.0 { k += p.t + 1.0 }\n" + begin), "too long"),
+        ("too deep", SCRIPT.replace(begin, "    let k = deep(p.t)\n" + begin) + "fn deep(x: f32) -> f32 { deep(x + 1.0) + deep(x) }\n", "crashed"),
+        ("no draw", "namespace title\n", "pub fn draw"),
+        ("nothing", "", "pub fn draw"),
+        ("not text", b"\xff\x00\xfe", "title.blood"),
+    ):
+        with open(e.dir + "/clips/title.blood", "wb") as f: f.write(code if isinstance(code, bytes) else code.encode())
+        code, why = e.ask("check"); assert code, f"{name} isn't found: {why}"
+        assert said in why, f"{name}: {why}"
+        assert alike(pixel(e.still(1), 300, 200), (255, 0, 0)), f"{name}: the old version is gone"
+        e.write("clips/title.blood", SCRIPT); e.do("check")
+    os.remove(e.dir + "/clips/title.blood")
+    assert "There's no file" in e.refuse("check")
+
+def test_controls(e):
+    """A script's controls can be set, and refuse what they don't know."""
+    e.do("set", "title", "Color=#00ff00", "Wide=0.5")
+    still = e.still(1)
+    assert alike(pixel(still, 100, 200), (0, 255, 0)) and alike(pixel(still, 500, 200), (0, 0, 0)), "the picture doesn't show it"
+    assert "Colour" in e.refuse("set", "title", "Colour=#00ff00")
+    assert e.clip("title")["controls"]["Color"] == "#00ff00"
+
+def test_groups(e):
+    """Groups move, turn and fade what's in them, also inside of each other."""
+    e.write("clips/title.blood", """namespace title
+pub fn draw(mut p: bl.Pen) {
+    let c = bl.rgb(0x00ff00)
+    p.group(bl.Group { x: 100.0 }) { mut p =>
+        p.box(x: 0.0, y: 0.0, w: 20.0, h: 20.0, color: c)
+        p.group(bl.Group { scale: 2.0, around_x: 0.0, around_y: 0.0 }) { mut p => p.box(x: 50.0, y: 50.0, w: 20.0, h: 20.0, color: c) }
+        p.group(bl.Group { turn: 90.0, around_x: 0.0, around_y: 0.0 }) { mut p => p.box(x: 200.0, y: 0.0, w: 40.0, h: 20.0, color: c) }
+        p.box(x: 40.0, y: 0.0, w: 20.0, h: 20.0, color: c)
+    }
+    for i in 0..200u32 { p.group(bl.Group { x: i.to_f32() * 2.0, y: 300.0 }) { mut p => p.box(x: 0.0, y: 0.0, w: 1.0, h: 20.0, color: c) } }
+    p.group(bl.Group { opacity: 0.5 }) { mut p => p.box(x: 600.0, y: 0.0, w: 40.0, h: 40.0, color: bl.WHITE) }
+    p.box(x: 0.0, y: 340.0, w: 20.0, h: 20.0, color: c)
+}
+"""); e.do("check"); still = e.still(1)
+    for what, x, y, want in (("moved", 110, 10, 255), ("beside it", 90, 10, 0), ("grown in it", 220, 120, 255), ("turned in it", 90, 220, 255), ("after those", 150, 10, 255), ("the last of many", 398, 310, 255), ("below all", 10, 350, 255)):
+        got = pixel(still, x, y); assert abs(got[1] - want) < 40, f"{what}: {got} at {x}, {y}"
+    half = pixel(still, 620, 20); assert 90 < half[0] < 200, f"half is {half}"
+
+def test_many_shapes(e):
+    """A script may draw thousands of things."""
+    e.write("clips/title.blood", "namespace title\npub fn draw(mut p: bl.Pen) {\n    for i in 0..3000u32 { p.box(x: (i % 100).to_f32() * 6.4, y: (i / 100).to_f32() * 12.0, w: 5.4, h: 11.0, color: bl.rgb(0x00ff00)) }\n}\n")
+    e.do("check"); still = e.still(1)
+    for x, y in ((2, 5), (322, 185), (637, 352)): assert alike(pixel(still, x, y), (0, 255, 0), 60), f"nothing at {x}, {y}: {pixel(still, x, y)}"
+
+
+# ── Hands ────────────────────────────────────────────────────────────────────────────────────
+
+def test_drag_moves(e):
+    x0, x1, y = e.place("title"); s = e.state()["zoom"]
+    e.drag(x0 + 60, y, 1.5 * s, 0)
+    is_near("start", e.clip("title")["start"], 1.5, 0.04); is_near("length", e.clip("title")["length"], 4)
+    e.poke("key", "z", "cmd"); is_near("start after undo", e.clip("title")["start"], 0)
+    e.poke("key", "z", "cmd", "shift"); is_near("start after redo", e.clip("title")["start"], 1.5, 0.04)
+
+def test_drag_trims(e):
+    x0, x1, y = e.place("title"); s = e.state()["zoom"]
+    e.drag(x1 - 3, y, -1.0 * s, 0); is_near("length", e.clip("title")["length"], 3, 0.06)
+    e.drag(x0 + 3, y, 0.5 * s, 0); c = e.clip("title")
+    is_near("start", c["start"], 0.5, 0.06); is_near("its end", c["start"] + c["length"], 3, 0.06); 
+    e.sound("media/tone.wav", 3); e.do("add", "media/tone.wav", "--at", 0, "--id", "tone"); x0, x1, y = e.place("tone")
+    e.drag(x0 + 3, y, 1.0 * s, 0); c = e.clip("tone"); is_near("a sound goes on from the same place", c["from"], c["start"], 0.001)
+    e.drag(x0 + 1.0 * s + 3, y, -2.0 * s, 0); c = e.clip("tone"); is_near("it can't begin before its file", c["start"], 0); is_near("length", c["length"], 3)
+
+def test_drag_snaps(e):
+    e.do("new", "other", "--at", 5, "--length", 2)
+    x0, x1, y = e.place("other"); s = e.state()["zoom"]
+    e.drag((x0 + x1) / 2, y, -1.0 * s + 5, 0); is_near("start", e.clip("other")["start"], 4, 0.001)
+    # It can't lie on another block, so it goes to the closest place that's free.
+    x0, x1, y = e.place("other"); e.drag((x0 + x1) / 2, y, -1.2 * s, 0); is_near("start", e.clip("other")["start"], 4, 0.001)
+
+def test_drag_to_track(e):
+    e.do("track", "add", "back", "--id", "B"); e.do("add", "clips/title.blood", "--at", 0, "--length", 1, "--track", "front", "--id", "up")
+    x0, x1, y = e.place("up"); down = e.place("title")[2] - y
+    e.drag((x0 + x1) / 2, y, 0, down * 2)
+    assert e.clip("up")["track"] == "B", f"it's on {e.clip('up')['track']}"
+
+def test_drag_cancelled(e):
+    """Holding a block and pressing Escape puts it back."""
+    x0, x1, y = e.place("title"); e.drag(x0 + 60, y, 200, 0, let_go=False)
+    assert e.clip("title")["start"] > 0.5, "it doesn't move with the pointer"
+    e.poke("key", "escape"); e.poke("up", x0 + 260, y); is_near("start", e.clip("title")["start"], 0)
+
+def test_keys(e):
+    e.do("select", "title"); e.do("seek", 1)
+    e.poke("key", "right"); is_near("playhead", e.state()["playhead"], 1 + 1 / 30, 0.001)
+    e.poke("key", "s"); assert len(e.state()["project"]["clips"]) == 2, "S doesn't split"
+    e.poke("key", "back"); assert len(e.state()["project"]["clips"]) == 1, "Backspace doesn't delete"
+    e.poke("key", "z", "cmd"); e.poke("key", "z", "cmd"); assert len(e.state()["project"]["clips"]) == 1 and e.clip("title")["length"] == 4
+
+def test_scrub(e):
+    s = e.state()["zoom"]; e.drag(148 + 1 * s, 621, 1 * s, 0); is_near("playhead", e.state()["playhead"], 2, 0.04)
+
+
+# ── Commands and the file ────────────────────────────────────────────────────────────────────
+
+def test_commands(e):
+    """The same commands, with and without an open editor."""
+    for opened in (True, False):
+        if not opened: e.do("close"); e.window.wait(10)
+        e.do("move", "title", "--at", 1); e.do("split", "title", "--at", 3); second = next(c["id"] for c in e.state()["project"]["clips"] if c["id"] != "title")
+        is_near("length", e.clip("title")["length"], 2); is_near("second", e.clip(second)["start"], 3); is_near("from", e.clip(second)["from"], 2)
+        e.do("trim", second, "--length", 1); is_near("length", e.clip(second)["length"], 1)
+        assert "no room" in e.refuse("move", second, "--at", 1.5)
+        e.do("fx", "title", "add", "blur", "radius=10"); e.do("fx", "title", "remove", "blur")
+        e.do("copy", "title", "--at", 6, "--track", "front"); assert len(e.state()["project"]["clips"]) == 3
+        for bad in (("move", "nobody", "--at", 1), ("set", "title", "opacity=5"), ("set", "title", "what=5"), ("fx", "title", "add", "magic"), ("add", "nothing.mp4"), ("dance",), ("trim", "title", "--length", "abc")): e.refuse(*bad)
+        assert "opacity" not in e.clip("title")
+        for c in e.state()["project"]["clips"]:
+            if c["id"] != "title": e.do("remove", c["id"])
+        e.do("set", "title", "start=0", "length=4", "from=0")
+    e.window = None
+
+def test_undo(e):
+    was = e.state()["project"]
+    e.do("move", "title", "--at", 2); e.do("set", "title", "opacity=0.5"); e.do("split", "title", "--at", 3); e.do("undo", 3)
+    assert e.state()["project"] == was, "undo leaves something behind"
+    e.do("redo", 3); assert len(e.state()["project"]["clips"]) == 2 and e.clip("title")["opacity"] == 0.5
+
+def test_outside(e):
+    """Another program writes project.json. The editor takes it over, and shows whose block changed."""
+    p = e.file(); p["clips"][0]["start"] = 2; e.write("project.json", json.dumps(p)); time.sleep(0.15)
+    is_near("start", e.clip("title")["start"], 2); assert e.state()["flashing"] == ["title"]
+    e.write("project.json", '{ "version": 1, "clips": [ oh'); time.sleep(0.15)
+    is_near("start", e.clip("title")["start"], 2); assert "project.json" in e.refuse("check")
+    e.write("project.json", json.dumps(p)); time.sleep(0.15); e.do("check")
+    e.do("undo"); is_near("start after undo", e.clip("title")["start"], 0); time.sleep(0.3); is_near("in the file", e.file()["clips"][0]["start"], 0)
+
+def test_one_editor(e):
+    """A project can only be open once."""
+    assert "open already" in e.refuse("open", e.dir, "--hidden", "yes", "--quiet", "yes")
+
+def test_saved_after_kill(e):
+    """What was done is in the file a moment later, whatever happens to the editor."""
+    e.do("move", "title", "--at", 1); time.sleep(0.4); e.window.kill(); e.window.wait(); is_near("start", e.file()["clips"][0]["start"], 1)
+    assert not e.state()["open"]; e.window.stdout.close(); e.open(); is_near("start", e.clip("title")["start"], 1)
+
+
+# ── Playing and exporting ────────────────────────────────────────────────────────────────────
+
+def test_play(e):
+    """A second of playing takes a second, and it stops at the end."""
+    e.sound("media/tone.wav", 3); e.do("add", "media/tone.wav", "--at", 0)
+    t = time.time(); e.do("play", 0); time.sleep(1.5); at, took = e.state()["playhead"], time.time() - t
+    is_near("playhead", at, took, 0.25)
+    e.do("pause"); at = e.state()["playhead"]; time.sleep(0.3); assert e.state()["playhead"] == at and not e.state()["playing"]
+    e.do("play", 3.5); time.sleep(1); s = e.state(); assert not s["playing"]; is_near("playhead", s["playhead"], 4)
+
+def test_reload_while_playing(e):
+    e.do("play", 0); e.write("clips/title.blood", SCRIPT.replace("0xff0000", "0x00ff00")); e.do("check"); s = e.state()
+    assert s["playing"] and "title" in s["flashing"], "it stops playing"
+
+def test_export(e):
+    """The movie is as long as the timeline, shows what the editor showed, and has the sound at the right moment."""
+    e.sound("media/tone.wav", 1, hz=1000); e.do("add", "media/tone.wav", "--at", 2, "--id", "tone"); e.do("set", "title", "length=3")
+    out = e.do("export", "out.mp4"); path = e.dir + "/out.mp4"; assert path in out, out
+    p = probe(path); kinds = {s["codec_type"]: s for s in p["streams"]}
+    assert (kinds["video"]["width"], kinds["video"]["height"], kinds["video"]["nb_frames"]) == (640, 360, "90"), kinds["video"]
+    is_near("length", float(p["format"]["duration"]), 3, 0.05)
+    frame = e.dir + "/frame.png"; subprocess.run(["ffmpeg", "-v", "error", "-ss", "1", "-i", path, "-frames:v", "1", frame]); got = pixel(frame, 300, 200)
+    assert alike(got, (255, 0, 0), 40), f"the picture is {got}"
+    def loud(a, b):
+        raw = subprocess.run(["ffmpeg", "-v", "error", "-i", path, "-ss", str(a), "-to", str(b), "-ac", "1", "-f", "s16le", "-"], capture_output=True).stdout
+        v = struct.unpack(f"<{len(raw) // 2}h", raw); return math.sqrt(sum(x * x for x in v) / max(len(v), 1)) / 32768
+    assert loud(0.2, 1.9) < 0.002 and near(loud(2.1, 2.9), 0.25 / math.sqrt(2), 0.03), f"sound: {loud(0.2, 1.9)}, then {loud(2.1, 2.9)}"
+    # And back in, as a video.
+    e.do("add", "out.mp4", "--at", 4, "--id", "movie"); is_near("length", e.clip("movie")["length"], 3, 0.05)
+    got = pixel(e.still(5), 300, 200); assert alike(got, (255, 0, 0), 40), f"as a video it is {got}"
+
+def test_export_refuses(e):
+    """No movie with a hole in it."""
+    e.write("clips/title.blood", SCRIPT + "oops"); assert "title.blood" in e.refuse("export", "out.mp4")
+    assert not os.path.exists(e.dir + "/out.mp4")
+
+def test_sound_effects(e):
+    """Effects work on a clip, a track and the whole video, and can be heard in the export."""
+    e.sound("media/tone.wav", 2, hz=1000, loud=0.9); e.do("add", "media/tone.wav", "--at", 0, "--id", "tone"); track = e.clip("tone")["track"]; e.do("set", "title", "length=2")
+    def loud():
+        e.do("export", "out.mp4"); raw = subprocess.run(["ffmpeg", "-v", "error", "-i", e.dir + "/out.mp4", "-ss", "1", "-to", "1.5", "-ac", "1", "-f", "s16le", "-"], capture_output=True).stdout
+        v = struct.unpack(f"<{len(raw) // 2}h", raw); return 20 * math.log10(max(math.sqrt(sum(x * x for x in v) / len(v)) / 32768, 1e-6))
+    plain = loud(); is_near("a tone", plain, 20 * math.log10(0.9 / math.sqrt(2)), 1.0)
+    e.do("fx", "tone", "add", "compressor", "threshold=-24", "ratio=4", "makeup=0"); squeezed = loud(); assert squeezed < plain - 8, f"compressed: {squeezed}, before {plain}"
+    e.do("fx", "tone", "remove", 1); e.do("set", track, "volume=-12"); is_near("quieter track", loud(), plain - 12, 0.5)
+    e.do("set", track, "volume=0"); e.do("fx", "video", "add", "limiter", "ceiling=-12"); assert loud() < plain - 5
+
+
+def run(name, test):
+    began = time.time(); e = None
+    try:
+        e = Editor(name[5:], opened=name != "test_nothing"); test(e); said = None
+    except Exception as x: said = "".join(traceback.format_exception(x)[-3:]) if not isinstance(x, AssertionError) else f"{x}  (line {traceback.extract_tb(x.__traceback__)[-1].lineno})"
+    try:
+        if e: e.close()
+    except Exception as x: said = said or str(x)
+    return name[5:], said, time.time() - began, getattr(e, "reload", None)
+
+if __name__ == "__main__":
+    tests = [(n, f) for n, f in globals().items() if n.startswith("test_") and (len(sys.argv) < 2 or any(w in n for w in sys.argv[1:]))]
+    # The one with a stopwatch goes first and alone, so that nothing else is in its way.
+    first = [t for t in tests if t[0] == "test_reload"]
+    bad = 0; began = time.time()
+    def tell(r):
+        global bad
+        name, said, took, reload = r
+        print(f"{'FAIL' if said else 'ok  '} {name}  {took:.1f} s{f', a saved script shows after {reload:.0f} ms' if reload else ''}{chr(10) + '     ' + said if said else ''}", flush=True); bad += bool(said)
+    for t in first: tell(run(*t))
+    with concurrent.futures.ThreadPoolExecutor(5) as pool:
+        for r in concurrent.futures.as_completed([pool.submit(run, *t) for t in tests if t not in first]): tell(r.result())
+    print(f"{len(tests) - bad} of {len(tests)} passed in {time.time() - began:.0f} s"); sys.exit(bad > 0)

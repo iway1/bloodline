@@ -73,6 +73,8 @@ pub struct Pen {
     pub controls: Vec<Control>
     /// What the editor's controls stand at: a name, a 0, the value, a 0, and so on.
     pub given: Vec<u8>
+    /// The group that's being drawn, together with those around it.
+    pub outer: Option<Shape> = .None
 }
 
 // ── Colors ───────────────────────────────────────────────────────────────────────────────────
@@ -246,13 +248,31 @@ pub struct Group {
     /// The point that it grows and turns around. The middle of the picture unless you say so.
     around_x: f32 = -1.0, around_y: f32 = -1.0
 }
-/// Moves, turns, fades or blurs all that `inside` draws, as one thing. A group can't have another one in it.
+/// Moves, turns, fades or blurs all that `inside` draws, as one thing. Groups can be in groups.
 pub fn Pen.group(mut p: Pen, g: Group, inside: |mut Pen| -> ()) {
     let ax = if g.around_x < 0.0 { p.w * 0.5 } else { g.around_x }
     let ay = if g.around_y < 0.0 { p.h * 0.5 } else { g.around_y }
-    p.put(Shape { kind: GROUP, x: g.x, y: g.y, w: g.scale, h: g.turn, round: g.blur, e: ax, f: ay }, WHITE.fade(g.opacity))
+    let c = std.f32.cos(g.turn * 0.017453293) * g.scale
+    let s = std.f32.sin(g.turn * 0.017453293) * g.scale
+    let now = Shape { kind: GROUP, x: ax + g.x - c * ax + s * ay, y: ay + g.y - s * ax - c * ay, w: g.scale, h: g.turn, round: g.blur, a: g.opacity }
+    let was = p.outer
+    if was is .Some(o) {
+        let oc = std.f32.cos(o.h * 0.017453293) * o.w
+        let os = std.f32.sin(o.h * 0.017453293) * o.w
+        let (x, y) = (now.x, now.y)
+        now.x = oc * x - os * y + o.x
+        now.y = os * x + oc * y + o.y
+        now.w = now.w * o.w
+        now.h = now.h + o.h
+        now.a = now.a * o.a
+        now.round = now.round * o.w + o.round
+    }
+    p.put(now, WHITE.fade(now.a))
+    p.outer = .Some(now)
     inside(mut p)
     p.put(Shape { kind: END }, WHITE)
+    p.outer = was
+    if was is .Some(o) { p.put(o, WHITE.fade(o.a)) }
 }
 
 // ── Controls ─────────────────────────────────────────────────────────────────────────────────

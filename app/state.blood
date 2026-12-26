@@ -63,6 +63,8 @@ pub struct Ui {
     hold0: f64 = 0.0
     hold1: f64 = 0.0
     snap: bool = true
+    /// The whole video is in sight, and stays so while it gets longer. Until somebody zooms or scrolls.
+    fits: bool = true
     flashes: Map<str, Flash> = Map.new<str, Flash>()
     scripts: Vec<Script> = []
     files: Vec<FileNote> = []
@@ -136,6 +138,7 @@ pub fn Ui.on(mut u: Ui, move m: Msg) {
             u.commit(move p, "drag place")
         }
         .Scroll { dx, dy, zoom, x } => {
+            if zoom || dx != 0.0 { u.fits = false }
             if zoom {
                 let t = u.left + x.to_f64() / u.zoom
                 u.zoom = std.num.clamp<f64>(u.zoom * std.f64.exp(0.0 - dy.to_f64() * 0.01), 2.0, 2400.0)
@@ -220,14 +223,18 @@ pub fn Ui.act(mut u: Ui, what: Act) {
         .Redo => { if !u.e.again() { u.tell("There's nothing to do again.", false) } }
         .In => u.zoom_by(1.4)
         .Out => u.zoom_by(1.0 / 1.4)
-        .Fit => { u.left = 0.0; u.zoom = std.num.clamp<f64>((u.lanes_w().to_f64() - 40.0) / std.num.max<f64>(u.e.p.long(), 1.0), 2.0, 2400.0) }
+        .Fit => { u.fits = true; u.left = 0.0; u.zoom = std.num.clamp<f64>((u.lanes_w().to_f64() - 40.0) / std.num.max<f64>(u.e.p.long(), 1.0), 2.0, 2400.0) }
         .New => u.wishes.push(.New)
         .Import => u.wishes.push(.Import)
         .Export => u.wishes.push(.Export)
         .Code => { if u.e.p.clip(u.pick) is .Some(i) { let src = u.e.p.clips[i].src.clone(); u.wishes.push(.Code { src }) } }
         .Reveal => { if u.e.p.clip(u.pick) is .Some(i) { let src = u.e.p.clips[i].src.clone(); u.wishes.push(.Reveal { src }) } }
         .Effects => u.adding = !u.adding
-        .Nothing => { u.pick = ""; u.adding = false }
+        .Nothing => {
+            // Escape while a block is in somebody's hand puts it back.
+            if u.held is .Some(h) { if h.moved { let _ = u.e.back() }; u.held = .None; u.e.holding = false; return }
+            u.pick = ""; u.adding = false
+        }
         .Front | .Rear => { let p = u.e.p.clone(); let _ = p.add_track(what is .Front); u.commit(move p, "") }
         .Snap => u.snap = !u.snap
     }
@@ -236,6 +243,7 @@ pub fn Ui.act(mut u: Ui, what: Act) {
 priv fn Ui.under(u: Ui, id: str) -> bool { if u.e.p.clip(id) is .Some(i) { u.at > u.e.p.clips[i].start && u.at < u.e.p.clips[i].start + u.e.p.clips[i].length } else { false } }
 priv fn Ui.step(mut u: Ui, by: f64) { u.at = u.e.p.frame_at(std.num.clamp<f64>(u.at + by, 0.0, u.e.p.long())); u.wishes.push(.Seek) }
 priv fn Ui.zoom_by(mut u: Ui, by: f64) {
+    u.fits = false
     // The playhead stays where it is, if it can be seen.
     let x = u.x_of(u.at)
     let hold = if x >= 0.0 && x <= u.lanes_w().to_f64() { x } else { u.lanes_w().to_f64() * 0.5 }

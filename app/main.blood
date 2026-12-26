@@ -75,6 +75,14 @@ priv fn run(args: [str], here: str) -> (bool, str) needs { std.sys.Fs, std.sys.C
         return u.mistakes()
     }
     for x in ["seek", "play", "pause", "select", "shot", "close", "undo", "redo"] { if verb == x { fail oops("${home.name} isn't open in the editor. Open it with: bloodline open ${home.dir}") } }
+    if verb == "set" && u.names_a_control(w2) {
+        // Only the script itself knows which controls it has.
+        let d = Desk.open(home.dir, u.e.p, "${home.work}/side", home.root)?
+        defer d.close()
+        settle(mut d, mut u)
+        d.prove(u.e.p)
+        d.meet(mut u.e)
+    }
     let said = u.command(w2)?
     u.save()?
     (true, said)

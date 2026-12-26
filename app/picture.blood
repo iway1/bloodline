@@ -149,22 +149,30 @@ priv fn draw_script(mut stage: bloodshot.Stage, mut v: ui.View<bloodshot.Preview
     let alpha = l.opacity
     let blur: f32 = 0.0
     let spots: Vec<Spot> = Vec.with_capacity(64)
-    open(mut stage, v, m, alpha, blur)
+    // The graphics card takes 64 layers a frame, so there's only one where something needs it. A group that just
+    // moves boxes and pictures is drawn where it ends up.
+    let is_open = false
+    let flat: Option<(f32, f32, f32)> = .None
     for i in 0..l.shapes.len() {
         let s = l.shapes[i]
         if s.kind == bl.GROUP || s.kind == bl.END {
-            finish(mut stage, v, f, l.effects.view_of())
+            let was_flat = flat.is_some()
+            flat = .None
+            if s.kind == bl.GROUP && s.h == 0.0 && s.round <= 0.0 && s.a >= 0.999 && !words_inside(l.shapes, i) { flat = .Some((s.w, s.x, s.y)); continue }
+            if s.kind == bl.END && was_flat { continue }
+            if is_open { finish(mut stage, v, f, l.effects.view_of()); is_open = false }
+            spots.clear()
             m = whole; alpha = l.opacity; blur = 0.0
             if s.kind == bl.GROUP {
-                m = whole.after(moving(s.w, s.h, s.e, s.f, s.x, s.y))
+                m = whole.after(moving(s.w, s.h, 0.0, 0.0, s.x, s.y))
                 alpha = l.opacity * s.a
                 blur = s.round
             }
-            spots.clear()
-            open(mut stage, v, m, alpha, blur)
             continue
         }
-        if s.a <= 0.002 { continue }
+        if s.a <= 0.002 || alpha <= 0.002 { continue }
+        if flat is .Some((by, x, y)) { s = placed(s, by, x, y) }
+        if !is_open { open(mut stage, v, m, alpha, blur); is_open = true }
         let color = ink(s.r, s.g, s.b, s.a)
         let none = ui.Color.clear()
         if s.kind == bl.TEXT {
@@ -201,11 +209,11 @@ priv fn draw_script(mut stage: bloodshot.Stage, mut v: ui.View<bloodshot.Preview
             let round = std.num.min<f32>(s.round, std.num.min<f32>(s.w, s.h) * 0.5)
             let dark: f32 = if s.kind == bl.BOX { s.f } else { 0.0 }
             let (fill, line) = if s.e > 0.0 { (none, color) } else { (color, none) }
-            stage.light(ui.engine.quad(r, ui.Rect.zero(), ui.engine.QUAD_RECT, bits, round, s.e, fill, line, if dark > 0.0 { 24.0 } else { 0.0 }, if dark > 0.0 { 12.0 } else { 0.0 }, dark, 1.0))
+            light(mut stage, ui.engine.quad(r, ui.Rect.zero(), ui.engine.QUAD_RECT, bits, round, s.e, fill, line, if dark > 0.0 { 24.0 } else { 0.0 }, if dark > 0.0 { 12.0 } else { 0.0 }, dark, 1.0))
         } else if s.kind == bl.GLOW {
-            stage.light(ui.engine.quad(r, ui.Rect.zero(), ui.engine.QUAD_GLOW, bits, 0.0, 0.0, color, none, 0.45, 0.0, 0.0, 1.0))
+            light(mut stage, ui.engine.quad(r, ui.Rect.zero(), ui.engine.QUAD_GLOW, bits, 0.0, 0.0, color, none, 0.45, 0.0, 0.0, 1.0))
         } else if s.kind == bl.SHADE {
-            stage.light(ui.engine.quad(r, ui.Rect.zero(), ui.engine.QUAD_GRADIENT, bits, 0.0, 0.0, color, ink(s.e, s.f, s.k, s.round), 1.0, 0.0, 0.0, 1.0))
+            light(mut stage, ui.engine.quad(r, ui.Rect.zero(), ui.engine.QUAD_GRADIENT, bits, 0.0, 0.0, color, ink(s.e, s.f, s.k, s.round), 1.0, 0.0, 0.0, 1.0))
         } else if s.kind == bl.LINE {
             let dx = s.w - s.x
             let dy = s.h - s.y
@@ -229,7 +237,29 @@ priv fn draw_script(mut stage: bloodshot.Stage, mut v: ui.View<bloodshot.Preview
             }
         }
     }
-    finish(mut stage, v, f, l.effects.view_of())
+    if is_open { finish(mut stage, v, f, l.effects.view_of()) }
+}
+
+/// Does the group that begins at `i` have text in it?
+priv fn words_inside(shapes: Vec<bl.Shape>, i: u64) -> bool {
+    let k = i + 1
+    while k < shapes.len() && shapes[k].kind != bl.END { if shapes[k].kind == bl.TEXT { return true }; k += 1 }
+    false
+}
+
+/// A shape grown by `by` around the top left corner, and then moved.
+priv fn placed(s: bl.Shape, by: f32, x: f32, y: f32) -> bl.Shape {
+    let n = bl.Shape { x: s.x * by + x, y: s.y * by + y, w: s.w * by, h: s.h * by, ..s }
+    if s.kind == bl.LINE || s.kind == bl.TRIANGLE { n.w += x; n.h += y }
+    if s.kind == bl.TRIANGLE { n.e = s.e * by + x; n.f = s.f * by + y }
+    if s.kind != bl.SHADE && s.kind != bl.TRIANGLE { n.round = s.round * by }
+    if s.kind == bl.BOX || s.kind == bl.CIRCLE { n.e = s.e * by }
+    n
+}
+
+/// Bloodshot's own way in stops at 1024 boxes a frame. The graphics card takes 4096 in each layer.
+priv fn light(mut stage: bloodshot.Stage, q: ui.engine.QuadInst) {
+    if stage.lights.len() < 32768 { stage.lights.push(q) } else { stage.record_dropped(1) }
 }
 
 priv fn least(a: f32, b: f32) -> f32 { if a < b { a } else { b } }

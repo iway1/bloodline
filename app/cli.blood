@@ -129,6 +129,18 @@ pub fn Ui.command(mut u: Ui, w: Words) -> str needs { Mac, std.sys.Fs } fails { 
     fail oops("There's no command $verb. See: bloodline help")
 }
 
+/// Is this about something that only the clip's script can know?
+pub fn Ui.names_a_control(u: Ui, w: Words) -> bool {
+    let .Some(i) = u.e.p.clip(w.at(1)) else { return false }
+    if !u.e.p.clips[i].src.ends_with(".blood") { return false }
+    for k in 2..w.all.len() {
+        let own = false
+        for name in ["start", "length", "from", "speed", "x", "y", "scale", "turn", "opacity", "fade_in", "fade_out", "volume", "muted", "id", "src", "track"] { if w.all[k].starts_with("$name=") { own = true } }
+        if !own { return true }
+    }
+    false
+}
+
 /// `title is on T1 from 1 to 5.`
 priv fn Ui.where_is(u: Ui, id: str) -> str {
     let .Some(i) = u.e.p.clip(id) else { return "Done." }
@@ -233,7 +245,9 @@ pub fn draw(mut p: bl.Pen) {
 
 pub fn Ui.state(u: Ui, json: bool) -> str {
     if json {
-        let o: str = "{\n\"open\": ${u.open}, \"playhead\": ${short(u.at)}, \"playing\": ${u.playing}, \"selected\": ${std.json.encode<str>(u.pick)}, \"length\": ${short(u.e.p.long())},\n\"scripts\": ["
+        let fresh: str = ""
+        for id in u.flashes.keys_view() { if u.flashes.lookup(id) is .Some(f) { if u.now - f.ns < 3000000000 { fresh.push("${if fresh.len() > 0 { ", " } else { "" }}${std.json.encode<str>(id)}") } } }
+        let o: str = "{\n\"open\": ${u.open}, \"playhead\": ${short(u.at)}, \"playing\": ${u.playing}, \"selected\": ${std.json.encode<str>(u.pick)}, \"length\": ${short(u.e.p.long())},\n\"flashing\": [$fresh], \"zoom\": ${u.zoom}, \"left\": ${u.left}, \"down\": ${u.down},\n\"scripts\": ["
         for i in 0..u.scripts.len() {
             let s = u.scripts[i]
             o.push("${if i > 0 { ", " } else { "" }}{ \"src\": ${std.json.encode<str>(s.src)}, \"ok\": ${s.state is .Ready}, \"said\": ${std.json.encode<str>(s.said)}, \"ms\": ${s.took_ms} }")
@@ -358,7 +372,9 @@ Draw
   p.triangle(x1, y1, x2, y2, x3, y3, color)
   p.fill(color)      p.shade(top:, bottom:)    the whole picture, in one color or from one to another
   p.image("media/logo.png", x:, y:, w:, h:, opacity:)      p.video("media/cat.mp4", at, x:, y:, w:, h:, opacity:)
-  p.group(bl.Group { x: 0.0, y: 0.0, scale: 1.0, turn: 0.0, opacity: 1.0, blur: 0.0 }) { mut p => ... };    moves, turns and fades all of it as one
+  p.group(bl.Group { x: 0.0, y: 0.0, scale: 1.0, turn: 0.0, opacity: 1.0, blur: 0.0 }) { mut p => ... }   moves, turns and fades all of it as one. Groups can be in groups
+
+At most 4096 shapes in a frame, 64 images, and about 60 groups that turn, fade, blur or have text in them.
 
 Color      bl.rgb(0xff4d2e)   bl.hsl(hue, much, light)   bl.WHITE   bl.BLACK   color.fade(0.5)   color.mix(other, 0.5)
 Movement   p.ramp(from, lasts): 0 before, 1 after.   p.leave(lasts): 1, and down to 0 at the block's end.
@@ -369,6 +385,6 @@ Controls   p.number("Speed", start, from, to)   p.color("Accent", 0xff4d2e)   p.
 
 Blood in short
   let x = 1.0        variables can be changed: x += 0.5. Numbers with a point are f32 here; 1 is a whole number. i.to_f32() turns one into the other.
-  for i in 0..10u32 { };      if a { } else { };      let y = if a { 1.0 } else { 2.0 };      fn helper(mut p: bl.Pen, x: f32) { };  and call helper(mut p, 3.0)
+  for i in 0..10u32 { }      if a { } else { }      let y = if a { 1.0 } else { 2.0 }      fn helper(mut p: bl.Pen, x: f32) { }   and call helper(mut p, 3.0)
   "${n} of 10" puts values into text. No semicolons at line ends; a ; between two statements on one line.
   A mistake never stops the video: the last version that worked goes on, and `bloodline check` says what's wrong and where."##

@@ -132,6 +132,7 @@ pub fn Scripts.tick(mut s: Scripts) -> bool needs { std.sys.Fs, std.sys.Clock, M
         if now == s.all[i].stamp { continue }
         s.all[i].stamp = now
         s.all[i].seen_ns = std.sys.Clock.now()
+        s.turn += 1
         news = true
         if now == 0i64 { s.all[i].state = .Wrong; s.all[i].said = "There's no file ${s.all[i].src}."; s.all[i].full = s.all[i].said.clone(); continue }
         s.all[i].state = .Waiting
