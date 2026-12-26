@@ -18,4 +18,7 @@ description: Open a pull request for the requested Bloodline work and get it mer
    - If `pgrep -f "Bloodline.app/Contents/MacOS|target/bloodline"` finds an open editor, don't close it or replace it while it runs. Say that the update waits, and give the command below.
    - Run `git -C "$root" pull --ff-only && (cd "$root" && ./build)`. The build puts the new app into Applications. If the checkout is on another branch, or its local changes are in the way, leave it as it is and say so.
    - Check that `git -C "$root" log -1` has the merge and that `codesign --verify --strict /Applications/Bloodline.app` passes.
-8. Report the PR link, merge result, tests, and whether the installed app is up to date.
+8. See to Skydive's custom instructions. They're in ChatGPT under Settings, Integrations, Skydive, where only the person can change them. The text is `docs/skydive.txt`.
+   - Before you open the PR, read that file. Change it only if it's wrong now, or if Skydive would go astray without a new line. New commands and controls belong in the Bloodline skill and `HELP`, which it points to.
+   - After the merge, if the PR changed that file, run `pbcopy < docs/skydive.txt`, show the text in your report, and ask the person to paste it there. Mention that it replaces the text from before, so anything they added themselves has to be kept. If the file didn't change, leave the clipboard alone and say nothing about it.
+9. Report the PR link, merge result, tests, and whether the installed app is up to date.

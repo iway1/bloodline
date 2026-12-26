@@ -15,6 +15,7 @@ A video editor for the Mac, in [Blood](https://blood-lang.org) 0.0.23, on top of
 - Blood is new, so don't guess at its syntax: copy the style of what's here. `vendor/bloodshot/.toolchain/*/bin/blood guide` explains it.
 - [How it works](docs/how-it-works.md) says why it's built this way. Change it along with the code.
 - **Whenever the API surface or UI changes, update the [Bloodline skill](skills/bloodline/SKILL.md) in the same change.** Skydive reads it to learn what Bloodline can do. Keep commands, flags, JSON fields, script APIs, controls, shortcuts and behavior accurate. Check the examples against the editor.
+- [docs/skydive.txt](docs/skydive.txt) is what people paste into Skydive's custom instructions. Keep it short and let it point to the skill and `bloodline help`, so that it rarely changes. Nobody can update it for them, so every change costs each of them a trip to the settings.
 - When a command, a control or a rule changes, also update `HELP` in `app/cli.blood`.
 
 | | |
