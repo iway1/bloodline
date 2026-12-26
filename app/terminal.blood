@@ -25,8 +25,8 @@ pub const LINE: f32 = 18.0
 
 pub const TERM_BAR: f32 = 34.0
 
-/// Leave 180 points for the toolbar and picture, and 170 for the timeline.
-pub fn Ui.panel_limit(u: Ui) -> f32 { std.num.max<f32>(120.0, u.h - 350.0) }
+/// Leave 180 points for the toolbar and picture, 170 for the timeline, and the row of tabs.
+pub fn Ui.panel_limit(u: Ui) -> f32 { std.num.max<f32>(120.0, u.h - 350.0 - TABS) }
 
 pub fn Ui.panel_h(u: Ui) -> f32 {
     if !u.term.open { return 0.0 }

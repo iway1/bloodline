@@ -28,7 +28,8 @@ pub fn draw(mut p: bl.Pen) {
 class Editor:
     """A project of its own, and an editor that has it open."""
 
-    def __init__(self, name, opened=True, size=(640, 360)):
+    def __init__(self, name, opened=True, size=(640, 360), env=None):
+        self.env = env or os.environ
         self.dir = os.path.realpath(tempfile.mkdtemp(prefix=f"bloodline-{name}-"))
         self.window = None
         os.makedirs(self.dir + "/clips")
@@ -39,7 +40,7 @@ class Editor:
         if opened: self.open()
 
     def open(self):
-        self.window = subprocess.Popen([BLOODLINE, self.dir, "--hidden", "yes", "--quiet", "yes"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        self.window = subprocess.Popen([BLOODLINE, self.dir, "--window", "--hidden", "yes", "--quiet", "yes"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=self.env)
         until = time.time() + 20
         while time.time() < until:
             if self.window.poll() is not None: raise AssertionError("the editor stopped: " + self.window.stdout.read().decode())
@@ -48,7 +49,7 @@ class Editor:
         self.do("check")
 
     def ask(self, *words):
-        r = subprocess.run([BLOODLINE, *map(str, words)], cwd=self.dir, capture_output=True, text=True, timeout=60)
+        r = subprocess.run([BLOODLINE, *map(str, words)], cwd=self.dir, capture_output=True, text=True, timeout=60, env=self.env)
         return r.returncode, (r.stdout + r.stderr).strip()
 
     def do(self, *words):
@@ -124,6 +125,50 @@ class Editor:
             except subprocess.TimeoutExpired: self.window.kill(); raise AssertionError("the editor doesn't close")
             finally: self.window.stdout.close()
         shutil.rmtree(self.dir, ignore_errors=True)
+
+
+class Tabs:
+    """A window with several projects in it. What it remembers lies in a place of its own."""
+
+    def __init__(self, name):
+        self.caches = tempfile.mkdtemp(prefix="bl-tabs-", dir="/tmp")
+        self.env = {**os.environ, "BLOODLINE_CACHES": self.caches}
+        self.window = None; self.all = []
+
+    def project(self, name, color="0xff0000"):
+        """A project that isn't open yet. Its video is all in one color."""
+        e = Editor(name, opened=False, env=self.env)
+        e.write("clips/title.blood", SCRIPT.replace("0xff0000", color)); self.all.append(e)
+        return e
+
+    def open(self, e, *words):
+        """Opens a project as a person would, in the window that's there or in a new one."""
+        cmd = [BLOODLINE, "open", e.dir, "--hidden", "yes", "--quiet", "yes", *words]
+        if self.window and self.window.poll() is None: return subprocess.run(cmd, capture_output=True, text=True, timeout=20, env=self.env, check=True).stdout.strip()
+        self.window = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=self.env)
+        wait_for(lambda: self.window.poll() is not None or e.state()["open"], 20)
+        assert self.window.poll() is None, self.window.stdout.read().decode()
+
+    def tabs(self): return json.loads(subprocess.run([BLOODLINE, "tabs", "--json"], capture_output=True, text=True, timeout=20, env=self.env, check=True).stdout)
+    def tab(self, e): return next(t for t in self.tabs() if t["dir"] == e.dir)
+    def order(self): return [t["dir"] for t in self.tabs()]
+    def front(self): return next(t["dir"] for t in self.tabs() if t["front"])
+    def shows(self, e):
+        """Waits until this tab is in front."""
+        wait_for(lambda: self.front() == e.dir)
+    def click(self, e, label):
+        x, y, w, h = e.where(label); e.poke("down", x + w / 2, y + h / 2); e.poke("up", x + w / 2, y + h / 2)
+    def hosts(self):
+        """How many tabs have a process that draws their scripts."""
+        return subprocess.run(["pgrep", "-P", str(self.window.pid), "-f", "clip-host"], capture_output=True, text=True).stdout.split()
+
+    def close(self):
+        if self.window:
+            if self.window.poll() is None: self.window.kill()
+            self.window.wait(10); self.window.stdout.close()
+        for e in self.all: shutil.rmtree(e.dir, ignore_errors=True)
+        subprocess.run(["pkill", "-f", self.caches])
+        shutil.rmtree(self.caches, ignore_errors=True)
 
 
 def pixel(path, x, y):
@@ -459,7 +504,7 @@ def test_one_editor(e):
     """Even if the first editor is busy, a second one can't take its command socket."""
     e.window.send_signal(signal.SIGSTOP)
     try:
-        r = subprocess.run([BLOODLINE, "open", e.dir, "--hidden", "yes", "--quiet", "yes"],
+        r = subprocess.run([BLOODLINE, "open", e.dir, "--window", "--hidden", "yes", "--quiet", "yes"],
                            capture_output=True, text=True, timeout=6)
         assert r.returncode and "open already" in r.stderr, r.stderr
     finally:
@@ -626,12 +671,12 @@ def test_levels(e):
 
 # ── Project library and background tasks ───────────────────────────────────────────────────────
 
-def wait_for(predicate):
-    until = time.monotonic() + 8
+def wait_for(predicate, seconds=8):
+    until = time.monotonic() + seconds
     while time.monotonic() < until:
         if predicate(): return
         time.sleep(0.08)
-    raise AssertionError("editor didn't reflect the task change")
+    raise AssertionError("the editor didn't get there in time")
 
 
 def click_button(e, name):
@@ -1108,10 +1153,191 @@ def test_task_results(e):
     finally: other.close()
 
 
+# ── Tabs ─────────────────────────────────────────────────────────────────────────────────────
+
+def test_tabs_apart(w):
+    """Each tab is a video of its own. Agents work in one while somebody looks at another."""
+    a, b = w.project("a"), w.project("b", "0x00ff00")
+    w.open(a); a.do("seek", 1); a.do("move", "title", "--at", 1)
+    assert "new tab" in w.open(b)
+    w.shows(b)
+    assert w.order() == [a.dir, b.dir] and b.state()["front"] and not a.state()["front"]
+    assert "in a tab behind" in a.do("state")
+    a.do("move", "title", "--at", 2); b.do("trim", "title", "--length", 3); b.do("seek", 0.5)
+    is_near("a", a.clip("title")["start"], 2); is_near("b", b.clip("title")["start"], 0); is_near("b", b.clip("title")["length"], 3)
+    is_near("playhead of a", a.state()["playhead"], 1); is_near("playhead of b", b.state()["playhead"], 0.5)
+    wait_for(lambda: a.file()["clips"][0]["start"] == 2)
+    a.do("undo"); is_near("undone", a.clip("title")["start"], 1); is_near("b's change", b.clip("title")["length"], 3)
+    # What needs its scripts.
+    assert alike(pixel(a.still(2), 300, 200), (255, 0, 0)) and alike(pixel(b.still(2), 300, 200), (0, 255, 0))
+    a.do("set", "title", "Color=#0000ff"); assert alike(pixel(a.still(2), 300, 200), (0, 0, 255))
+    a.write("clips/title.blood", "namespace title\npub fn draw(mut p: bl.Pen) { p.bax() }\n")
+    assert "title.blood" in a.refuse("check"); b.do("check")
+    for words in (["play"], ["shot"]): assert "in a tab behind" in a.refuse(*words)
+    assert w.front() == b.dir and not a.state()["playing"]
+
+def test_tabs_switch(w):
+    """By click and by key, and the picture is that of the tab. The window closes with the last one."""
+    a, b, c = w.project("a"), w.project("b", "0x00ff00"), w.project("c", "0x0000ff")
+    for e in (a, b, c): w.open(e)
+    w.shows(c)
+    name = lambda e: os.path.basename(e.dir)
+    def looks(e, color):
+        w.shows(e)
+        wait_for(lambda: alike(pixel(e.shot(), 1440, 654), color))
+    looks(c, (0, 0, 255))
+    w.click(c, "Tab " + name(a)); looks(a, (255, 0, 0))
+    a.poke("key", "tab", "ctrl"); looks(b, (0, 255, 0))
+    b.poke("key", "3", "cmd"); looks(c, (0, 0, 255))
+    c.poke("key", "tab", "ctrl"); w.shows(a)
+    a.poke("key", "[", "cmd", "shift"); w.shows(c)
+    c.poke("key", "]", "cmd", "shift"); w.shows(a)
+    # Somebody who plays one tab doesn't hear it in the next.
+    a.do("play"); a.poke("key", "2", "cmd"); w.shows(b); assert not a.state()["playing"] and not b.state()["playing"]
+    b.do("move", "title", "--at", 0.5)
+    w.click(b, "Close " + name(a)); wait_for(lambda: w.order() == [b.dir, c.dir]); assert w.front() == b.dir
+    assert "isn't open" in a.refuse("seek", 1)
+    b.poke("key", "w", "cmd"); w.shows(c); assert w.order() == [c.dir]
+    assert b.file()["clips"][0]["start"] == 0.5
+    c.do("close"); w.window.wait(10); assert w.window.returncode == 0
+    assert w.tabs() == []
+
+def test_tabs_open(w):
+    """A project is in one tab at most. Agents open theirs behind."""
+    a, b, c = w.project("a"), w.project("b"), w.project("c")
+    assert "No window" in a.do("open", b.dir, "--background")
+    w.open(a)
+    assert w.order() == [b.dir, a.dir] and w.front() == a.dir, "a tab from before is missing"
+    assert "behind" in w.open(c, "--background"); assert w.front() == a.dir and len(w.tabs()) == 3
+    assert "open in its tab" in w.open(b); w.shows(b); assert len(w.tabs()) == 3
+    b.refuse("open", "/nowhere")
+    b.do("close"); w.shows(a) if w.front() == a.dir else w.shows(c)
+    # A window of its own is still possible, and then the project isn't in a tab as well.
+    b.open()
+    try: assert "open already" in a.refuse("open", b.dir); assert len(w.tabs()) == 2
+    finally: b.do("close"); b.window.wait(10); b.window.stdout.close()
+
+def test_tabs_return(w):
+    """The tabs are there again after a crash, in their order."""
+    a, b, c, d = (w.project(x) for x in "abcd")
+    for e in (a, b, c, d): w.open(e)
+    b.do("move", "title", "--at", 1); wait_for(lambda: b.file()["clips"][0]["start"] == 1)
+    w.window.kill(); w.window.wait(); w.window.stdout.close()
+    shutil.rmtree(d.dir)
+    w.open(b)
+    assert w.order() == [a.dir, b.dir, c.dir] and w.front() == b.dir
+    assert len(w.hosts()) == 1, "tabs that nobody needs are awake"
+    is_near("start", b.clip("title")["start"], 1); a.do("check")
+
+def test_tabs_terminal(w):
+    """Each tab has a shell of its own, which goes on while others are in front."""
+    a, b = w.project("a"), w.project("b")
+    w.open(a); w.open(b); w.shows(b)
+    b.poke("key", "j", "cmd"); b.where("Terminal input")
+    b.poke("text", "pwd > here; echo $$ > shell"); b.poke("key", "enter"); b.wait_for("here", b.dir)
+    b.poke("text", "sleep 0.7; yes 0123456789 | head -20000; pwd > later"); b.poke("key", "enter")
+    # The keys for tabs work in there too.
+    b.poke("key", "1", "cmd"); w.shows(a)
+    a.refuse("where", "Terminal input")
+    a.poke("key", "right"); is_near("a key for the timeline", a.state()["playhead"], 1 / 30, 0.001)
+    a.poke("key", "j", "cmd"); a.poke("text", "pwd > here"); a.poke("key", "enter"); a.wait_for("here", a.dir)
+    b.wait_for("later", b.dir)
+    a.poke("key", "tab", "ctrl"); w.shows(b)
+    b.poke("text", "pwd > again"); b.poke("key", "enter"); b.wait_for("again", b.dir)
+    b.do("close"); w.shows(a)
+    def gone():
+        try: os.kill(int(b.read("shell")), 0)
+        except ProcessLookupError: return True
+    wait_for(gone)
+    a.poke("text", "pwd > still"); a.poke("key", "enter"); a.wait_for("still", a.dir)
+
+def test_tabs_loading(w):
+    """Whoever works in one tab sees how the assets of the others are doing."""
+    a, b = w.project("a"), w.project("b")
+    w.open(a); w.open(b); w.shows(b)
+    one = json.loads(a.do("task", "start", "A gasp", "--output", "gasp.mp4", "--at", 1, "--length", 2, "--track", "front", "--id", "gasp", "--json"))
+    two = json.loads(a.do("task", "start", "Rain", "--output", "rain.mp4", "--json"))
+    wait_for(lambda: w.tab(a)["loading"] == 2, 8)
+    assert w.tab(b)["loading"] == 0
+    b.where("Tab " + os.path.basename(a.dir) + ", 2 loading")
+    for t in (one, two): wait_for(lambda: json.loads(a.do("task", "show", t["id"], "--json"))["versions"][0]["status"] == "running", 8)
+    for t in (one, two): paint(a, json.loads(a.do("task", "show", t["id"], "--json")), "yellow", "640x360", 3)
+    wait_for(lambda: w.tab(a)["ready"], 10)
+    b.where("Tab " + os.path.basename(a.dir) + ", ready")
+    assert alike(pixel(a.still(2), 300, 200), (255, 255, 0))
+    # A new version takes its place there while nobody looks.
+    v = json.loads(a.do("task", "iterate", one["id"], "Bluer", "--swap", "--json"))["versions"][-1]
+    wait_for(lambda: json.loads(a.do("task", "show", one["id"], "--json"))["versions"][-1]["status"] == "running", 8)
+    paint(a, json.loads(a.do("task", "show", one["id"], "--json")), "blue", "640x360", 3)
+    wait_for(lambda: a.clip("gasp")["src"] == v["src"], 10)
+    wait_for(lambda: w.tab(a)["ready"], 10)
+    w.open(a); w.shows(a); wait_for(lambda: not w.tab(a)["ready"])
+    a.write("t3-down", "")
+    b.do("open", b.dir); w.shows(b)
+    a.do("task", "start", "Thunder", "--output", "thunder.mp4", "--at", 5, "--id", "thunder")
+    wait_for(lambda: w.tab(a)["failed"] == 1, 8)
+
+def test_tabs_duplicate(w):
+    """A copy of a project goes its own way, and gets what was still being made for the first one."""
+    a = w.project("a"); w.open(a)
+    done = a.task("start", "A cat", "--output", "cat.mp4"); paint(a, done, "yellow", "640x360", 2)
+    wait_for(lambda: json.loads(a.do("task", "show", done["id"], "--json"))["versions"][0]["status"] == "completed")
+    a.do("add", done["versions"][0]["src"], "--at", 5, "--id", "cat")
+    late = json.loads(a.do("task", "start", "A gasp", "--output", "gasp.mp4", "--at", 8, "--length", 1, "--id", "gasp", "--json"))
+    lost = json.loads(a.do("task", "start", "A dog", "--output", "dog.mp4", "--json"))
+    os.makedirs(a.dir + "/.git"); a.write(os.path.basename(a.dir) + ".mp4", "")
+    began = time.monotonic()
+    w.click(a, "Duplicate this project into a new tab"); wait_for(lambda: len(w.tabs()) == 2)
+    assert time.monotonic() - began < 2
+    b = Editor("x", opened=False, env=w.env); shutil.rmtree(b.dir); b.dir = a.dir + "-2"; w.all.append(b)
+    w.shows(b)
+    assert not os.path.exists(b.dir + "/.git") and not os.path.exists(f"{b.dir}/{os.path.basename(a.dir)}.mp4")
+    a.do("remove", "title"); b.do("move", "title", "--at", 0.5)
+    assert b.clip("title") and not a.clip("title")
+    assert alike(pixel(b.still(6), 300, 200), (255, 255, 0))
+    assert b.state()["placeholders"][0]["src"] == late["versions"][0]["src"], b.state()["placeholders"]
+    for t in (late, lost): wait_for(lambda: json.loads(a.do("task", "show", t["id"], "--json"))["versions"][0]["status"] == "running", 8)
+    paint(a, json.loads(a.do("task", "show", late["id"], "--json")), "blue", "640x360", 2)
+    wait_for(lambda: not b.state()["placeholders"], 10); assert alike(pixel(b.still(8.5), 300, 200), (0, 0, 255))
+    # One that fails there fails here too, and can be tried again.
+    a.write(json.loads(a.do("task", "show", lost["id"], "--json"))["versions"][0]["runId"], "completed")
+    wait_for(lambda: json.loads(b.do("task", "show", lost["id"], "--json"))["versions"][0]["status"] == "failed", 8)
+    # Another version of what was copied doesn't touch the first project.
+    b.do("task", "iterate", done["id"], "Two cats")
+    wait_for(lambda: json.loads(b.do("task", "show", done["id"], "--json"))["versions"][-1]["status"] == "running", 8)
+    mine, theirs = (json.loads(e.do("task", "show", done["id"], "--json")) for e in (b, a))
+    assert len(mine["versions"]) == 2 and len(theirs["versions"]) == 1 and mine["threadId"] != theirs["threadId"]
+    # And for agents.
+    c = a.dir + "-third"
+    try:
+        assert "Copied" in a.do("create", c, "--from", a.dir); assert json.load(open(c + "/project.json"))["clips"]
+        # The tasks know their folder by its real name, however it was given.
+        shutil.rmtree(c); c = a.dir + "-fourth"; link = w.caches + "/link"; os.symlink(os.path.dirname(a.dir), link)
+        a.do("create", f"{link}/{os.path.basename(c)}/", "--from", a.dir)
+        assert json.loads(a.do("task", "show", late["id"], "--json", "--project", c))["versions"][0]["status"] == "completed"
+        a.do("task", "iterate", done["id"], "Three cats", "--project", c)
+        a.refuse("create", c, "--from", a.dir); a.refuse("create", a.dir + "/inside", "--from", a.dir); a.refuse("create", c + "x", "--from", "/tmp")
+    finally: shutil.rmtree(c, ignore_errors=True)
+
+def test_tabs_rest(w):
+    """Many tabs don't need many compilers. One that rested is there again at once."""
+    all = [w.project(f"p{i}", c) for i, c in enumerate(("0xff0000", "0x00ff00", "0x0000ff", "0xffff00", "0x00ffff", "0xff00ff", "0xffffff"))]
+    for e in all: w.open(e); e.do("check")
+    wait_for(lambda: len(w.hosts()) <= 4, 10)
+    slow = 0
+    for e, color in zip(all, ((255, 0, 0), (0, 255, 0), (0, 0, 255), (255, 255, 0), (0, 255, 255), (255, 0, 255), (255, 255, 255))):
+        began = time.monotonic(); w.open(e); w.shows(e); slow = max(slow, time.monotonic() - began)
+        assert alike(pixel(e.still(1), 300, 200), color)
+        e.do("move", "title", "--at", 1); e.do("undo"); is_near("undone", e.clip("title")["start"], 0)
+    assert slow < 1.5, f"switching took {slow:.2f} s"
+    wait_for(lambda: len(w.hosts()) <= 4, 10)
+    w.reload = slow * 1000
+
+
 def run(name, test):
     began = time.time(); e = None
     try:
-        e = Editor(name[5:], size=(960, 540) if name == "slow_film" else (640, 360)); test(e); said = None
+        e = Tabs(name) if name.startswith("test_tabs") else Editor(name[5:], size=(960, 540) if name == "slow_film" else (640, 360)); test(e); said = None
     except Exception as x: said = "".join(traceback.format_exception(type(x), x, x.__traceback__)[-3:]) if not isinstance(x, AssertionError) else f"{x}  (line {traceback.extract_tb(x.__traceback__)[-1].lineno})"
     try:
         if e: e.close()
@@ -1127,7 +1353,7 @@ if __name__ == "__main__":
     def tell(r):
         global bad
         name, said, took, reload = r
-        print(f"{'FAIL' if said else 'ok  '} {name}  {took:.1f} s{f', a saved script shows after {reload:.0f} ms' if reload else ''}{chr(10) + '     ' + said if said else ''}", flush=True); bad += bool(said)
+        print(f"{'FAIL' if said else 'ok  '} {name}  {took:.1f} s{f', {reload:.0f} ms' if reload else ''}{chr(10) + '     ' + said if said else ''}", flush=True); bad += bool(said)
     for t in first: tell(run(*t))
     with concurrent.futures.ThreadPoolExecutor(5) as pool:
         for r in concurrent.futures.as_completed([pool.submit(run, *t) for t in tests if t not in first]): tell(r.result())

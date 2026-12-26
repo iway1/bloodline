@@ -1,5 +1,6 @@
-// One interactive shell per editor. The main loop pumps both ends without waiting, including
+// One interactive shell per tab. The main loop pumps both ends without waiting, including
 // while a command like "bloodline check" is waiting for that same loop to answer the socket.
+#import "seat.h"
 #import <AppKit/AppKit.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -11,8 +12,6 @@
 
 extern char **environ;
 enum { LINES = 1024, COLS = 512, ROWS = 128, INPUT = 65536 };
-static int master = -1;
-static pid_t shell;
 
 // Monochrome cells, with the last LINES lines in a ring. Keep the decoder across reads:
 // neither a UTF-8 character nor a cursor movement has to arrive all at once.
@@ -26,7 +25,13 @@ static struct {
     int need;
     uint8_t input[INPUT];
     size_t pending;
-} t;
+    // `fd` is one more than the pseudo-terminal's number, so that a seat begins without one.
+    int fd;
+    pid_t pid;
+} all[SEATS];
+#define t all[bl_at]
+#define master (t.fd - 1)
+#define shell t.pid
 
 static uint32_t *line(int y) { return t.cells[(t.top + y + LINES) % LINES]; }
 static int clamp(int n, int lo, int hi) { return n < lo ? lo : n > hi ? hi : n; }
@@ -121,7 +126,7 @@ void bl_term_close(void) {
     if (master >= 0) {
         pid_t fg = tcgetpgrp(master);
         if (fg > 0 && fg != getpgrp()) kill(-fg, SIGHUP);
-        close(master); master = -1;
+        close(master); t.fd = 0;
     }
     if (shell > 0) {
         // Give zsh a chance to hang up its jobs. A shell that ignores HUP can't hold the editor open.
@@ -149,14 +154,16 @@ int32_t bl_term_open(const uint8_t *dir, size_t dn, const uint8_t *root, size_t 
     char *args[] = {"env", path, "TERM=vt100", "PROMPT=%1~ %# ", "LC_CTYPE=UTF-8", "/bin/zsh", "-fi", NULL};
     int limit = getdtablesize();
     char **env = environ;
-    shell = forkpty(&master, NULL, NULL, NULL);
-    if (!shell) {
+    int fd = -1;
+    pid_t pid = forkpty(&fd, NULL, NULL, NULL);
+    if (!pid) {
         signal(SIGPIPE, SIG_DFL);
         for (int i = 3; i < limit; i++) close(i);
         if (!chdir(folder)) execve("/usr/bin/env", args, env);
         _exit(127);
     }
-    if (shell < 0) { master = -1; return 0; }
+    if (pid < 0) return 0;
+    t.fd = fd + 1; shell = pid;
     fcntl(master, F_SETFD, FD_CLOEXEC);
     if (fcntl(master, F_SETFL, O_NONBLOCK) < 0) { bl_term_close(); return 0; }
     return 1;

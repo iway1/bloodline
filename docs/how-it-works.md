@@ -22,6 +22,18 @@ Films compile in a second copy of Bloodshot, `vendor/films`, because Blood can't
 
 What can be made again lies in `~/Library/Caches/Bloodline`, never in the project's folder.
 
+## Tabs
+
+One process has one window, and every tab in it is a project (`app/tabs.blood`). A `Tab` holds what's cheap: the timeline with its undo steps, the playhead, the terminal, and what is loading. That is a few kilobytes, so there can be 24. What's expensive is its `Desk`: compilers, the process that draws scripts, and open footage. The tab in front always has one. Up to three others keep theirs for a minute after they were needed, and never lose it while a film renders or an agent waits. Waking up takes about a tenth of a second, and until the scripts are there the tab shows its last picture.
+
+What macOS keeps for a tab (socket, jobs, script process, shell, library snapshot) has a seat, a number in `app/native/seat.h`. The loop runs on one thread and says whose turn it is with `Mac.seat`. Seat 0 is the window's own.
+
+Tabs behind the one in front have their turn ten times a second. They take over what somebody writes into their project, collect assets, change over to new versions and save. Their shells are read every time, or a program that prints a lot would crawl. Each project still has its own socket and lock, so agents don't need to know about tabs. A command that needs scripts wakes the tab. `play`, `shot` and the test commands need the window, so a tab behind refuses them.
+
+The window has a socket too, `window` in the caches. `bloodline open` asks there first and only becomes the window if nobody answers. It holds a lock like a project's, so two started at once end up as one. `--window` leaves all that out, and so do most tests. The open tabs are written to `tabs` in the caches whenever they change, so they return after a crash.
+
+A copy of a project is made of APFS clones, next to its destination, and renamed when it's complete. History and the exported movie stay behind. The copied task records keep their versions and lose their thread, so two projects never talk in the same one. If a version was still being made, the record gets `follow`, the folder of the original task. The copy then looks there and clones the file when it's done, or fails with the same reason. A retry in the copy drops `follow` and starts a thread. The binding receipts have the folder in their name, so both can be valid at once.
+
 ## Library and background tasks
 
 The library is the project's `library/` folder. Files at its top level appear automatically. Import copies to a hidden file and renames it exclusively, so simultaneous imports with the same name get separate files. An agent task has its own UUID folder with a `.task.json` record. Its ID is also the asset ID. Each version records its prompt, run, status, reply and final source path. The controller and thread ID belong to the whole history. Copies carry the files and history. A local receipt in Application Support binds the thread to the original project path, so opening a project from someone else cannot poll or resume one of this Mac's threads.
@@ -68,7 +80,7 @@ The first time it opens, `app/native/terminal.m` starts macOS's interactive zsh 
 
 ## Commands
 
-`bloodline` with a command talks to the open editor through a socket, so a change shows up on screen and in undo. The editor holds a per-project lock until exit so a second window cannot take over the socket while the first is busy. If no editor is open, the same code changes the file directly. An export runs as a program of its own, so the editor stays quick meanwhile.
+`bloodline` with a command talks to the open editor through a socket, so a change shows up on screen and in undo. The editor holds a per-project lock until its tab closes so a second window cannot take over the socket while the first is busy. If no editor is open, the same code changes the file directly. An export runs as a program of its own, so the editor stays quick meanwhile.
 
 ## Sound
 
@@ -87,7 +99,8 @@ On a MacBook with an M4 Pro, macOS 15.4, with other programs open:
 | Script saved, until it's on screen | 95 to 200 ms, also when going from block to block. The first one after opening took 240 ms |
 | A mistake, until the message | about 200 ms |
 | The example in a real window, 1080p at 60 frames a second | 721 frames shown in 12 s, none missed |
-| Processor while nothing happens | about 1.5% |
+| Processor while nothing happens | about 1.5%, or 2.5% with 16 tabs |
+| Going to a tab that rested | about 0.1 s |
 | 3D film of 3 s at 1080p | draft after 13 s, all of it after about 3 minutes |
 | Install from nothing | 144 s, or 38 s if Blood has compiled it before |
 

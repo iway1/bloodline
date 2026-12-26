@@ -45,6 +45,7 @@ priv fn press(mut v: ui.View<Msg>, key: str, label: str, sign: str, words: str, 
 pub fn draw(u: Ui, mut v: ui.View<Msg>) {
     let ground = v.style(ui.Style { bg: .Some(hue(GROUND)) })
     v.col("window", ui.Box { w: .Fill, h: .Fill, style: ground }) { mut v =>
+        tab_row(mut v, u)
         bar(mut v, u)
         v.row("stage", ui.Box { w: .Fill, h: .Fill }) { mut v =>
             if u.catalog { asset_list(mut v, u) }
@@ -53,10 +54,10 @@ pub fn draw(u: Ui, mut v: ui.View<Msg>) {
         timeline(mut v, u)
         if u.term.open { terminal(mut v, u) }
     }
-    keys(mut v)
+    keys(mut v, u)
 }
 
-priv fn keys(mut v: ui.View<Msg>) {
+priv fn keys(mut v: ui.View<Msg>, u: Ui) {
     let no = ui.Mods {}
     let cmd = ui.Mods { cmd: true }
     let shift = ui.Mods { shift: true }
@@ -86,8 +87,79 @@ priv fn keys(mut v: ui.View<Msg>) {
     v.key(letter("e"), cmd, .Do { what: .Export })
     v.key(letter("n"), cmd, .Do { what: .New })
     v.key(.Escape, no, .Do { what: .Nothing })
+    // Those for tabs are also in `tab_key`, for the terminal, which gets every key.
+    v.key(letter("t"), cmd, .Do { what: .NewTab })
+    v.key(letter("d"), ui.Mods { cmd: true, shift: true }, .Do { what: .CopyTab })
+    v.key(letter("w"), cmd, .Do { what: .EndTab })
+    v.key(.Tab, ui.Mods { ctrl: true }, .Do { what: .NextTab })
+    v.key(.Tab, ui.Mods { ctrl: true, shift: true }, .Do { what: .TabBefore })
+    for x in ["]", "}"] { v.key(letter(x), ui.Mods { cmd: true, shift: true }, .Do { what: .NextTab }) }
+    for x in ["[", "{"] { v.key(letter(x), ui.Mods { cmd: true, shift: true }, .Do { what: .TabBefore }) }
+    for i in 1..10u32 { v.key(.Char { ch: 48u32 + i }, cmd, .Tab { i: nth(u, i) }) }
+}
+
+/// ⌘1 is the first tab, and ⌘9 the last one, however many there are.
+priv fn nth(u: Ui, i: u32) -> u64 { if i == 9u32 && u.tabs.len() > 0 { u.tabs.len() - 1 } else { i.to_u64() - 1 } }
+
+/// What a key does with the tabs, if anything.
+priv fn tab_key(u: Ui, key: ui.KeyIn, mods: ui.Mods) -> Option<Msg> {
+    if key is .Tab { return if mods.ctrl { .Some(.Do { what: if mods.shift { .TabBefore } else { .NextTab } }) } else { .None } }
+    if !mods.cmd { return .None }
+    let .Char { ch } = key else { return .None }
+    if !mods.shift && ch == 't' { return .Some(.Do { what: .NewTab }) }
+    if !mods.shift && ch == 'w' { return .Some(.Do { what: .EndTab }) }
+    if !mods.shift && ch >= '1' && ch <= '9' { return .Some(.Tab { i: nth(u, ch - 48u32) }) }
+    if mods.shift && (ch == ']' || ch == '}') { return .Some(.Do { what: .NextTab }) }
+    if mods.shift && (ch == '[' || ch == '{') { return .Some(.Do { what: .TabBefore }) }
+    .None
 }
 priv fn letter(s: str) -> ui.KeyIn { .Char { ch: s.byte(0).to_u32() } }
+
+// ── The tabs ─────────────────────────────────────────────────────────────────────────────────
+
+/// A tab says how its assets are doing, so that nobody has to go there to find out.
+priv fn tab_row(mut v: ui.View<Msg>, u: Ui) {
+    let st = v.style(ui.Style { bg: .Some(hue(GROUND)), pad: ui.Insets { left: 8.0, right: 8.0, top: 5.0 } })
+    v.row("tabs", ui.Box { w: .Fill, h: .Fixed { pt: TABS }, align: .Center, gap: 4.0, style: st }) { mut v =>
+        // They get narrower until all of them fit.
+        let wide = std.num.clamp<f32>((u.w - 100.0) / std.num.max<u64>(u.tabs.len(), 1).to_f32() - 4.0, 34.0, 210.0)
+        for i in 0..u.tabs.len() {
+            let t = u.tabs[i]
+            v.stack_ix(i, ui.Box { w: .Fixed { pt: wide }, h: .Fill, style: v.style(ui.Style { clip_children: true, radius: 7.0 }) }) { mut v =>
+                let (note, color) = tab_note(t)
+                let go = v.style(ui.Style { font: ui.Font.sized(0.0, 0u8), radius: 7.0, bg: .Some(hue(if t.front { RAISED } else { SURFACE })), hover_bg: .Some(hue(if t.front { RAISED } else { 0x1a1e23 })) })
+                v.button_box("go", "Tab ${t.name}${if note.len() > 0 { ", $note" } else { "" }}", .Fill, .Fill, go, .Tab { i })
+                v.describe(if t.front { ui.SELECTED } else { 0u8 }, "")
+                v.row("face", ui.Box { w: .Fill, h: .Fill, align: .Center, gap: 6.0, pad: ui.Insets { left: 10.0, right: 28.0 } }) { mut v =>
+                    v.decorative()
+                    if note.len() > 0 { v.rect("dot", ui.Box { w: .Fixed { pt: 6.0 }, h: .Fixed { pt: 6.0 }, style: v.style(ui.Style { bg: .Some(hue(color)), radius: 3.0 }) }) }
+                    if wide > 60.0 { say(mut v, "name", t.name, 12.5, if t.front { TEXT } else { QUIET }, ui.FACE_MEDIUM) }
+                    if note.len() > 0 && wide > 130.0 { say(mut v, "note", note, 11.0, color, ui.FACE_MEDIUM) }
+                }
+                if wide > 60.0 {
+                    v.row("end", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .End, pad: ui.Insets { right: 5.0 } }) { mut v =>
+                        v.stack("x", ui.Box { w: .Fixed { pt: 20.0 }, h: .Fixed { pt: 20.0 } }) { mut v =>
+                            let end = v.style(ui.Style { font: ui.Font.sized(0.0, 0u8), radius: 5.0, bg: .Some(faint(0xffffff, 0.0)), hover_bg: .Some(faint(0xffffff, 0.12)) })
+                            v.button_box("go", "Close ${t.name}", .Fill, .Fill, end, .CloseTab { i })
+                            v.col("face", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }) { mut v => v.decorative(); v.system_symbol("s", "xmark", 12.0, 8.5, ui.FACE_BOLD, ui.IconTint.Color { color: hue(QUIET) }) }
+                        }
+                    }
+                }
+            }
+        }
+        press(mut v, "new", "Open a project in a new tab", "plus", "", false, .NewTab)
+        press(mut v, "copy", "Duplicate this project into a new tab", "plus.square.on.square", "", false, .CopyTab)
+    }
+}
+
+/// What there is to say about a tab, and its color.
+priv fn tab_note(t: TabInfo) -> (str, u32) {
+    if t.failed > 0 { return ("${t.failed} failed", ALARM) }
+    if t.loading > 0 { return ("${t.loading} loading", 0xffd23e) }
+    if t.exporting { return ("exporting", FRESH) }
+    if t.ready { return ("ready", FRESH) }
+    ("", QUIET)
+}
 
 // ── The top ──────────────────────────────────────────────────────────────────────────────────
 
@@ -117,7 +189,7 @@ priv fn bar(mut v: ui.View<Msg>, u: Ui) {
 
 priv fn picture(mut v: ui.View<Msg>, u: Ui) {
     let room_w = std.num.max<f32>(u.w - 36.0 - (if u.catalog { 300.0 } else { 0.0 }), 80.0)
-    let room_h = std.num.max<f32>(u.h - BAR - u.timeline_h() - u.panel_h() - 28.0, 60.0)
+    let room_h = std.num.max<f32>(u.h - TABS - BAR - u.timeline_h() - u.panel_h() - 28.0, 60.0)
     let (pw, ph) = (u.e.p.width.to_f32(), u.e.p.height.to_f32())
     let fit = std.num.min<f32>(room_w / pw, room_h / ph)
     let (w, h) = (pw * fit, ph * fit)
@@ -491,6 +563,7 @@ priv fn terminal(mut v: ui.View<Msg>, u: Ui) {
                 match ev.kind {
                     .Key { key, .. } => {
                         if ev.mods.cmd && key == letter("j") { .Send(.Do { what: .Terminal }) }
+                        else if tab_key(u, key, ev.mods) is .Some(m) { .Send(move m) }
                         else { .Send(.Shell { kind: ev.kind.clone(), mods: ev.mods }) }
                     }
                     .Text { .. } | .Wheel { .. } | .Focus | .Blur | .Down { .. } => .Send(.Shell { kind: ev.kind.clone(), mods: ev.mods })

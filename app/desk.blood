@@ -23,6 +23,8 @@ pub linear struct Desk {
     ghosts: Vec<Ghost> = []
     /// Seconds by which their loading signs have turned.
     turned: f64 = 0.0
+    /// Whose programs it runs: the number that `Mac.seat` takes.
+    seat: u32 = 0u32
 }
 
 pub fn Desk.open(dir: str, p: Project, work: str, movies: str, home: str) -> Desk needs { std.sys.Fs, std.sys.Env, Mac, bloodshot.Host, ui.WindowHost } fails { bloodshot.Error } {
@@ -42,6 +44,7 @@ pub fn Desk.open(dir: str, p: Project, work: str, movies: str, home: str) -> Des
 }
 
 pub fn Desk.close(move d: Desk) needs { Mac, bloodshot.Host, ui.WindowHost } {
+    Mac.seat(d.seat)
     let Desk { s, lib, reader, .. } = move d
     Mac.job_stop(2u32)
     s.stop()
