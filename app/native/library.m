@@ -127,8 +127,40 @@ static void refresh(NSString *project, NSString *dir, NSMutableDictionary *t) {
     close(fd);
 }
 
+// Only explicit launches read guidance. Never include a linked file in a thread.
+static NSString *guidance(NSString *root, NSString *projectLibrary, NSString **error) {
+    NSString *global = NSProcessInfo.processInfo.environment[@"BLOODLINE_CONFIG"] ?: join(NSHomeDirectory(), @".bloodline");
+    NSMutableString *text = [NSMutableString stringWithFormat:
+        @"Asset tool executable (quote this path and run each subcommand with --help for options): %@\n"
+         "Commands: capture GAME TICK_OR_RANGE (60 ticks/sec, e.g. 300..600), reaction PROMPT, narrate TEXT.\n"
+         "Use capture for Vibe Party game PNGs or MP4s, reaction for Seedance 2.5 drafts via fal, "
+         "and narrate for ElevenLabs Turbo v2.5 via fal MP3s. Pass the exact primary path as --output. "
+         "Only generate requested media. Never print credentials or swap providers on failure. "
+         "The capture tool may use the game's build cache. Keep all video edits in the assigned output folder.\n"
+         "These are the current asset instructions, replacing earlier versions. Apply global defaults, "
+         "then project preferences, then the specific request.\n", join(root, @"skills/bloodline/asset.py")];
+    for (NSString *folder in @[global, projectLibrary]) {
+        NSString *path = join(folder, @"AGENTS.md");
+        struct stat st;
+        int result = lstat(path.fileSystemRepresentation, &st);
+        if (result && errno == ENOENT) continue;
+        NSString *rules = nil;
+        if (!result && file(folder, YES) && S_ISREG(st.st_mode) && st.st_size <= 32768)
+            rules = [NSString stringWithContentsOfFile:path encoding:NSUTF8StringEncoding error:nil];
+        if (!rules || [rules containsString:@"\0"]) {
+            *error = [NSString stringWithFormat:@"Use a regular UTF-8 file of at most 32 KiB for %@.", path];
+            return nil;
+        }
+        [text appendFormat:@"\n%@ asset instructions:\n%@\n", [folder isEqual:global] ? @"Global" : @"Project", rules];
+    }
+    [text appendString:@"\nTask request:\n"];
+    return text;
+}
+
 static NSDictionary *launch(NSString *project, NSDictionary *q, NSString **error) {
     NSString *root = join(project, @"library");
+    NSString *rules = guidance(q[@"root"], root, error);
+    if (!rules) return nil;
     BOOL again = [q[@"action"] isEqual:@"iterate"];
     NSString *key = again ? q[@"id"] : NSUUID.UUID.UUIDString.lowercaseString;
     if (!component(key) || ![q[@"prompt"] length]) { *error = @"Give the task a prompt and, for an iteration, its asset ID."; return nil; }
@@ -161,11 +193,11 @@ static NSDictionary *launch(NSString *project, NSDictionary *q, NSString **error
         if (again && blood(t[@"name"])) previous = [previous stringByAppendingFormat:@"Use the editable asset at %@ as your starting point if present. ", join(project,t[@"source"])];
         NSString *message = [NSString stringWithFormat:
             @"Bloodline background task, version %lu. Video project (absolute path): %@\n%@"
-             "Even if your working directory differs, work only in this video project. Leave project.json, other files and previous versions untouched. "
+             "Even if your working directory differs, write the deliverables only in this video project. Leave project.json, other files and previous versions untouched. "
              "Put all new outputs directly in this existing absolute folder: %@\n"
              "Primary output: %@. %@\n\n%@",
              (unsigned long)n, project, previous, stage, join(stage, t[@"name"]),
-             [t[@"text"] boolValue] ? @"For a text answer simply reply in this thread." : @"Write the finished file there before replying.", q[@"prompt"]];
+             [t[@"text"] boolValue] ? @"For a text answer simply reply in this thread." : @"Write the finished file there before replying.", [rules stringByAppendingString:q[@"prompt"]]];
         NSDictionary *handle = again ? [agent resume:t[@"threadId"] message:message error:error] : [agent start:message options:q error:error];
         if (!handle) { rmdir(stage.fileSystemRepresentation); return nil; }
         if (!component(handle[@"threadId"]) || ![handle[@"runId"] isKindOfClass:NSString.class] || ![handle[@"runId"] length] ||
@@ -190,7 +222,7 @@ static NSDictionary *catalog(NSString *project, BOOL poll, NSString *only) {
     NSString *root = join(project, @"library");
     NSMutableArray *tasks = [NSMutableArray array], *assets = [NSMutableArray array];
     if (file(root, YES)) for (NSString *key in names(root)) {
-        if (!component(key) || (only.length && ![key isEqual:only])) continue;
+        if ([key caseInsensitiveCompare:@"AGENTS.md"] == NSOrderedSame || !component(key) || (only.length && ![key isEqual:only])) continue;
         NSString *dir = join(root,key);
         NSMutableDictionary *t = readTask(dir);
         if (!t) {
@@ -228,6 +260,7 @@ static NSDictionary *catalog(NSString *project, BOOL poll, NSString *only) {
 
 static NSDictionary *importFile(NSString *root, NSString *path, NSString **error) {
     NSString *name = path.lastPathComponent;
+    if ([name caseInsensitiveCompare:@"AGENTS.md"] == NSOrderedSame) { *error = @"AGENTS.md is reserved for asset instructions."; return nil; }
     if (!component(name) || !file(path, NO)) { *error = @"Give a regular file to import."; return nil; }
     NSString *stage = join(root, [@"." stringByAppendingString:NSUUID.UUID.UUIDString]);
     NSError *why;

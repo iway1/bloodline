@@ -11,6 +11,9 @@ import atexit, concurrent.futures, json, math, os, shutil, signal, struct, subpr
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 CACHES = tempfile.mkdtemp(prefix="bl-caches-", dir="/tmp"); atexit.register(shutil.rmtree, CACHES, True)
 os.environ["BLOODLINE_CACHES"] = CACHES
+os.environ["BLOODLINE_CONFIG"] = CACHES
+with open(os.path.join(CACHES, "AGENTS.md"), "w") as rules:
+    rules.write("Global test preference")
 os.environ["BLOODLINE_T3"] = os.path.join(ROOT, "tests", "t3.py")
 BLOODLINE = os.path.join(ROOT, "target", "bloodline")
 SCRIPT = """namespace title
@@ -804,6 +807,27 @@ def test_blood_buttons(e):
     assert e.read(fork) == e.read(other) == e.read(src)
     e.do("undo")
     assert not e.clip("title-2-3")
+
+
+def test_asset_instructions(e):
+    os.makedirs(e.dir + "/library", exist_ok=True)
+    e.write("library/AGENTS.md", "Local test preference")
+    assert json.loads(e.do("library", "--json")) == []
+    e.refuse("library", "import", "library/AGENTS.md")
+    task = json.loads(e.do("task", "start", "One request", "--json"))
+    thread = task["threadId"]
+    message = json.loads(e.read(thread))["message"]
+    assert message.index("Global test preference") < message.index("Local test preference") < message.index("One request")
+    assert os.path.join(ROOT, "skills/bloodline/asset.py") in message
+    e.write(task["versions"][0]["runId"], "completed")
+    e.do("task", "show", task["id"])
+    e.write("library/AGENTS.md", "New preference")
+    e.do("task", "iterate", task["id"], "Another request")
+    message = json.loads(e.read(thread))["message"]
+    assert "New preference" in message and "Local test preference" not in message and message.endswith("Another request")
+    os.unlink(e.dir + "/library/AGENTS.md")
+    os.symlink(e.dir + "/project.json", e.dir + "/library/AGENTS.md")
+    assert "regular UTF-8" in e.refuse("task", "start", "Do not send")
 
 
 def test_task_versions(e):

@@ -15,6 +15,7 @@ pub struct Asset {
 
 @derive(std.Json)
 priv struct Request {
+    root: str
     action: str
     id: str = ""
     prompt: str = ""
@@ -25,10 +26,10 @@ priv struct Request {
     json: bool = false
 }
 
-pub fn catalog_command(dir: str, here: str, w: Words) -> str needs { Mac } fails { Oops } {
+pub fn catalog_command(dir: str, root: str, here: str, w: Words) -> str needs { Mac } fails { Oops } {
     if Mac.stamp("$dir/project.json") == 0i64 { fail oops("There's no project.json in $dir.") }
     let op = w.at(1)
-    let q = Request { action: op.clone(), json: w.named.contains("json") }
+    let q = Request { root: root.clone(), action: op.clone(), json: w.named.contains("json") }
     if w.at(0) == "library" {
         if op == "source" && w.all.len() == 3 {
             let src = asset_file(dir, w.at(2), 0u32)?
@@ -77,7 +78,7 @@ pub fn Ui.refresh_assets(mut u: Ui, mut buf: [u8]) -> bool needs { Mac } {
 pub fn Ui.collect_assets(mut u: Ui) needs { Mac } {
     if u.refresh_pending() && u.pending.len() > 0 {
         let buf = Vec.filled<u8>(1048576, 0u8)
-        let _ = Mac.catalog(u.dir, std.json.encode<Request>(Request { action: "assets", json: true }), mut buf)
+        let _ = Mac.catalog(u.dir, std.json.encode<Request>(Request { root: "", action: "assets", json: true }), mut buf)
     }
 }
 

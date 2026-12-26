@@ -34,7 +34,7 @@ priv const FOR_AGENTS: str = r##"# A Bloodline video
 This folder is a video. `project.json` is its timeline, `clips/` has the blocks that are Blood scripts, and `media/` the footage and sound.
 
 - Edit a script in `clips/` and save it. An open editor shows the new version at once.
-- `bloodline library --json` lists this video's assets. `bloodline task start "instructions" --output name.png` starts a T3 task. Use `task iterate <id> "changes"` for another version. Add the exact version path only if wanted, even while loading. For a background task, use the output folder you were given.
+- `bloodline library --json` lists this video's assets. `bloodline task start "instructions" --output name.png` starts a T3 task. Use `task iterate <id> "changes"` for another version. Add the exact version path only if wanted, even while loading. For a background task, use the asset tools and output folder in the task message. Task starts and revisions read ~/.bloodline/AGENTS.md and library/AGENTS.md.
 - For a library script, `bloodline library source <src>` gives the shared file. `add <src>` pins it and `add <src> --live` follows edits. To edit only one block run `bloodline override <clip>` and edit the returned file.
 - Change the timeline with the `bloodline` command, for example `bloodline move title --at 3`. `bloodline help` lists everything.
 - `bloodline help script` says what a script can draw with. Read it before you write one: Blood is new, so don't guess.
@@ -102,7 +102,7 @@ priv fn run(args: [str], here: str) -> (bool, str) needs { std.sys.Fs, std.sys.C
         if w.named.contains("json") { let (good, _) = u.mistakes(); return (good, u.state(true)) }
         return u.mistakes()
     }
-    if verb == "task" || verb == "library" { return (true, catalog_command(home.dir, here, w)?) }
+    if verb == "task" || verb == "library" { return (true, catalog_command(home.dir, home.root, here, w)?) }
     if verb == "export" { return (true, export(home, w)?) }
     if verb == "levels" {
         let answer: Vec<u8> = Vec.filled<u8>(4096, 0u8)
