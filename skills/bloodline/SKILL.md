@@ -59,6 +59,25 @@ Scripts draw flat pictures, and those reload at once. For real 3D with light and
 
 Work in the video folder or pass `--project <folder>`. Run `bloodline library --json` first to find existing assets and work in progress. To bring in an existing file, use `bloodline library import "path/to/file.mov" --json` or put it directly in `library/`. Import gives colliding names separate paths.
 
+### Asset instructions and tools
+
+For separate deliverables, start one task per output. Start independent jobs without waiting for the others. For revisions find the asset ID and use `task iterate` in the original video folder. Include the requested dimensions, timing, voice and any reference paths. Use MP4 for a game clip or reaction, PNG for a game still and MP3 for narration.
+
+Every start and iteration includes the current `~/.bloodline/AGENTS.md` (or `$BLOODLINE_CONFIG/AGENTS.md`), then this video's `library/AGENTS.md`, then the request. Both files are optional regular UTF-8 files up to 32 KiB each. They're sent to the task agent. Keep secrets out and review instructions from other people before launching. Library instructions are hidden from the asset list.
+
+**Inside an asset thread**, use the absolute tool path in the message as `$tool` and the exact primary filename including its directory as `$output`. Do not start another task. Examples for separate jobs follow.
+
+```sh
+"$tool" capture waddle 300 --output "$output"
+"$tool" capture waddle 300..600 --size 1080x1920 --clean --final --output "$output"
+"$tool" reaction "A streamer gasps and breaks into a grin" --aspect 9:16 --seconds 5 --output "$output"
+"$tool" narrate "Watch the last penguin." --voice Rachel --output "$output"
+```
+
+- Capture runs Vibe Party's `./slop capture` in `$BLOODLINE_GAME` (default `~/.t3/projects/slappy-hand-game`). Use ticks at 60 Hz, `300..` through the end, optional `--seed`, `--seat 0` to `3`, `--clean` to hide overlays, `--phone` for landscape touch layout or `--size` for explicit dimensions. Use `--final` for release captures.
+- Reactions use Seedance 2.5 draft at 480p, 4–30 seconds (default 5), default 16:9, silent unless `--audio`. Narration uses ElevenLabs Turbo v2.5 with a voice name or ID, default Rachel. Both spend fal credits. Use only when requested. The helper reads `FAL_KEY` or runs the user's private `fal-key` executable in the global config folder. Never print the key. Preserve the request ID and any draft ID in your reply. Check a failed job before retrying to avoid duplicate charges.
+- Verify the output and report any failure. Never write to an earlier version or substitute a different provider.
+
 ### Start a background task
 
 Give the agent arbitrary instructions, including the source, desired format and timing where relevant. It can generate or retrieve assets using its own tools and permissions. For example, to extract a shot from footage already in this project, run

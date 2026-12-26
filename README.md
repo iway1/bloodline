@@ -70,6 +70,18 @@ bloodline library
 
 Background tasks use a running T3 Code and `~/bin/t3`. If the project has no default model, pass both `--provider <id>` and `--model <slug>`. Use `bloodline task iterate <id> "Make it dusk"` for another version in the same thread. See [the skill](skills/bloodline/SKILL.md) for placement and version paths.
 
+### Instructions for asset threads
+
+Write defaults in `~/.bloodline/AGENTS.md` and per-video preferences in `library/AGENTS.md`. Bloodline sends both on each task start and revision. Keep secrets out of these files. For example, a video can specify “Use vertical shots and narrate in Rachel's voice.”
+
+```sh
+bloodline task start "Capture Waddle ticks 300..600, clean vertical" --output play.mp4
+bloodline task start "Make a five-second surprised reaction" --output reaction.mp4
+bloodline task start "Narrate: Watch the last penguin." --output voice.mp3
+```
+
+Each thread gets the [asset helper](skills/bloodline/asset.py). Gameplay uses a local Vibe Party checkout with `./slop capture` (set `BLOODLINE_GAME` in the agent environment). Seedance 2.5 Draft and ElevenLabs Turbo v2.5 both use paid fal requests. Set `FAL_KEY` in the agent environment or supply a private executable at `~/.bloodline/fal-key` that prints the key to the helper. See the [skill](skills/bloodline/SKILL.md) for flags and defaults.
+
 ### Editable Blood assets
 
 Import a `.blood` script or request one with `bloodline task start "Draw a title card" --output card.blood`. **Edit asset** opens the shared source. **Add at playhead** pins a version. **Add live** follows saves to the shared source. Select a block and choose **Edit block** for a private copy, **Pin** to freeze it, or **Link live** to follow the asset again. An open editor keeps the last good picture if a reload fails and shows the error on the block.
