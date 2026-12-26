@@ -225,7 +225,7 @@ pub struct Mixer {
 
 priv const TAIL: f64 = 4.0
 
-priv fn knob(effects: Vec<Effect>, kind: str, name: str) -> Option<f64> {
+priv fn setting(effects: Vec<Effect>, kind: str, name: str) -> Option<f64> {
     for e in effects { if e.on && e.kind == kind { return .Some(e.at(name)) } }
     .None
 }
@@ -254,7 +254,7 @@ pub fn Mixer.block(mut m: Mixer, p: Project, l: Library, mut out: Vec<f32>) {
         let any = false
         for c in p.clips {
             if c.track != t.id || c.muted || c.start >= t1 { continue }
-            let rings = c.start + c.length + (if knob(c.effects, "reverb", "amount").is_some() || knob(c.effects, "delay", "amount").is_some() { TAIL } else { 0.0 })
+            let rings = c.start + c.length + (if setting(c.effects, "reverb", "amount").is_some() || setting(c.effects, "delay", "amount").is_some() { TAIL } else { 0.0 })
             if rings <= t0 { continue }
             let .Some(f) = l.get(c.src) else { continue }
             if l.files[f].sound != .Here { continue }
@@ -288,8 +288,8 @@ pub fn Mixer.block(mut m: Mixer, p: Project, l: Library, mut out: Vec<f32>) {
 
 /// Puts a clip's own sound into `m.clip`, with its volume and its fades.
 priv fn Mixer.read(mut m: Mixer, c: Clip, f: File, t0: f64) {
-    let pitch = knob(c.effects, "pitch", "semitones") ?? 0.0
-    let lufs = knob(c.effects, "loudness", "lufs")
+    let pitch = setting(c.effects, "pitch", "semitones") ?? 0.0
+    let lufs = setting(c.effects, "loudness", "lufs")
     let which: Option<u64> = .None
     if pitch != 0.0 || lufs.is_some() { which = .Some(m.prepare(c, f, pitch, lufs.is_some())) }
     let level = from_db(c.volume)

@@ -1,45 +1,39 @@
 namespace bloodline
 
-pub fn main() fails { bloodshot.Error, std.sys.IoError } {
+pub fn main() fails { Oops, bloodshot.Error, std.sys.IoError } {
     provide { std.sys.Host, ui.WindowHost, bloodshot.Host, Mac } {
-        let home = "/tmp/code/bloodline"
-        let work = "/tmp/bl-test"
-        let s = Scripts.open("/tmp/bl-proj", work, home)
-        let k = s.find("clips/title.blood")
-        for _ in 0..2000 { let _ = s.tick(); if s.all[k].state != .Waiting && s.all[k].state != .Building { break }; Mac.nap(2u32) }
-        std.sys.Stdio.eprintln("trouble: ${s.trouble}, said: ${s.all[k].full}, version ${s.all[k].version}, ${s.all[k].took_ms} ms")
-        let scene = scene_of(Project {}, [])
-        let r = bloodshot.SceneReader.open(scene, scene.spec)?
-        defer r.close()
-        let look = Look {}
-        let given: Map<str, str> = Map.new<str, str>()
-        given.insert("Title", "It works")
-        given.insert("Accent", "#33dd88")
-        s.draw(k, 1.5, 4.0, 1920.0, 1080.0, given, mut look)
-        for c in s.all[k].controls { std.sys.Stdio.eprintln("control ${c.kind} ${c.name} ${c.value} ${c.words} ${c.from} ${c.to}") }
-        scene.rig.looks.push(move look)
-        let px: Vec<u8> = Vec.filled<u8>(scene.spec.frame_bytes(), 0u8)
-        r.read_bgra(scene, 1, one_sample(), mut px)?
-        std.sys.Fs.write("target/first.bgra", px)?
-
-        let l = Library.open("/tmp/bl-proj")
-        defer l.close()
-        let f = l.find("media/voice.wav")
-        std.sys.Stdio.eprintln("file $f: ${l.files[f - 1].bad}")
-        while l.busy() { let _ = l.tick(); Mac.nap(2u32) }
-        let p = Project { tracks: [Track { id: "T1" }] }
-        p.clips.push(Clip { id: "voice", track: "T1", src: "media/voice.wav", length: 3.0 })
-        let out: Vec<f32> = Vec.filled<f32>(BLOCK * 2, 0.0)
-        for e in effect_kinds() {
-            if e.does == .Picture { continue }
-            p.clips[0].effects = [filled(Effect { kind: e.kind.clone() })]
-            let m = Mixer {}
-            m.seek(p, l, 0)
-            let (peak, sum) = (0.0f32, 0.0f64)
+        let u = Ui { name: "First film", now: std.sys.Clock.now() }
+        let d = Desk.open("/tmp/bl-proj", u.e.p, "/tmp/bl-test", "/tmp/code/bloodline")?
+        defer d.close()
+        for src in ["media/bars.mp4", "media/voice.wav"] { let k = d.lib.find(src) - 1; u.e.longs.insert(src.clone(), d.lib.files[k].long) }
+        let v = u.e.add("media/bars.mp4", "", 0.0, 0.0, "", 2)?
+        let t = u.e.add("clips/title.blood", "", 1.0, 0.0, "", 1)?
+        let s = u.e.add("media/voice.wav", "", 1.0, 0.0, "", 3)?
+        u.e.put_effects_of(s, [filled(Effect { kind: "compressor" })], "", 3)?
+        let q = u.e.add("media/square.png", "", 5.2, 2.0, "", 3)?
+        d.meet(mut u.e)
+        for _ in 0..3000 { let _ = d.s.tick(); let _ = d.lib.tick(); if d.s.all[0].state == .Ready && !d.lib.busy() { break }; Mac.nap(1u32) }
+        u.at = 2.5
+        u.pick = t.clone()
+        let _ = (v, q)
+        d.draw(u.e.p, u.at)?
+        d.meet(mut u.e)
+        u.scripts = d.s.all.clone()
+        while d.film(u.e.p) { }
+        let sh = ui.Window.open(1440.0, 900.0, "Bloodline", ui.tokens.Theme.Dark, ui.SurfaceMode.Headless {})
+        defer sh.close()
+        let scene = ui.Scene.open<Msg>(256, 1440.0, 900.0)
+        let b = Board {}
+        paint_board(mut b, u, d, 2.0)
+        if ui.ExternalSlot.new(1u32) is .Some(slot) { std.sys.Stdio.eprintln("up ${sh.upload_external(slot, d.px, 1920, 1080, .Bgra8)}") }
+        if ui.ExternalSlot.new(2u32) is .Some(slot) { std.sys.Stdio.eprintln("up ${sh.upload_external(slot, b.px, b.w, b.h, .Rgba8)}") }
+        for k in 0..3u64 {
             let a = std.sys.Clock.now()
-            for _ in 0..281 { m.block(p, l, mut out); for x in out { if x.abs() > peak { peak = x.abs() }; sum += (x * x).to_f64() } }
-            std.sys.Stdio.eprintln("${e.kind}: peak $peak, rms ${std.f64.sqrt(sum / (281.0 * BLOCK.to_f64() * 2.0))}, ${(std.sys.Clock.now() - a) / 1000} us")
+            scene.invalidate()
+            let kind = scene.step_host_with(u, mut sh) { u, mut v => draw(u, mut v) }
+            let _ = sh.present(mut scene, kind, false)
+            std.sys.Stdio.eprintln("window $k ${(std.sys.Clock.now() - a) / 1000} us")
         }
-        s.stop()
+        std.sys.Stdio.eprintln("shot ${sh.screenshot("target/ui.png")}")
     }
 }

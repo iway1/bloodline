@@ -43,7 +43,8 @@ pub struct Shape {
     pub k: f32 = 0.0
 }
 
-/// Something people can change in the editor without touching the code.
+/// Something people can change in the editor without touching the code. It says what the script would take
+/// by itself; the editor knows what was set instead.
 @repr(C)
 @derive(Copy)
 pub struct Control {
@@ -260,7 +261,7 @@ pub fn Pen.group(mut p: Pen, g: Group, inside: |mut Pen| -> ()) {
 pub fn Pen.number(mut p: Pen, name: str, start: f32, from: f32, to: f32) -> f32 {
     let now = match p.find(name) { .Some((lo, hi)) => read_number(p.given[lo..hi]), .None => start }
     let (at, len) = p.say(name)
-    p.controls.push(Control { at: at, len: len, value: now, from: from, to: to })
+    p.controls.push(Control { at: at, len: len, value: start, from: from, to: to })
     now
 }
 
@@ -268,7 +269,7 @@ pub fn Pen.number(mut p: Pen, name: str, start: f32, from: f32, to: f32) -> f32 
 pub fn Pen.toggle(mut p: Pen, name: str, start: bool) -> bool {
     let now = match p.find(name) { .Some((lo, hi)) => read_number(p.given[lo..hi]) > 0.5, .None => start }
     let (at, len) = p.say(name)
-    p.controls.push(Control { kind: 3, at: at, len: len, value: if now { 1.0 } else { 0.0 }, to: 1.0 })
+    p.controls.push(Control { kind: 3, at: at, len: len, value: if start { 1.0 } else { 0.0 }, to: 1.0 })
     now
 }
 
@@ -276,7 +277,7 @@ pub fn Pen.toggle(mut p: Pen, name: str, start: bool) -> bool {
 pub fn Pen.color(mut p: Pen, name: str, start: u32) -> Color {
     let now = match p.find(name) { .Some((lo, hi)) => read_number(p.given[lo..hi]).to_u32(), .None => start }
     let (at, len) = p.say(name)
-    p.controls.push(Control { kind: 1, at: at, len: len, value: now.to_f32() })
+    p.controls.push(Control { kind: 1, at: at, len: len, value: start.to_f32() })
     rgb(now)
 }
 
@@ -287,7 +288,7 @@ pub fn Pen.words(mut p: Pen, name: str, start: str) -> str {
         .None => start.clone()
     }
     let (at, len) = p.say(name)
-    let (_, more) = p.say(now)
+    let (_, more) = p.say(start)
     p.controls.push(Control { kind: 2, at: at, len: len, more: more })
     now
 }

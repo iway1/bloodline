@@ -22,6 +22,8 @@ pub struct Clip {
     /// Where in the file it begins.
     from: f64 = 0.0
     speed: f64 = 1.0
+    /// How long the clip was before it was split, so that a script goes on as if it were still one. 0: never split.
+    whole: f64 = 0.0
     /// How far it's moved from the middle.
     x: f64 = 0.0
     y: f64 = 0.0
@@ -106,7 +108,7 @@ pub fn Project.add_track(mut p: Project, front: bool) -> str {
     while p.track("T$n").is_some() { n += 1 }
     let id: str = "T$n"
     let t = Track { id: id.clone() }
-    if front { p.tracks.insert(0, move t) } else { p.tracks.push(move t) }
+    if front { try { p.tracks.insert(0, move t)? } catch { _ => () } } else { p.tracks.push(move t) }
     id
 }
 
@@ -203,6 +205,7 @@ pub fn write_project(p: Project) -> str {
         o.push_str("\"id\": ${std.json.encode<str>(c.id)}, \"track\": ${std.json.encode<str>(c.track)}, \"src\": ${std.json.encode<str>(c.src)}, \"start\": ${short(c.start)}, \"length\": ${short(c.length)}")
         put_number(mut o, "from", c.from, 0.0)
         put_number(mut o, "speed", c.speed, 1.0)
+        put_number(mut o, "whole", c.whole, 0.0)
         put_number(mut o, "x", c.x, 0.0)
         put_number(mut o, "y", c.y, 0.0)
         put_number(mut o, "scale", c.scale, 1.0)

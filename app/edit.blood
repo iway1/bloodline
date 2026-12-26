@@ -1,0 +1,401 @@
+/// Everything that can be done to a project. The window and the `bloodline` command both come here, so
+/// whatever a mouse can do, an agent can do too, and both can take it back.
+namespace bloodline
+
+pub struct Edit {
+    p: Project = Project {}
+    /// Goes up with every change.
+    rev: u64 = 0
+    undo: Vec<Project> = []
+    redo: Vec<Project> = []
+    /// What the last change was about, and when. A slider makes many changes, and only one step back.
+    tag: str = ""
+    at_ns: u64 = 0
+    /// Somebody holds the mouse. Until they let go, it's all one step.
+    holding: bool = false
+    /// Clips that the last change touched, for the window to flash.
+    touched: Vec<str> = []
+    /// How long the files are that have an end, in seconds.
+    longs: Map<str, f64> = Map.new<str, f64>()
+    /// Which controls each script has, once it has been drawn.
+    controls: Map<str, Vec<Control>> = Map.new<str, Vec<Control>>()
+}
+
+priv const STEPS: u64 = 200
+/// The shortest that a clip can be, in seconds. The window and the commands round to frames themselves.
+pub const SHORTEST: f64 = 0.04
+
+/// Puts a changed project in place of the one before. `tag` is empty for a step of its own.
+pub fn Edit.commit(mut e: Edit, move next: Project, tag: str, now: u64) fails { Oops } {
+    next.check()?
+    next.fill()
+    e.touched.clear()
+    for c in next.clips {
+        let same = false
+        for o in e.p.clips { if o.id == c.id { same = o == c; break } }
+        if !same { e.touched.push(c.id.clone()) }
+    }
+    if next == e.p { return }
+    if tag.len() == 0 || tag != e.tag || (now - e.at_ns > 1500000000 && !e.holding) || e.undo.len() == 0 {
+        if e.undo.len() >= STEPS { e.undo.remove(0) catch { _ => Project {} } }
+        e.undo.push(e.p.clone())
+    }
+    e.tag = tag.clone()
+    e.at_ns = now
+    e.redo.clear()
+    e.p = move next
+    e.rev += 1
+}
+
+pub fn Edit.back(mut e: Edit) -> bool {
+    let p = e.undo.pop() catch { _ => return false }
+    e.swap(move p, false)
+    true
+}
+pub fn Edit.again(mut e: Edit) -> bool {
+    let p = e.redo.pop() catch { _ => return false }
+    e.swap(move p, true)
+    true
+}
+priv fn Edit.swap(mut e: Edit, move p: Project, forward: bool) {
+    e.touched.clear()
+    for c in p.clips {
+        let same = false
+        for o in e.p.clips { if o.id == c.id { same = o == c; break } }
+        if !same { e.touched.push(c.id.clone()) }
+    }
+    let was = e.p.clone()
+    if forward { e.undo.push(move was) } else { e.redo.push(move was) }
+    e.p = move p
+    e.tag = ""
+    e.rev += 1
+}
+
+// ── Single steps ─────────────────────────────────────────────────────────────────────────────
+
+priv fn Edit.need(e: Edit, id: str) -> u64 fails { Oops } {
+    if e.p.clip(id) is .Some(i) { return i }
+    let all: str = ""
+    for c in e.p.clips { all.push(if all.len() > 0 { ", " } else { "" }); all.push(c.id) }
+    fail oops(if all.len() > 0 { "There's no clip called $id. There are $all." } else { "There's no clip called $id. The project has none yet." })
+}
+priv fn Edit.need_track(e: Edit, id: str) -> u64 fails { Oops } {
+    if e.p.track(id) is .Some(i) { return i }
+    let all: str = ""
+    for t in e.p.tracks { all.push(if all.len() > 0 { ", " } else { "" }); all.push(t.id) }
+    fail oops("There's no track called $id. There are $all. Use front or back for a new one.")
+}
+
+priv fn need_room(p: Project, track: str, start: f64, length: f64, except: str) fails { Oops } {
+    for c in p.clips {
+        if c.track == track && c.id != except && c.start < start + length - 0.0005 && start < c.start + c.length - 0.0005 {
+            fail oops("There's no room on $track from ${short(start)} to ${short(start + length)}: ${c.id} is there from ${short(c.start)} to ${short(c.start + c.length)}. Take another time, another track, or front or back for a new one.")
+        }
+    }
+}
+
+/// Does it only have sound?
+pub fn only_sound(src: str) -> bool { kind_of(src) is .Sound }
+
+/// A track for something new: one that has the same sort of thing and room for it, or a new one.
+priv fn find_track(mut p: Project, src: str, start: f64, length: f64) -> str {
+    let sound = only_sound(src)
+    let found: str = ""
+    for t in p.tracks {
+        let fits = true
+        for c in p.clips { if c.track == t.id && only_sound(c.src) != sound { fits = false; break } }
+        if fits && p.room(t.id, start, length, "") { found = t.id.clone(); if !sound { break } }
+    }
+    if found.len() > 0 { found } else { p.add_track(!sound) }
+}
+
+/// Reads where to put something: the name of a track, or `front` or `back` for a new one.
+priv fn Edit.place(e: Edit, mut p: Project, track: str) -> str fails { Oops } {
+    if track == "front" { return p.add_track(true) }
+    if track == "back" { return p.add_track(false) }
+    let _ = e.need_track(track)?
+    track.clone()
+}
+
+/// Drops tracks that a move has left empty, if they never had anything done to them.
+priv fn tidy(mut p: Project, was: str) {
+    for c in p.clips { if c.track == was { return } }
+    if p.track(was) is .Some(i) {
+        let t = p.tracks[i]
+        if p.tracks.len() > 1 && !t.hidden && !t.muted && t.volume == 0.0 && t.effects.len() == 0 { try { let _ = p.tracks.remove(i)? } catch { _ => () } }
+    }
+}
+
+/// How long a clip of this file can be. Scripts and pictures never end.
+priv fn Edit.most(e: Edit, c: Clip) -> f64 {
+    if e.longs.lookup(c.src) is .Some(x) { if x > 0.0 { return std.num.max<f64>((x - c.from) / c.speed, SHORTEST) } }
+    86000.0
+}
+
+pub fn Edit.add(mut e: Edit, src: str, track: str, at: f64, length: f64, id: str, now: u64) -> str fails { Oops } {
+    let p = e.p.clone()
+    let name = if id.len() > 0 { id.clone() } else { p.free_id(stem(src)) }
+    let start = p.frame_at(at)
+    let c = Clip { id: name.clone(), track: "", src: src.clone(), start }
+    let usual = if e.longs.lookup(src) is .Some(x) { x } else { 4.0 }
+    c.length = std.num.clamp<f64>(if length > 0.0 { length } else { usual }, SHORTEST, e.most(c))
+    c.track = if track.len() > 0 { e.place(mut p, track)? } else { find_track(mut p, src, start, c.length) }
+    need_room(p, c.track, start, c.length, "")?
+    p.clips.push(move c)
+    e.commit(move p, "", now)?
+    name
+}
+
+pub fn Edit.move_to(mut e: Edit, id: str, start: f64, track: str, tag: str, now: u64) fails { Oops } {
+    let i = e.need(id)?
+    let p = e.p.clone()
+    let to = if track.len() > 0 { e.place(mut p, track)? } else { p.clips[i].track.clone() }
+    let was = p.clips[i].track.clone()
+    let at = p.frame_at(start)
+    need_room(p, to, at, p.clips[i].length, id)?
+    p.clips[i].start = at
+    p.clips[i].track = to.clone()
+    if to != was { tidy(mut p, was) }
+    e.commit(move p, tag, now)?
+}
+
+/// Gives a clip another beginning and end on the timeline. What it shows in between stays where it is.
+pub fn Edit.trim(mut e: Edit, id: str, start: f64, end: f64, tag: str, now: u64) fails { Oops } {
+    let i = e.need(id)?
+    let p = e.p.clone()
+    let c = p.clips[i].clone()
+    let (a, b) = (p.frame_at(start), p.frame_at(end))
+    if b - a < SHORTEST - 0.0001 { fail oops("$id would end before it begins. It needs at least one or two frames.") }
+    if a != c.start {
+        // A script begins again wherever its block begins. A video goes on from the same picture.
+        let k = kind_of(c.src)
+        if !(k is .Script | .Picture) || c.whole > 0.0 {
+            let from = c.from + (a - c.start) * c.speed
+            if from < -0.001 { fail oops("$id can't begin before ${short(c.start - c.from / c.speed)}: that's where its file begins.") }
+            c.from = std.num.max<f64>(from, 0.0)
+        }
+        c.start = a
+    }
+    c.length = b - a
+    let most = e.most(c)
+    if c.length > most + 0.01 { fail oops("$id can't go on after ${short(a + most)}: that's where its file ends.") }
+    need_room(p, c.track, c.start, c.length, id)?
+    p.clips[i] = move c
+    e.commit(move p, tag, now)?
+}
+
+/// Cuts a clip in two and answers the name of the second one.
+pub fn Edit.split(mut e: Edit, id: str, at: f64, now: u64) -> str fails { Oops } {
+    let i = e.need(id)?
+    let p = e.p.clone()
+    let t = p.frame_at(at)
+    let c = p.clips[i].clone()
+    if t < c.start + SHORTEST - 0.0001 || t > c.start + c.length - SHORTEST + 0.0001 { fail oops("$id goes from ${short(c.start)} to ${short(c.start + c.length)}. ${short(at)} isn't inside it.") }
+    let two = c.clone()
+    if c.src.ends_with(".blood") && c.whole == 0.0 { let w = c.from + c.length * c.speed; c.whole = w; two.whole = w }
+    c.length = t - c.start
+    c.fade_out = 0.0
+    two.id = p.free_id(id)
+    two.start = t
+    two.from = two.from + c.length * c.speed
+    two.length = two.length - c.length
+    two.fade_in = 0.0
+    let name = two.id.clone()
+    p.clips[i] = move c
+    try { p.clips.insert(i + 1, move two)? } catch { _ => () }
+    e.commit(move p, "", now)?
+    name
+}
+
+pub fn Edit.duplicate(mut e: Edit, id: str, at: f64, track: str, now: u64) -> str fails { Oops } {
+    let i = e.need(id)?
+    let p = e.p.clone()
+    let c = p.clips[i].clone()
+    c.id = p.free_id(id)
+    c.start = p.frame_at(if at >= 0.0 { at } else { c.start + c.length })
+    if track.len() > 0 { c.track = e.place(mut p, track)? }
+    else if !p.room(c.track, c.start, c.length, "") { c.track = find_track(mut p, c.src, c.start, c.length) }
+    need_room(p, c.track, c.start, c.length, "")?
+    let name = c.id.clone()
+    p.clips.push(move c)
+    e.commit(move p, "", now)?
+    name
+}
+
+pub fn Edit.remove(mut e: Edit, id: str, now: u64) fails { Oops } {
+    let i = e.need(id)?
+    let p = e.p.clone()
+    let was = p.clips[i].track.clone()
+    try { let _ = p.clips.remove(i)? } catch { _ => () }
+    tidy(mut p, was)
+    e.commit(move p, "", now)?
+}
+
+/// Everything after a clip on its track moves up to it, so that no gap stays.
+pub fn Edit.close_gap(mut e: Edit, id: str, now: u64) fails { Oops } {
+    let i = e.need(id)?
+    let p = e.p.clone()
+    let (track, start, length) = (p.clips[i].track.clone(), p.clips[i].start, p.clips[i].length)
+    try { let _ = p.clips.remove(i)? } catch { _ => () }
+    for c in mut p.clips { if c.track == track && c.start > start { c.start = p.frame_at(c.start - length) } }
+    tidy(mut p, track)
+    e.commit(move p, "", now)?
+}
+
+// ── Values ───────────────────────────────────────────────────────────────────────────────────
+
+priv fn number(name: str, value: str, from: f64, to: f64) -> f64 fails { Oops } {
+    let v = value.trim().clone()
+    let x = try { std.num.parse_f64(v)? } catch { _ => fail oops("$name needs a number, not \"$value\".") }
+    if !(x >= from && x <= to) { fail oops("$name goes from ${short(from)} to ${short(to)}, not $value.") }
+    x
+}
+priv fn yes(name: str, value: str) -> bool fails { Oops } {
+    for w in ["true", "yes", "on", "1"] { if value == w { return true } }
+    for w in ["false", "no", "off", "0"] { if value == w { return false } }
+    fail oops("$name is true or false, not \"$value\".")
+}
+
+pub const VALUES: [str; 16] = ["start", "length", "from", "speed", "x", "y", "scale", "turn", "opacity", "fade_in", "fade_out", "volume", "muted", "id", "src", "track"]
+
+/// Sets one thing about a clip, a track or the video, by name. What isn't a value of the clip is a control of its script.
+pub fn Edit.set(mut e: Edit, who: str, name: str, value: str, tag: str, now: u64) fails { Oops } {
+    let p = e.p.clone()
+    if who == "video" {
+        if name == "width" { p.width = number(name, value, 16.0, 7680.0)?.to_u32() }
+        else if name == "height" { p.height = number(name, value, 16.0, 7680.0)?.to_u32() }
+        else if name == "fps" { p.fps = number(name, value, 24.0, 60.0)?.to_u32() }
+        else { fail oops("The video has a width, a height and fps, but no $name.") }
+        e.commit(move p, tag, now)?
+        return
+    }
+    if p.track(who) is .Some(i) {
+        if name == "volume" { p.tracks[i].volume = number(name, value, -60.0, 24.0)? }
+        else if name == "muted" { p.tracks[i].muted = yes(name, value)? }
+        else if name == "hidden" { p.tracks[i].hidden = yes(name, value)? }
+        else if name == "id" {
+            if value.len() == 0 { fail oops("A track needs a name.") }
+            for c in mut p.clips { if c.track == who { c.track = value.clone() } }
+            p.tracks[i].id = value.clone()
+        } else { fail oops("A track has volume, muted, hidden and id, but no $name.") }
+        e.commit(move p, tag, now)?
+        return
+    }
+    let i = e.need(who)?
+    if name == "start" { e.move_to(who, number(name, value, 0.0, 86000.0)?, "", tag, now)?; return }
+    if name == "track" { e.move_to(who, p.clips[i].start, value, tag, now)?; return }
+    if name == "length" { let a = p.clips[i].start; e.trim(who, a, a + number(name, value, SHORTEST, 86000.0)?, tag, now)?; return }
+    if name == "from" { p.clips[i].from = number(name, value, 0.0, 86000.0)? }
+    else if name == "speed" {
+        // It shows the same as before, only faster or slower.
+        let x = number(name, value, 0.1, 10.0)?
+        let k = kind_of(p.clips[i].src)
+        if !(k is .Script | .Picture) { p.clips[i].length = std.num.max<f64>(p.frame_at(p.clips[i].length * p.clips[i].speed / x), SHORTEST) }
+        p.clips[i].speed = x
+        need_room(p, p.clips[i].track, p.clips[i].start, p.clips[i].length, who)?
+    }
+    else if name == "x" { p.clips[i].x = number(name, value, -20000.0, 20000.0)? }
+    else if name == "y" { p.clips[i].y = number(name, value, -20000.0, 20000.0)? }
+    else if name == "scale" { p.clips[i].scale = number(name, value, 0.0, 50.0)? }
+    else if name == "turn" { p.clips[i].turn = number(name, value, -36000.0, 36000.0)? }
+    else if name == "opacity" { p.clips[i].opacity = number(name, value, 0.0, 1.0)? }
+    else if name == "fade_in" { p.clips[i].fade_in = number(name, value, 0.0, 600.0)? }
+    else if name == "fade_out" { p.clips[i].fade_out = number(name, value, 0.0, 600.0)? }
+    else if name == "volume" { p.clips[i].volume = number(name, value, -60.0, 24.0)? }
+    else if name == "muted" { p.clips[i].muted = yes(name, value)? }
+    else if name == "src" { p.clips[i].src = value.clone() }
+    else if name == "id" { if value.len() == 0 { fail oops("A clip needs a name.") }; p.clips[i].id = value.clone() }
+    else {
+        if !p.clips[i].src.ends_with(".blood") { fail oops("$who has no $name. It has ${std.text.join(VALUES.to_vec(), ", ")}.") }
+        let put = value.clone()
+        if e.controls.lookup(p.clips[i].src) is .Some(all) {
+            let known = false
+            let names: str = ""
+            for c in all {
+                names.push(if names.len() > 0 { ", " } else { "" })
+                names.push(c.name)
+                if c.name != name { continue }
+                known = true
+                if c.kind == 0u32 { let _ = number(name, value, c.from, c.to)? }
+                else if c.kind == 1u32 { put = color(name, value)? }
+                else if c.kind == 3u32 { put = if yes(name, value)? { "1" } else { "0" } }
+            }
+            if !known { fail oops(if names.len() > 0 { "$who has no $name. Its script has the controls $names, and every clip has ${std.text.join(VALUES.to_vec(), ", ")}." } else { "$who has no $name, and its script has no controls. Every clip has ${std.text.join(VALUES.to_vec(), ", ")}." }) }
+        }
+        p.clips[i].controls.insert(name.clone(), move put)
+    }
+    e.commit(move p, tag, now)?
+}
+
+/// `#ff4d2e`, whether it came with the # or not.
+priv fn color(name: str, value: str) -> str fails { Oops } {
+    let v = lower(value.trim())
+    let hex = if v.starts_with("#") { v[1..v.len()].clone() } else { v.clone() }
+    let good = hex.len() == 6
+    for i in 0..hex.len() { let c = hex.byte(i); if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')) { good = false } }
+    if !good { fail oops("$name needs a color like #ff4d2e, not \"$value\".") }
+    "#$hex"
+}
+
+// ── Effects ──────────────────────────────────────────────────────────────────────────────────
+
+/// The effects of a clip, of a track, or of the whole video's sound (`video`).
+pub fn Edit.effects_of(e: Edit, who: str) -> Vec<Effect> fails { Oops } {
+    if who == "video" { return e.p.effects.clone() }
+    if e.p.track(who) is .Some(i) { return e.p.tracks[i].effects.clone() }
+    e.p.clips[e.need(who)?].effects.clone()
+}
+
+pub fn Edit.put_effects_of(mut e: Edit, who: str, move all: Vec<Effect>, tag: str, now: u64) fails { Oops } {
+    let p = e.p.clone()
+    if who == "video" || p.track(who).is_some() {
+        for x in all { if !x.is_sound() { fail oops("${x.kind} changes a picture, so it only works on a clip.") } }
+    }
+    if who == "video" { p.effects = move all }
+    else if p.track(who) is .Some(i) { p.tracks[i].effects = move all }
+    else { p.clips[e.need(who)?].effects = move all }
+    e.commit(move p, tag, now)?
+}
+
+/// Which effect is meant: its number, counted from 1, or its name if there's only one of them.
+pub fn which_effect(all: [Effect], who: str, word: str) -> u64 fails { Oops } {
+    let n = std.num.parse_u64(word) catch { _ => 0u64 }
+    if n >= 1 && n <= all.len() { return n - 1 }
+    let have: str = ""
+    for i in 0..all.len() {
+        if all[i].kind == word { return i }
+        have.push(if have.len() > 0 { ", " } else { "" })
+        have.push("${i + 1} ${all[i].kind}")
+    }
+    fail oops(if have.len() > 0 { "$who has no effect $word. It has $have." } else { "$who has no effects." })
+}
+
+/// Reads `threshold=-20` into an effect.
+pub fn turn_knob(mut x: Effect, word: str) fails { Oops } {
+    let (name, value) = pair(word)?
+    x.set.insert(name.clone(), number(name, value, -100000.0, 100000.0)?)
+    x.check()?
+}
+
+/// `name=value`
+pub fn pair(word: str) -> (str, str) fails { Oops } {
+    let .Some(k) = seek(word, "=", 0) else { fail oops("\"$word\" should look like name=value.") }
+    (word[0..k].clone(), word[k + 1..word.len()].clone())
+}
+
+/// 2.5, 0:02.15 (minutes, seconds, frames), +1 or -0.5 from `now`.
+pub fn read_time(word: str, now: f64, fps: u32) -> f64 fails { Oops } {
+    let w = word.trim().clone()
+    let by = w.starts_with("+") || w.starts_with("-")
+    let t = if by { w[1..w.len()].clone() } else { w.clone() }
+    if t.ends_with("s") { t = t[0..t.len() - 1].clone() }
+    let x = try {
+        if seek(t, ":", 0) is .Some(k) {
+            let m = std.num.parse_f64(t[0..k])?
+            let rest = t[k + 1..t.len()].clone()
+            if seek(rest, ".", 0) is .Some(d) { m * 60.0 + std.num.parse_f64(rest[0..d])? + std.num.parse_f64(rest[d + 1..rest.len()])? / fps.to_f64() }
+            else { m * 60.0 + std.num.parse_f64(rest)? }
+        } else { std.num.parse_f64(t)? }
+    } catch { _ => fail oops("\"$word\" isn't a time. Times look like 2.5 (seconds) or 0:02.15 (minutes, seconds and frames).") }
+    if !by { x } else if w.starts_with("-") { std.num.max<f64>(now - x, 0.0) } else { now + x }
+}

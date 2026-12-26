@@ -1,0 +1,122 @@
+/// The blocks on the timeline: their small pictures and waves. Painted here, pixel by pixel, and only when
+/// something changes. Names, borders and everything to press lie above it, in `window.blood`.
+namespace bloodline
+
+pub struct Board { w: u64 = 0, h: u64 = 0, px: Vec<u8> = [] }
+
+/// Red, green and blue from 0 to 255.
+@derive(Copy)
+pub struct Paint { r: u32, g: u32, b: u32 }
+pub fn paint(rgb: u32) -> Paint { Paint { r: rgb >> 16 & 255, g: rgb >> 8 & 255, b: rgb & 255 } }
+
+/// A block, in pixels. `x` can lie left of the board.
+@derive(Copy)
+pub struct Place { x: f64, w: f64, y: u64, h: u64, round: f64, color: Paint }
+
+pub fn Board.clear(mut b: Board, w: u64, h: u64) {
+    if b.w != w || b.h != h { b.w = w; b.h = h; b.px = Vec.filled<u8>(w * h * 4, 0u8); return }
+    for i in 0..b.px.len() { b.px[i] = 0u8 }
+}
+
+@inline
+priv fn Board.dot(mut b: Board, at: u64, c: Paint, a: u32) {
+    if a >= 255 { b.px[at] = c.r.to_u8(); b.px[at + 1] = c.g.to_u8(); b.px[at + 2] = c.b.to_u8(); return }
+    b.px[at] = ((b.px[at].to_u32() * (255 - a) + c.r * a) / 255).to_u8()
+    b.px[at + 1] = ((b.px[at + 1].to_u32() * (255 - a) + c.g * a) / 255).to_u8()
+    b.px[at + 2] = ((b.px[at + 2].to_u32() * (255 - a) + c.b * a) / 255).to_u8()
+}
+
+/// Which columns of the board a block covers.
+priv fn Board.columns(b: Board, p: Place) -> (u64, u64) {
+    let x0 = std.num.max<f64>(p.x, 0.0).to_u64()
+    let x1 = std.num.min<f64>(std.num.max<f64>(p.x + p.w, 0.0), b.w.to_f64()).to_u64()
+    (std.num.min<u64>(x0, x1), x1)
+}
+
+/// The ground of a block, in one color.
+pub fn Board.block(mut b: Board, p: Place) {
+    let (x0, x1) = b.columns(p)
+    for y in p.y..std.num.min<u64>(p.y + p.h, b.h) {
+        for x in x0..x1 { let at = (y * b.w + x) * 4; b.px[at] = p.color.r.to_u8(); b.px[at + 1] = p.color.g.to_u8(); b.px[at + 2] = p.color.b.to_u8(); b.px[at + 3] = 255u8 }
+    }
+}
+
+/// Small pictures along the block. `from` and `to` are where in the film its two ends lie, from 0 to 1.
+pub fn Board.film(mut b: Board, p: Place, f: Film, from: f64, to: f64) {
+    if f.n == 0 || f.px.len() < f.w * f.n * f.h * 4 { return }
+    let (x0, x1) = b.columns(p)
+    let wide = f.w.to_f64() * p.h.to_f64() / f.h.to_f64()
+    let sheet = f.w * f.n
+    for x in x0..x1 {
+        let along = x.to_f64() + 0.5 - p.x
+        let tile = std.f64.floor(along / wide)
+        let middle = std.num.clamp<f64>((tile + 0.5) * wide / p.w, 0.0, 1.0)
+        let k = std.num.min<u64>(std.num.max<f64>((from + (to - from) * middle) * f.n.to_f64(), 0.0).to_u64(), f.n - 1)
+        let sx = k * f.w + std.num.min<u64>(((along - tile * wide) / wide * f.w.to_f64()).to_u64(), f.w - 1)
+        let edge = along - tile * wide < 1.0 && tile > 0.0
+        for y in 0..p.h {
+            if p.y + y >= b.h { break }
+            let at = ((p.y + y) * b.w + x) * 4
+            let s = (y * f.h / p.h * sheet + sx) * 4
+            if f.px[s + 3] == 0u8 { continue }
+            if edge { b.px[at] = f.px[s] / 2u8; b.px[at + 1] = f.px[s + 1] / 2u8; b.px[at + 2] = f.px[s + 2] / 2u8 }
+            else { b.px[at] = f.px[s]; b.px[at + 1] = f.px[s + 1]; b.px[at + 2] = f.px[s + 2] }
+        }
+    }
+}
+
+/// The wave of a sound, over the lowest `h` pixels of the block. `from` and `to` are its ends in the file, in seconds.
+pub fn Board.wave(mut b: Board, p: Place, peaks: [f32], from: f64, to: f64, h: u64, gain: f64, color: Paint, middle: bool) {
+    if peaks.len() == 0 || h == 0 { return }
+    let (x0, x1) = b.columns(p)
+    let per = RATE / STEP.to_f64()
+    let bottom = p.y + p.h
+    for x in x0..x1 {
+        let a = from + (to - from) * (x.to_f64() - p.x) / p.w
+        let z = from + (to - from) * (x.to_f64() + 1.0 - p.x) / p.w
+        let i = std.num.max<f64>(a * per, 0.0).to_u64()
+        let j = std.num.max<u64>(std.num.max<f64>(z * per, 0.0).to_u64(), i + 1)
+        // Zoomed out, a column covers many of them. A few tell enough.
+        let step = std.num.max<u64>((j - i) / 24, 1)
+        let top: f32 = 0.0
+        let k = i
+        while k < j && k < peaks.len() { if peaks[k] > top { top = peaks[k] }; k += step }
+        // The square root lets quiet parts be seen too.
+        let tall = (std.f64.sqrt(std.num.clamp<f64>(top.to_f64() * gain, 0.0, 1.0)) * h.to_f64()).to_u64()
+        let lines = std.num.max<u64>(tall, 1)
+        let first = if middle { bottom - h / 2 - lines / 2 } else { bottom - lines }
+        for y in first..std.num.min<u64>(first + lines, b.h) { b.dot((y * b.w + x) * 4, color, 215) }
+    }
+}
+
+/// Darkens the top of a block, so that its name can be read on any picture.
+pub fn Board.shade(mut b: Board, p: Place, h: u64) {
+    let (x0, x1) = b.columns(p)
+    for y in 0..std.num.min<u64>(h, p.h) {
+        if p.y + y >= b.h { return }
+        let a = (190 * (h - y) / h).to_u32()
+        for x in x0..x1 { b.dot(((p.y + y) * b.w + x) * 4, paint(0x080b0f), a) }
+    }
+}
+
+/// Rounds the four corners off.
+pub fn Board.corners(mut b: Board, p: Place) {
+    let n = (p.round + 0.999).to_u64()
+    for y in 0..n {
+        for x in 0..n {
+            let dx = p.round - x.to_f64() - 0.5
+            let dy = p.round - y.to_f64() - 0.5
+            let out = std.f64.sqrt(dx * dx + dy * dy) - p.round + 0.5
+            if out <= 0.0 || y * 2 > p.h { continue }
+            let a = (255.0 * (1.0 - std.num.min<f64>(out, 1.0))).to_u32()
+            for px in [std.f64.floor(p.x) + x.to_f64(), std.f64.floor(p.x + p.w) - 1.0 - x.to_f64()] {
+                if px < 0.0 || px >= b.w.to_f64() { continue }
+                for py in [p.y + y, p.y + p.h - 1 - y] {
+                    if py >= b.h { continue }
+                    let at = (py * b.w + px.to_u64()) * 4
+                    b.px[at + 3] = (b.px[at + 3].to_u32() * a / 255).to_u8()
+                }
+            }
+        }
+    }
+}

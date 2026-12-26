@@ -287,7 +287,8 @@ int32_t bl_decode(Bytes path, size_t n) {
 }
 
 /// Small pictures of a video side by side, as RGBA of `w` by `h`: what a block on the timeline shows.
-int32_t bl_strip(Bytes path, size_t n, double from, double lasts, uint32_t w, uint32_t h) {
+int32_t bl_strip(Bytes path, size_t n, double from, double lasts, uint32_t w, uint32_t h, uint32_t tiles) {
+    if (!tiles || !w || !h) return -1;
     int32_t k = task_new(); if (k < 0) return -1;
     NSURL *url = [NSURL fileURLWithPath:text(path, n)];
     dispatch_async(behind(), ^{ @autoreleasepool {
@@ -301,18 +302,14 @@ int32_t bl_strip(Bytes path, size_t n, double from, double lasts, uint32_t w, ui
         AVAssetImageGenerator *g = one ? nil : [AVAssetImageGenerator assetImageGeneratorWithAsset:[AVURLAsset URLAssetWithURL:url options:nil]];
         g.appliesPreferredTrackTransform = YES; g.maximumSize = CGSizeMake(0, h);
         g.requestedTimeToleranceBefore = g.requestedTimeToleranceAfter = CMTimeMakeWithSeconds(0.4, 600);
-        double x = 0;
-        while (c && x < w) {
-            double wide = h * 16.0 / 9.0; CGImageRef im = one ? CGImageRetain(one) : NULL;
+        double wide = (double)w / tiles;
+        for (uint32_t i = 0; c && i < tiles; i++) {
+            CGImageRef im = one ? CGImageRetain(one) : NULL;
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Wdeprecated-declarations"
-            if (g) im = [g copyCGImageAtTime:CMTimeMakeWithSeconds(from + lasts * (x + wide * 0.5) / w, 600) actualTime:NULL error:NULL];
+            if (g) im = [g copyCGImageAtTime:CMTimeMakeWithSeconds(from + lasts * (i + 0.5) / tiles, 600) actualTime:NULL error:NULL];
 #pragma clang diagnostic pop
-            if (im) {
-                wide = (double)h * CGImageGetWidth(im) / (CGImageGetHeight(im) ?: 1); if (wide < 8) wide = 8;
-                CGContextDrawImage(c, CGRectMake(x, 0, wide - 1, h), im); CGImageRelease(im);
-            }
-            x += wide;
+            if (im) { CGContextDrawImage(c, CGRectMake(i * wide, 0, wide, h), im); CGImageRelease(im); }
         }
         if (one) CGImageRelease(one);
         if (c) CGContextRelease(c);

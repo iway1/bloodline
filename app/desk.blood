@@ -1,0 +1,213 @@
+/// Joins a project with its scripts and its files, and draws any moment of it.
+namespace bloodline
+
+pub linear struct Desk {
+    dir: str
+    s: Scripts
+    lib: Library
+    scene: bloodshot.Scene<Frame>
+    reader: bloodshot.SceneReader
+    /// The last frame, as BGRA.
+    px: Vec<u8>
+    /// Small pictures of script clips, by the clip's name.
+    films: Map<str, Film>
+    /// What each of them shows. If this changes, it's drawn again.
+    shows: Map<str, str>
+    /// The frames that are ready, by clip.
+    ready: Map<str, u64>
+    tile: Vec<u8>
+}
+
+pub fn Desk.open(dir: str, p: Project, work: str, home: str) -> Desk needs { std.sys.Fs, Mac, bloodshot.Host, ui.WindowHost } fails { bloodshot.Error } {
+    let s = Scripts.open(dir, work, home)
+    let lib = Library.open(dir)
+    errdefer { lib.close() }
+    for c in p.clips { if c.src.ends_with(".blood") { let _ = s.find(c.src) } else { let _ = lib.find(c.src) } }
+    let scene = scene_of(p, lib.pictures())
+    lib.stale = false
+    let reader = bloodshot.SceneReader.open(scene, scene.spec)?
+    let bytes = scene.spec.frame_bytes()
+    Desk {
+        dir: dir.clone(), s: move s, lib: move lib, scene: move scene, reader: move reader, px: Vec.filled<u8>(bytes, 0u8)
+        films: Map.new<str, Film>(), shows: Map.new<str, str>(), ready: Map.new<str, u64>(), tile: []
+    }
+}
+
+pub fn Desk.close(move d: Desk) needs { Mac, bloodshot.Host, ui.WindowHost } {
+    let Desk { s, lib, reader, .. } = move d
+    s.stop()
+    lib.close()
+    reader.close()
+}
+
+/// Opens what the project uses and tells the project how long its files are. Goes after every change.
+pub fn Desk.meet(mut d: Desk, mut e: Edit) needs { Mac, bloodshot.Host } {
+    for c in e.p.clips {
+        if c.src.ends_with(".blood") {
+            let i = d.s.find(c.src)
+            if d.s.all[i].controls.len() > 0 { e.controls.insert(c.src.clone(), d.s.all[i].controls.clone()) }
+        } else {
+            let k = d.lib.find(c.src) - 1
+            if d.lib.files[k].long > 0.0 { e.longs.insert(c.src.clone(), d.lib.files[k].long) }
+        }
+    }
+}
+
+/// Pictures lie on the graphics card where Bloodshot put them when it opened. New ones, or another size, need it to open again.
+priv fn Desk.settle(mut d: Desk, p: Project) needs { bloodshot.Host, ui.WindowHost } fails { bloodshot.Error } {
+    let (w, h) = (d.scene.rig.w.to_u32(), d.scene.rig.h.to_u32())
+    if !d.lib.stale && w == p.width && h == p.height { return }
+    d.lib.stale = false
+    d.scene = scene_of(p, d.lib.pictures())
+    let next = bloodshot.SceneReader.open(d.scene, d.scene.spec)?
+    let old = std.mem.replace(mut d.reader, move next)
+    old.close()
+    d.px = Vec.filled<u8>(d.scene.spec.frame_bytes(), 0u8)
+}
+
+/// Draws the video as it is at `t` into `d.px`.
+pub fn Desk.draw(mut d: Desk, p: Project, t: f64) needs { Mac, bloodshot.Host, ui.WindowHost } fails { bloodshot.Error } {
+    // Once more if a script asked for a picture that wasn't open yet.
+    for _ in 0..2 {
+        d.scene.rig.looks.clear()
+        for n in 0..p.tracks.len() {
+            let track = p.tracks[p.tracks.len() - 1 - n]
+            if track.hidden { continue }
+            for c in p.clips {
+                if c.track != track.id || t < c.start - 0.000001 || t >= c.start + c.length - 0.000001 { continue }
+                if only_sound(c.src) { continue }
+                d.scene.rig.looks.push(d.look(p, c, t - c.start))
+            }
+        }
+        d.scene.rig.media = d.lib.placed.clone()
+        if !d.lib.stale { break }
+        d.settle(p)?
+    }
+    d.settle(p)?
+    d.scene.rig.n = std.f64.round(t * p.fps.to_f64()).to_u64()
+    d.reader.read_bgra(d.scene, d.scene.rig.n, one_sample(), mut d.px)?
+}
+
+/// A clip, `t` seconds after it began.
+priv fn Desk.look(mut d: Desk, p: Project, c: Clip, t: f64) -> Look needs { Mac, bloodshot.Host } {
+    let l = Look { x: c.x.to_f32(), y: c.y.to_f32(), scale: c.scale.to_f32(), turn: c.turn.to_f32(), opacity: (c.opacity * fade(c, t)).to_f32() }
+    for e in c.effects { if e.on && !e.is_sound() { l.effects.push(e.clone()) } }
+    let at = c.from + t * c.speed
+    if c.src.ends_with(".blood") {
+        let i = d.s.find(c.src)
+        let long = if c.whole > 0.0 { c.whole } else { c.from + c.length * c.speed }
+        d.s.draw(i, at, long, p.width.to_f32(), p.height.to_f32(), c.controls, mut l)
+        for k in 0..l.shapes.len() {
+            let kind = l.shapes[k].kind
+            if kind == bl.IMAGE || kind == bl.VIDEO {
+                let name = std.text.from_utf8_slice(l.words[l.shapes[k].at.to_u64()..(l.shapes[k].at + l.shapes[k].len).to_u64()]) ?? ""
+                l.shapes[k].flags = d.lib.find(name).to_u32()
+            }
+        }
+    } else {
+        l.file = d.lib.find(c.src)
+        l.at_ns = (at * 1000000000.0).to_u64()
+    }
+    l
+}
+
+// ── Small pictures of scripts ────────────────────────────────────────────────────────────────
+
+/// Draws one more small picture for the timeline, if one is missing. True if there's a new one to show.
+pub fn Desk.film(mut d: Desk, p: Project) -> bool needs { Mac, bloodshot.Host, ui.WindowHost } {
+    for c in p.clips {
+        if !c.src.ends_with(".blood") { continue }
+        let i = d.s.find(c.src)
+        if !d.s.all[i].runs { continue }
+        let now: str = "${d.s.all[i].version} ${short(c.length)} ${short(c.from)} ${short(c.speed)} ${short(c.whole)} ${p.width}x${p.height}"
+        for k in c.controls.keys_view() { now.push(" $k=${c.controls.lookup(k) ?? ""}") }
+        let n = std.num.clamp<u64>((c.length * 1.0).to_u64() + 2, 3, 12)
+        if (d.shows.lookup(c.id) ?? "") != now {
+            // The old pictures stay until the new ones are here, one after the other.
+            d.shows.insert(c.id.clone(), move now)
+            d.ready.insert(c.id.clone(), 0)
+            let old = d.films.lookup(c.id) ?? Film {}
+            let w = std.num.clamp<u64>(FILM_H * p.width.to_u64() / p.height.to_u64(), 16, 400)
+            if old.n != n || old.w != w {
+                let px: Vec<u8> = Vec.filled<u8>(w * n * FILM_H * 4, 0u8)
+                d.films.insert(c.id.clone(), Film { n, w, h: FILM_H, long: c.length, px: move px })
+            }
+        }
+        let have = d.ready.lookup(c.id) ?? 0
+        if have >= n { continue }
+        // The middle first: that's what tells one clip from another.
+        let k = (have + n / 2) % n
+        let t = c.length * (k.to_f64() + 0.5) / n.to_f64()
+        d.scene.rig.looks.clear()
+        let plain = Clip { id: "", track: "", src: c.src.clone(), length: c.length, from: c.from, speed: c.speed, whole: c.whole, controls: c.controls.clone() }
+        d.scene.rig.looks.push(d.look(p, plain, t))
+        d.scene.rig.media = d.lib.placed.clone()
+        d.ready.insert(c.id.clone(), have + 1)
+        if d.lib.stale { return false }
+        d.settle(p) catch { _ => return false }
+        if d.tile.len() != d.px.len() { d.tile = Vec.filled<u8>(d.px.len(), 0u8) }
+        d.reader.read_bgra(d.scene, 0, one_sample(), mut d.tile) catch { _ => return false }
+        let f = d.films.remove(c.id) ?? Film {}
+        shrink(d.tile, p.width.to_u64(), p.height.to_u64(), mut f, k)
+        d.films.insert(c.id.clone(), move f)
+        return true
+    }
+    false
+}
+
+/// Puts a whole frame into the small picture number `k` of a film.
+priv fn shrink(from: [u8], w: u64, h: u64, mut f: Film, k: u64) {
+    if f.px.len() < f.w * f.n * f.h * 4 || from.len() < w * h * 4 { return }
+    for y in 0..f.h {
+        let sy = y * h / f.h
+        let dy = std.num.max<u64>(h / f.h / 4, 1)
+        for x in 0..f.w {
+            let sx = x * w / f.w
+            let dx = std.num.max<u64>(w / f.w / 4, 1)
+            let (r, g, b) = (0u32, 0u32, 0u32)
+            for j in 0..4u64 {
+                let row = std.num.min<u64>(sy + j * dy, h - 1) * w
+                for i in 0..4u64 {
+                    let at = (row + std.num.min<u64>(sx + i * dx, w - 1)) * 4
+                    b += from[at].to_u32(); g += from[at + 1].to_u32(); r += from[at + 2].to_u32()
+                }
+            }
+            let at = (y * f.w * f.n + k * f.w + x) * 4
+            f.px[at] = (r / 16).to_u8(); f.px[at + 1] = (g / 16).to_u8(); f.px[at + 2] = (b / 16).to_u8(); f.px[at + 3] = 255u8
+        }
+    }
+}
+
+/// Paints the blocks of the timeline as the window shows them, `scale` pixels for each point.
+pub fn paint_board(mut b: Board, u: Ui, d: Desk, scale: f64) {
+    b.clear((u.lanes_w().to_f64() * scale).to_u64(), (u.lanes_h().to_f64() * scale).to_u64())
+    for c in u.e.p.clips {
+        let y = (6.0 - u.down + row_y(u.e.p, c.track)).to_f64() * scale
+        let h = row_h(u.e.p, c.track).to_f64() * scale
+        if y < 0.0 - h || y > b.h.to_f64() { continue }
+        // What's above the edge is left out. The board begins there.
+        let top = std.num.max<f64>(y, 0.0)
+        let p = Place { x: u.x_of(c.start) * scale, w: std.num.max<f64>(c.length * u.zoom * scale - scale, 4.0), y: top.to_u64(), h: (h - (top - y)).to_u64(), round: 7.0 * scale, color: dim(tint(c.src)) }
+        if p.x > b.w.to_f64() || p.x + p.w < 0.0 { continue }
+        b.block(p)
+        let name = (20.0 * scale).to_u64()
+        if c.src.ends_with(".blood") {
+            if d.films.get_view(c.id) is .Some(f) { b.film(p, f, 0.0, 1.0) }
+            b.shade(p, name * 3 / 2)
+        } else if d.lib.get(c.src) is .Some(i) {
+            let f = d.lib.files[i]
+            let (from, to) = (c.from, c.from + c.length * c.speed)
+            let gain = if c.muted { 0.0 } else { from_db(c.volume) }
+            if f.film.n > 0 {
+                if f.film.long > 0.0 { b.film(p, f.film, from / f.film.long, to / f.film.long) } else { b.film(p, f.film, 0.0, 1.0) }
+                b.shade(p, name * 3 / 2)
+                b.wave(p, f.peaks.view_of(), from, to, (15.0 * scale).to_u64(), gain, paint(0xffffff), false)
+            } else {
+                let q = Place { y: p.y + name * 3 / 4, h: std.num.max<u64>(p.h, name) - name * 3 / 4, ..p }
+                b.wave(q, f.peaks.view_of(), from, to, q.h * 9 / 10, gain, paint(0x86e3b4), true)
+            }
+        }
+        b.corners(p)
+    }
+}
+priv fn dim(rgb: u32) -> Paint { let c = paint(rgb); Paint { r: c.r * 22 / 100 + 10, g: c.g * 22 / 100 + 12, b: c.b * 22 / 100 + 15 } }

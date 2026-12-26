@@ -14,7 +14,18 @@ pub struct File {
     sound: SoundState = .None
     task: i32 = -1i32
     samples: Vec<f32> = []
+    /// The loudest moment of every `STEP` frames, for the wave on the timeline.
+    peaks: Vec<f32> = []
+    /// Small pictures side by side, for the timeline.
+    film: Film = Film {}
 }
+
+/// Small pictures side by side, `n` of them, evenly over `long` seconds.
+pub struct Film { n: u64 = 0, w: u64 = 0, h: u64 = 0, long: f64 = 0.0, px: Vec<u8> = [], task: i32 = -1i32 }
+
+pub const STEP: u64 = 240
+/// How high the small pictures are, in pixels.
+pub const FILM_H: u64 = 104
 
 @derive(Copy, Eq)
 pub enum SoundState { None, Coming, Here }
@@ -69,9 +80,17 @@ pub fn Library.find(mut l: Library, src: str) -> u64 needs { Mac, bloodshot.Host
             else { p = Placed { slot, w: f.w.to_f32(), h: f.h.to_f32() }; l.stale = true }
         }
     } else if f.kind is .Sound {
+        f.long = (Mac.media(path) & 0xffffffffffi64).to_f64() / 1000.0
         f.task = Mac.decode(path)
         if f.task >= 0i32 { f.sound = .Coming } else { f.bad = "$src can't be read." }
     } else { f.bad = "$src isn't something that a video can show or play." }
+    if f.w > 0u32 && f.h > 0u32 && !(f.kind is .Sound) {
+        f.film.n = if f.kind is .Picture { 1 } else { std.num.clamp<u64>((f.long * 1.0).to_u64() + 1, 1, 90) }
+        f.film.h = FILM_H
+        f.film.w = std.num.clamp<u64>(FILM_H * f.w.to_u64() / f.h.to_u64(), 16, 400)
+        f.film.long = f.long
+        f.film.task = Mac.strip(path, 0.0, f.long, (f.film.w * f.film.n).to_u32(), FILM_H.to_u32(), f.film.n.to_u32())
+    }
     l.files.push(move f)
     l.placed.push(p)
     l.files.len()
@@ -94,12 +113,33 @@ pub fn Library.pictures(l: Library) -> Vec<bloodshot.ImageSpec> {
 pub fn Library.tick(mut l: Library) -> bool needs { Mac } {
     let new = false
     for i in 0..l.files.len() {
+        if l.files[i].film.task >= 0i32 {
+            let n = Mac.task_poll(l.files[i].film.task)
+            if n != -1i64 {
+                if n > 0i64 {
+                    let px: Vec<u8> = Vec.filled<u8>(n.to_u64(), 0u8)
+                    Mac.task_bytes(l.files[i].film.task, mut px)
+                    l.files[i].film.px = move px
+                    new = true
+                }
+                l.files[i].film.task = -1i32
+            }
+        }
         if l.files[i].sound != .Coming { continue }
         let n = Mac.task_poll(l.files[i].task)
         if n == -1i64 { continue }
         let frames: u64 = if n > 0i64 { n.to_u64() } else { 0 }
         let samples: Vec<f32> = Vec.filled<f32>(frames * 2, 0.0)
         Mac.task_sound(l.files[i].task, mut samples)
+        let peaks: Vec<f32> = Vec.with_capacity(frames / STEP + 1)
+        let k: u64 = 0
+        while k < frames {
+            let top: f32 = 0.0
+            for j in k * 2..std.num.min<u64>(k + STEP, frames) * 2 { let x = samples[j].abs(); if x > top { top = x } }
+            peaks.push(top)
+            k += STEP
+        }
+        l.files[i].peaks = move peaks
         l.files[i].samples = move samples
         l.files[i].sound = if frames > 0 { .Here } else { .None }
         if !(l.files[i].kind is .Video) {
@@ -111,5 +151,21 @@ pub fn Library.tick(mut l: Library) -> bool needs { Mac } {
     new
 }
 
-/// Is any sound still being read?
-pub fn Library.busy(l: Library) -> bool { for f in l.files { if f.sound == .Coming { return true } }; false }
+/// Is anything still being read?
+pub fn Library.busy(l: Library) -> bool { for f in l.files { if f.sound == .Coming || f.film.task >= 0i32 { return true } }; false }
+
+/// The files that have changed on disk, or have come or gone, are opened again when they're needed next.
+pub fn Library.fresh(mut l: Library) -> bool needs { Mac, bloodshot.Host } {
+    // Plates point into the opened videos, and what's being read can't be stopped. So all of them go together, once it's quiet.
+    if l.busy() { return false }
+    let gone = false
+    for f in l.files { if Mac.stamp("${l.dir}/${f.src}") != f.stamp { gone = true } }
+    if !gone { return false }
+    let old = std.mem.replace(mut l.sources, Vec.new_linear<bloodshot.VideoSource>())
+    Vec.drain_with(move old) { move s => s.close() }
+    let names: Vec<str> = []
+    for f in l.files { names.push(f.src.clone()) }
+    l.files.clear(); l.placed.clear(); l.stale = true
+    for n in names { let _ = l.find(n) }
+    true
+}
