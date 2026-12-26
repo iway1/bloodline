@@ -237,7 +237,9 @@ pub fn Edit.close_gap(mut e: Edit, id: str, now: u64) fails { Oops } {
     let p = e.p.clone()
     let (track, start, length) = (p.clips[i].track.clone(), p.clips[i].start, p.clips[i].length)
     try { let _ = p.clips.remove(i)? } catch { _ => () }
-    for c in mut p.clips { if c.track == track && c.start > start { c.start = p.frame_at(c.start - length) } }
+    for n in 0..p.clips.len() {
+        if p.clips[n].track == track && p.clips[n].start > start { let t = p.frame_at(p.clips[n].start - length); p.clips[n].start = t }
+    }
     tidy(mut p, track)
     e.commit(move p, "", now)?
 }

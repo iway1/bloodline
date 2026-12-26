@@ -1,0 +1,394 @@
+/// The editor at work: one loop that listens to people, to agents and to the disk, and shows what comes of it.
+namespace bloodline
+
+/// Where things are for one project.
+pub struct Home { dir: str, root: str, work: str, door: str, name: str }
+
+/// Finds the folder with this program's other parts, and a place outside the project for what can be made again.
+pub fn home_of(dir: str) -> Home needs { Mac, std.sys.Env } {
+    let room: Vec<u8> = Vec.filled<u8>(4096, 0u8)
+    let n = Mac.self_path(mut room)
+    let me = std.text.from_utf8_slice(room[0..n]) ?? ""
+    let root = std.path.parent(std.path.parent(me) ?? "") ?? ""
+    let hash: u64 = 14695981039346656037
+    for i in 0..dir.len() { hash = (hash ^ dir.byte(i).to_u64()).wrapping_mul(1099511628211) }
+    let caches = "${std.sys.Env.var("HOME") ?? "/tmp"}/Library/Caches/Bloodline/$hash"
+    Home { dir: dir.clone(), root, work: caches, door: "$caches/door", name: file_name(dir) }
+}
+
+pub fn real_of(path: str) -> Option<str> needs { Mac } {
+    let room: Vec<u8> = Vec.filled<u8>(4096, 0u8)
+    let n = Mac.real(path, mut room)
+    if n == 0 { return .None }
+    try { .Some(std.text.from_utf8_slice(room[0..n])?) } catch { _ => .None }
+}
+
+pub fn read_text(path: str) -> Option<str> needs { std.sys.Fs } { try { .Some(std.sys.Fs.read_text(path)?) } catch { _ => .None } }
+
+/// Opens the project in a folder.
+pub fn load(home: Home, now: u64) -> Ui needs { std.sys.Fs, Mac } fails { Oops } {
+    let .Some(text) = read_text("${home.dir}/project.json") else { fail oops("There's no project.json in ${home.dir}. Make a project with: bloodline create <folder>") }
+    let p = read_project(text)?
+    Ui { e: Edit { p: move p }, dir: home.dir.clone(), name: home.name.clone(), now, text, stamp: Mac.stamp("${home.dir}/project.json"), saved: 0 }
+}
+
+pub fn Ui.save(mut u: Ui) needs { std.sys.Fs, Mac } fails { Oops } {
+    let text = write_project(u.e.p)
+    let path = "${u.dir}/project.json"
+    std.sys.Fs.write_atomic(path, std.bytes.of_str(text)) catch { std.sys.IoError { .. } => fail oops("Can't write $path.") }
+    u.text = move text
+    u.stamp = Mac.stamp(path)
+    u.saved = u.e.rev
+}
+
+/// Takes over what somebody else wrote into project.json.
+priv fn Ui.watch(mut u: Ui) needs { std.sys.Fs, Mac } {
+    let path = "${u.dir}/project.json"
+    let now = Mac.stamp(path)
+    if now == u.stamp || now == 0i64 { return }
+    u.stamp = now
+    let .Some(text) = read_text(path) else { return }
+    if text == u.text { return }
+    let why: Option<str> = try {
+        let p = read_project(text)?
+        u.e.commit(move p, "", u.now)?
+        u.text = text.clone()
+        u.saved = u.e.rev
+        u.outside()
+        .None
+    } catch { Oops { said } => .Some(said.clone()) }
+    u.broken = why ?? ""
+    if u.broken.len() > 0 { u.tell("project.json: ${u.broken}", true) }
+}
+
+/// Somebody other than the person at this window changed something. The blocks say so.
+priv fn Ui.outside(mut u: Ui) {
+    if u.e.touched.len() == 0 { return }
+    let ids = u.e.touched.clone()
+    for id in ids { u.flash(id, false) }
+    u.tell(if ids.len() == 1 { "${ids[0]} changed." } else { "${ids.len()} clips changed." }, false)
+}
+
+/// What the timeline's picture depends on. If none of it changes, the picture stays.
+@derive(Copy, Eq)
+priv struct Seen { rev: u64 = 0, zoom: f64 = 0.0, left: f64 = 0.0, down: f32 = 0.0, tall: f32 = 0.0, w: f32 = 0.0, films: u64 = 0 }
+
+/// An agent that waits for scripts to be compiled.
+priv struct Waiting { who: u32, since: u64 }
+
+pub fn edit(home: Home, quiet: bool, hidden: bool) needs { std.sys.Fs, std.sys.Clock, std.sys.Env, std.sys.Stdio, Mac, ui.WindowHost, bloodshot.Host } fails { Oops, bloodshot.Error } {
+    let u = load(home, std.sys.Clock.now())?
+    std.sys.Fs.make_dir_all(home.work) catch { _ => fail oops("Can't write to ${home.work}.") }
+    if Mac.listen(home.door) != 1i32 { fail oops("${home.name} is open already.") }
+    u.open = true
+    let d = Desk.open(home.dir, u.e.p, home.work, home.root)?
+    defer d.close()
+    d.meet(mut u.e)
+    let mode: ui.SurfaceMode = if hidden { .Headless {} } else { .Standard { min_w_pt: 900.0, min_h_pt: 560.0 } }
+    let sh = ui.Window.open(u.w, u.h, "${home.name}: Bloodline", ui.tokens.Theme.Dark, mode)
+    if !sh.is_open() { fail oops("The window doesn't open.") }
+    defer sh.close()
+    let scene = ui.Scene.open<Msg>(256, u.w, u.h)
+    let ev: Vec<ui.engine.HostEvent> = Vec.filled<ui.engine.HostEvent>(64, ui.engine.HostEvent { kind: 0u32, mods: 0u32, a: 0, b: 0, t_ns: 0u64 })
+    let _ = Mac.sound_open(if quiet { 1u32 } else { 0u32 })
+    if !hidden { Mac.drop_open() }
+    let m = Mixer {}
+    let block: Vec<f32> = Vec.filled<f32>(BLOCK * 2, 0.0)
+    let ask: Vec<u8> = Vec.filled<u8>(65536, 0u8)
+    let b = Board {}
+    let seen = Seen {}
+    let films: u64 = 1
+    let turn: u64 = 1000000
+    let versions: Vec<u64> = []
+    let drawn: i64 = -1i64
+    let drawn_rev = u.e.rev
+    let going = false
+    let waiting: Vec<Waiting> = []
+    let last_change = u.now
+    let rev = u.e.rev
+    let still_ns: u64 = 0
+    u.act(.Fit)
+    loop {
+        u.now = std.sys.Clock.now()
+        let news = false
+
+        // Agents.
+        for _ in 0..8 {
+            let r = Mac.ask(mut ask)
+            if r < 0i64 { break }
+            let who = (r >> 32).to_u32()
+            let text = std.text.from_utf8_slice(ask[0..(r & 0xffffffffi64).to_u64()]) ?? ""
+            let w = words_of(text.split("\u{1f}"))
+            news = true
+            let verb = w.at(0)
+            if verb == "check" { waiting.push(Waiting { who, since: u.now }); continue }
+            let answer: str = try {
+                if verb == "state" { "0${u.state(w.option("json").len() > 0)}" }
+                else if verb == "still" { "0${still(mut d, u, w, home)?}" }
+                else if verb == "shot" {
+                    let to = if w.all.len() > 1 { w.at(1) } else { "${home.work}/shot.png" }
+                    if !sh.screenshot(to) { fail oops("The window can't be written to $to.") }
+                    "0$to"
+                }
+                else if verb == "close" { scene.quit = true; "0Closed." }
+                else if verb == "poke" { poke(mut scene, mut u, w)?; "0" }
+                else {
+                    let said = u.command(w)?
+                    u.outside()
+                    "0$said"
+                }
+            } catch { Oops { said } => "1$said", bloodshot.Error { detail, .. } => "1$detail" }
+            Mac.reply(who, answer)
+        }
+
+        // The disk.
+        if !u.e.holding { u.watch() }
+        if d.s.tick() { news = true }
+        if d.lib.tick() { news = true; films += 1; d.meet(mut u.e) }
+        if u.now - still_ns > 500000000 { still_ns = u.now; if !u.playing && d.lib.fresh() { news = true; films += 1; drawn = -1i64 } }
+        if u.e.rev != rev {
+            rev = u.e.rev
+            last_change = u.now
+            news = true
+            d.meet(mut u.e)
+            if u.at > u.e.p.long() { u.at = std.num.max<f64>(u.e.p.long(), 0.0) }
+            if u.pick.len() > 0 && !u.e.p.clip(u.pick).is_some() && !u.e.p.track(u.pick).is_some() { u.pick = "" }
+        }
+        if u.e.rev != u.saved && !u.e.holding && u.now - last_change > 120000000 {
+            let why: Option<str> = try { u.save()?; .None } catch { Oops { said } => .Some(said.clone()) }
+            if why is .Some(w) { u.tell(w, true) }
+        }
+
+        // Scripts that have a new version.
+        if d.s.turn != turn {
+            turn = d.s.turn
+            news = true
+            drawn = -1i64
+            for i in 0..d.s.all.len() {
+                let s = d.s.all[i]
+                if i >= versions.len() { versions.push(s.version); continue }
+                if s.version == versions[i] { continue }
+                versions[i] = s.version
+                if s.version < 2 { continue }
+                for c in u.e.p.clips { if c.src == s.src { u.flashes.insert(c.id.clone(), Flash { ns: u.now, code: true }) } }
+                u.tell("${file_name(s.src)} reloaded in ${s.took_ms} ms.", false)
+            }
+            for i in 0..d.s.all.len() { if d.s.all[i].state is .Wrong && (i >= u.scripts.len() || !(u.scripts[i].state is .Wrong)) { u.tell("${file_name(d.s.all[i].src)}: ${d.s.all[i].said}", true) } }
+            if d.s.trouble.len() > 0 { u.tell(d.s.trouble, true) }
+            u.scripts = d.s.all.clone()
+            d.meet(mut u.e)
+        }
+        let bad: Vec<FileNote> = []
+        for f in d.lib.files { if f.bad.len() > 0 { bad.push(FileNote { src: f.src.clone(), bad: f.bad.clone() }) } }
+        if bad.len() != u.files.len() { news = true }
+        u.files = move bad
+        if waiting.len() > 0 && d.s.settled() && !d.s.stale() {
+            d.prove(u.e.p)
+            // If that found something, the window says so first.
+            if d.s.turn == turn {
+                let (good, said) = u.mistakes()
+                for x in waiting { Mac.reply(x.who, if u.broken.len() > 0 { "1project.json: ${u.broken}" } else if good { "0$said" } else { "1$said" }) }
+                waiting.clear()
+            }
+        }
+
+        // What presses asked for.
+        for x in move std.mem.take(mut u.wishes) {
+            news = true
+            match move x {
+                .Seek => going = false
+                .New => {
+                    let why: Option<str> = try { let _ = u.command(words_of(["new", "scene"]))?; .None } catch { Oops { said } => .Some(said.clone()) }
+                    if why is .Some(s) { u.tell(s, true) }
+                    else if u.e.p.clip(u.pick) is .Some(i) { let src = u.e.p.clips[i].src.clone(); u.tell("$src is there. Every time you save it, the block reloads.", false); u.wishes.push(.Code { src }) }
+                }
+                .Import => { let n = Mac.pick(mut ask, 0u32); if n > 0 { bring_all(mut u, std.text.from_utf8_slice(ask[0..n]) ?? "", u.at, "") } }
+                .Code { src } => { if !hidden { Mac.reveal("${u.dir}/$src", 0u32) } }
+                .Reveal { src } => { if !hidden { Mac.reveal("${u.dir}/$src", 1u32) } }
+                .Export => {
+                    if u.exporting.is_some() { continue }
+                    let why: Option<str> = try { u.save()?; .None } catch { Oops { said } => .Some(said.clone()) }
+                    if why is .Some(s) { u.tell(s, true); continue }
+                    if Mac.job_start(1u32, u.dir, "${home.root}/target/bloodline\nexport\n--project\n${u.dir}\n--progress\n${home.work}/progress") == 1i32 { u.exporting = .Some(0.0) }
+                    else { u.tell("The export doesn't start.", true) }
+                }
+            }
+        }
+        if u.exporting.is_some() {
+            let r = Mac.job_poll(1u32, mut ask)
+            if r == -1i64 { let x = (std.num.parse_f64((read_text("${home.work}/progress") ?? "0").trim()) ?? 0.0); if x != (u.exporting ?? 0.0) { news = true }; u.exporting = .Some(x) }
+            else {
+                let said = (std.text.from_utf8_slice(ask[0..(std.num.max<i64>(r, 0i64) & 0xffffffffi64).to_u64()]) ?? "").trim().clone()
+                u.exporting = .None
+                news = true
+                u.tell(said, r >> 32 != 0i64)
+                if r >> 32 == 0i64 && !hidden { Mac.reveal(said.replace("Exported to ", "").replace(".mp4.", ".mp4"), 1u32) }
+            }
+        }
+        if !hidden {
+            let at: Vec<f32> = [0.0, 0.0]
+            let n = Mac.dropped(mut ask, mut at)
+            if n > 0 {
+                let names = std.text.from_utf8_slice(ask[0..n]) ?? ""
+                // On the timeline it goes where it was dropped, and anywhere else to the playhead.
+                let lane = at[1] > u.h - u.tall + TOOLS && at[0] > HEAD
+                bring_all(mut u, names, if lane { std.num.max<f64>(u.left + (at[0] - HEAD).to_f64() / u.zoom, 0.0) } else { u.at }, "")
+                news = true
+            }
+        }
+
+        // Playing: what can be heard says what time it is.
+        if u.playing {
+            if !going { going = true; let f = (u.at * RATE).to_u64(); m.seek(u.e.p, d.lib, f); Mac.sound_begin(f.to_i64()) }
+            u.at = Mac.sound_now().to_f64() / RATE
+            if u.at >= u.e.p.long() { u.at = u.e.p.long(); u.playing = false; news = true }
+            else {
+                // A fifth of a second ahead, so that a change to an effect is heard almost at once.
+                for _ in 0..40 { if 32768 - Mac.sound_room() >= 9600 { break }; m.block(u.e.p, d.lib, mut block); Mac.sound_push(block) }
+                u.peak = std.num.max<f32>(Mac.sound_peak(0u32), Mac.sound_peak(1u32))
+                u.levels = m.levels.clone()
+            }
+            news = true
+        }
+        if !u.playing && going { going = false; Mac.sound_end(); u.at = u.e.p.frame_at(u.at) }
+
+        // The picture.
+        let n = (u.at * u.e.p.fps.to_f64() + 0.001).to_i64()
+        if n != drawn || u.e.rev != drawn_rev {
+            drawn = n
+            drawn_rev = u.e.rev
+            let t = n.to_f64() / u.e.p.fps.to_f64()
+            let last = std.num.max<f64>(u.e.p.long() - 1.0 / u.e.p.fps.to_f64(), 0.0)
+            d.draw(u.e.p, std.num.min<f64>(t, last)) catch { bloodshot.Error { detail, .. } => u.tell(detail, true) }
+            if ui.ExternalSlot.new(1u32) is .Some(slot) { let _ = sh.upload_external(slot, d.px, d.scene.rig.w.to_u64(), d.scene.rig.h.to_u64(), .Bgra8) }
+            news = true
+        } else if !u.playing && !u.e.holding && d.film(u.e.p) { films += 1 }
+
+        // The timeline.
+        let vp = scene.slab.v.vp(); u.w = vp.w; u.h = vp.h
+        let now = Seen { rev: u.e.rev, zoom: u.zoom, left: u.left, down: u.down, tall: u.tall, w: u.w, films }
+        if now != seen {
+            seen = now
+            let scale = if sh.pixel_size().w > 0u64 && u.w > 0.0 { sh.pixel_size().w.to_f64() / u.w.to_f64() } else { 2.0 }
+            paint_board(mut b, u, d, scale)
+            if ui.ExternalSlot.new(2u32) is .Some(slot) { let _ = sh.upload_external(slot, b.px, b.w, b.h, .Rgba8) }
+            news = true
+        }
+        let moving = false
+        for id in u.flashes.keys_view() { if u.flashes.lookup(id) is .Some(f) { if u.now - f.ns < 3000000000 { moving = true } } }
+        if u.said.len() > 0 && u.now - u.said_ns > 9000000000 { u.said = ""; news = true }
+        if news || moving { scene.invalidate() }
+        // While something is going on it looks around more often.
+        let wait: u64 = if u.playing || moving || waiting.len() > 0 { 2 } else if d.s.settled() { 8 } else { 1 }
+        let on = sh.poll_inputs_with(wait, mut ev, mut scene, mut u, ui.OutlineText {}, { u, mut v => draw(u, mut v) }, { mut u, move m, move c => u.on(move m); c })
+        if !on { break }
+        let kind = scene.step_host_with(u, mut sh) { u, mut v => draw(u, mut v) }
+        if !(kind is .Idle) || sh.has_pending_submit() { let _ = sh.present(mut scene, kind, scene.wants_frame()) }
+    }
+    Mac.sound_end()
+    Mac.job_stop(1u32)
+    if u.e.rev != u.saved { u.save()? }
+}
+
+/// Puts files that somebody dropped or picked on the timeline, one after the other.
+priv fn bring_all(mut u: Ui, names: str, at: f64, track: str) needs { Mac, std.sys.Fs } {
+    let t = at
+    for name in names.split("\n") {
+        let why: Option<str> = try {
+            let _ = u.command(Words { all: ["add", name.clone()], named: named_at(t, track) })?
+            if u.e.p.clip(u.pick) is .Some(i) { t = u.e.p.clips[i].start + u.e.p.clips[i].length }
+            .None
+        } catch { Oops { said } => .Some(said.clone()) }
+        if why is .Some(s) { u.tell(s, true) }
+    }
+}
+priv fn named_at(t: f64, track: str) -> Map<str, str> {
+    let m: Map<str, str> = Map.new<str, str>()
+    m.insert("at", short(t))
+    if track.len() > 0 { m.insert("track", track.clone()) }
+    m
+}
+
+/// Writes one frame as a picture and answers where it is.
+pub fn still(mut d: Desk, u: Ui, w: Words, home: Home) -> str needs { std.sys.Fs, Mac, ui.WindowHost, bloodshot.Host } fails { Oops, bloodshot.Error } {
+    let t = if w.option("at").len() > 0 { read_time(w.option("at"), u.at, u.e.p.fps)? } else { u.at }
+    let to = if w.all.len() > 1 { w.at(1) } else { "${home.work}/still.png" }
+    if !to.ends_with(".png") { fail oops("A still is a .png, not $to.") }
+    let path = if to.starts_with("/") { to.clone() } else { "${u.dir}/$to" }
+    d.draw(u.e.p, u.e.p.frame_at(t))?
+    let rgb: Vec<u8> = Vec.filled<u8>(d.px.len() / 4 * 3, 0u8)
+    for i in 0..d.px.len() / 4 { rgb[i * 3] = d.px[i * 4 + 2]; rgb[i * 3 + 1] = d.px[i * 4 + 1]; rgb[i * 3 + 2] = d.px[i * 4] }
+    std.sys.Fs.write_atomic(path, bloodshot.measure.encode_png_rgb(u.e.p.width, u.e.p.height, rgb)) catch { std.sys.IoError { .. } => fail oops("Can't write $path.") }
+    path
+}
+
+/// Presses in the window that come from a test: `poke down 100 200`, `poke move 120 200`, `poke up 120 200`, `poke key space`.
+priv fn poke(mut scene: ui.Scene<Msg>, mut u: Ui, w: Words) fails { Oops } {
+    let what = w.at(1)
+    let x = (std.num.parse_f64(w.at(2)) ?? 0.0).to_f32()
+    let y = (std.num.parse_f64(w.at(3)) ?? 0.0).to_f32()
+    let e: ui.Input = if what == "down" { .Down { x, y } } else if what == "move" { .Move { x, y } } else if what == "up" { .Up { x, y } }
+        else if what == "wheel" { .Wheel { x, y, dx: (std.num.parse_f64(w.at(4)) ?? 0.0).to_f32(), dy: (std.num.parse_f64(w.at(5)) ?? 0.0).to_f32() } }
+        else if what == "text" { .Commit { text: w.at(2) } }
+        else if what == "key" {
+            let k = w.at(2)
+            .Key { key: if k == "space" { .Space } else if k == "left" { .Left } else if k == "right" { .Right } else if k == "back" { .Backspace } else if k == "home" { .Home } else if k == "end" { .End } else if k == "enter" { .Enter } else if k == "escape" { .Escape } else { .Char { ch: k.byte(0).to_u32() } }
+                mods: ui.Mods { cmd: w.at(3) == "cmd" || w.at(4) == "cmd", shift: w.at(3) == "shift" || w.at(4) == "shift" } }
+        } else { fail oops("Poke what?") }
+    scene.input_with(mut u, e, { u, mut v => draw(u, mut v) }, { mut u, move m, move c => u.on(move m); c })
+}
+
+/// Renders the whole video with its sound into a file.
+pub fn export(home: Home, w: Words) -> str needs { std.sys.Fs, std.sys.Clock, std.sys.Env, std.sys.Process, Mac, ui.WindowHost, bloodshot.Host } fails { Oops, bloodshot.Error } {
+    let u = load(home, std.sys.Clock.now())?
+    let long = u.e.p.long()
+    if long <= 0.0 { fail oops("There's nothing on the timeline yet.") }
+    let to = if w.all.len() > 1 { w.at(1) } else { "${home.dir}/${home.name}.mp4" }
+    let path = if to.starts_with("/") { to.clone() } else { "${home.dir}/$to" }
+    let d = Desk.open(home.dir, u.e.p, "${home.work}/side", home.root)?
+    defer d.close()
+    d.meet(mut u.e)
+    settle(mut d, mut u)
+    let (good, said) = u.mistakes()
+    if !good { fail oops(said) }
+    let fps = u.e.p.fps.to_f64()
+    let frames = std.f64.ceil(long * fps - 0.001).to_u64()
+
+    // The sound first: it's mixed much faster than it plays.
+    let m = Mixer {}
+    m.seek(u.e.p, d.lib, 0)
+    let total = (frames.to_f64() / fps * RATE).to_u64()
+    let samples: Vec<f32> = Vec.with_capacity(total * 2 + BLOCK * 2)
+    let block: Vec<f32> = Vec.filled<f32>(BLOCK * 2, 0.0)
+    while samples.len() < total * 2 { m.block(u.e.p, d.lib, mut block); for x in block { samples.push(x) } }
+    while samples.len() > total * 2 { let _ = samples.pop() catch { _ => 0.0f32 } }
+    let wav = "${home.work}/side/sound.wav"
+    bloodshot.write_wav_i16(wav, audio.Buffer { sample_rate: 48000u32, samples: move samples })?
+
+    let enc = bloodshot.Encoder.open(path, d.scene.spec, [bloodshot.AudioClip.single(wav)], bloodshot.RenderOptions { check_lufs: false, video_dur_ns: (frames.to_f64() / fps * 1000000000.0).to_u64() })?
+    let progress = w.option("progress")
+    let bad: str = ""
+    for n in 0..frames {
+        try { d.draw(u.e.p, n.to_f64() / fps)?; enc.write_frame(d.px)? } catch { bloodshot.Error { detail, .. } => { bad = detail.clone(); break } }
+        if progress.len() > 0 && n % 10 == 0 { std.sys.write_text(progress, short(n.to_f64() / frames.to_f64())) catch { _ => () } }
+    }
+    enc.close()?
+    if bad.len() > 0 { fail oops("The export stopped: $bad") }
+    for s in d.s.all { if s.state is .Wrong { fail oops("${s.src}: ${s.said} The movie is there, but without that part: $path") } }
+    "Exported to $path."
+}
+
+/// Waits until every script and every sound is there.
+pub fn settle(mut d: Desk, mut u: Ui) needs { std.sys.Fs, std.sys.Clock, Mac } {
+    let until = std.sys.Clock.now() + 120000000000
+    loop {
+        let _ = d.s.tick()
+        let _ = d.lib.tick()
+        if d.s.settled() && !d.lib.busy() || std.sys.Clock.now() > until { break }
+        Mac.nap(1u32)
+    }
+    u.scripts = d.s.all.clone()
+    u.files = []
+    for f in d.lib.files { if f.bad.len() > 0 { u.files.push(FileNote { src: f.src.clone(), bad: f.bad.clone() }) } }
+    if d.s.trouble.len() > 0 { u.files.push(FileNote { src: "", bad: d.s.trouble.clone() }) }
+}

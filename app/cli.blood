@@ -1,0 +1,374 @@
+/// The `bloodline` command, for agents and for people who like to type. An open editor gets it through a socket and
+/// does it before everybody's eyes. Without one, the project file is changed directly. Both end up in here.
+namespace bloodline
+
+/// A command in pieces: `move title --at 3` has the words `move` and `title`, and the option `at`.
+pub struct Words { all: Vec<str> = [], named: Map<str, str> = Map.new<str, str>() }
+
+pub fn words_of(args: [str]) -> Words {
+    let w = Words {}
+    let i: u64 = 0
+    while i < args.len() {
+        if args[i].starts_with("--") && args[i].len() > 2 {
+            let name = args[i][2..args[i].len()].clone()
+            if seek(name, "=", 0) is .Some(k) { w.named.insert(name[0..k].clone(), name[k + 1..name.len()].clone()) }
+            else if name == "json" || name == "close" { w.named.insert(move name, "yes") }
+            else if i + 1 < args.len() { w.named.insert(move name, args[i + 1].clone()); i += 1 }
+            else { w.named.insert(move name, "") }
+        } else { w.all.push(args[i].clone()) }
+        i += 1
+    }
+    w
+}
+pub fn Words.at(w: Words, i: u64) -> str { if i < w.all.len() { w.all[i].clone() } else { "" } }
+pub fn Words.option(w: Words, name: str) -> str { w.named.lookup(name) ?? "" }
+
+priv fn Words.need(w: Words, i: u64, what: str) -> str fails { Oops } {
+    if i >= w.all.len() { fail oops("This needs $what. See: bloodline help") }
+    w.all[i].clone()
+}
+
+/// Commands that only change the project. The answer is a line that says what's true now.
+pub fn Ui.command(mut u: Ui, w: Words) -> str needs { Mac, std.sys.Fs } fails { Oops } {
+    let verb = w.at(0)
+    let fps = u.e.p.fps
+    let at = w.option("at")
+    let track = w.option("track")
+    if verb == "add" || verb == "new" || verb == "script" {
+        let src: str = ""
+        if verb == "add" { src = u.bring(w.need(1, "a file")?)? }
+        else { src = u.write_script(if w.all.len() > 1 { w.at(1) } else { "scene" }, w.option("from"))? }
+        let k = kind_of(src)
+        if k is .Unknown { fail oops("$src isn't something a video can show or play. It takes .blood, mp4, mov, png, jpg, webp, heic, wav, mp3, m4a, aiff and flac.") }
+        if !(k is .Script | .Picture) && !u.e.longs.contains(src) { let long = (Mac.media("${u.dir}/$src") & 0xffffffffffi64).to_f64() / 1000.0; if long > 0.0 { u.e.longs.insert(src.clone(), long) } }
+        let start = if at.len() > 0 { read_time(at, u.at, fps)? } else { u.at }
+        let length = if w.option("length").len() > 0 { read_time(w.option("length"), 0.0, fps)? } else { 0.0 }
+        let id = u.e.add(src, track, start, length, w.option("id"), u.now)?
+        u.pick = id.clone()
+        return u.where_is(id)
+    }
+    if verb == "move" {
+        let id = w.need(1, "the name of a clip")?
+        let from = if u.e.p.clip(id) is .Some(i) { u.e.p.clips[i].start } else { 0.0 }
+        if at.len() == 0 && track.len() == 0 { fail oops("Where to? bloodline move $id --at 3.5 --track T2") }
+        u.e.move_to(id, if at.len() > 0 { read_time(at, from, fps)? } else { from }, track, "", u.now)?
+        return u.where_is(id)
+    }
+    if verb == "trim" {
+        let id = w.need(1, "the name of a clip")?
+        let (a, b) = if u.e.p.clip(id) is .Some(i) { (u.e.p.clips[i].start, u.e.p.clips[i].start + u.e.p.clips[i].length) } else { (0.0f64, 1.0f64) }
+        let start = if w.option("start").len() > 0 { read_time(w.option("start"), a, fps)? } else { a }
+        let end = if w.option("end").len() > 0 { read_time(w.option("end"), b, fps)? } else if w.option("length").len() > 0 { start + read_time(w.option("length"), b - a, fps)? } else { b }
+        u.e.trim(id, start, end, "", u.now)?
+        return u.where_is(id)
+    }
+    if verb == "split" {
+        let id = w.need(1, "the name of a clip")?
+        let two = u.e.split(id, if at.len() > 0 { read_time(at, u.at, fps)? } else { u.at }, u.now)?
+        return "${u.where_is(id)}\n${u.where_is(two)}"
+    }
+    if verb == "copy" || verb == "duplicate" {
+        let id = w.need(1, "the name of a clip")?
+        let two = u.e.duplicate(id, if at.len() > 0 { read_time(at, u.at, fps)? } else { -1.0 }, track, u.now)?
+        return u.where_is(two)
+    }
+    if verb == "remove" || verb == "delete" {
+        let _ = w.need(1, "the name of a clip")?
+        for i in 1..w.all.len() { if w.option("close").len() > 0 { u.e.close_gap(w.all[i], u.now)? } else { u.e.remove(w.all[i], u.now)? } }
+        return "Removed."
+    }
+    if verb == "set" {
+        let who = w.need(1, "a clip, a track or video")?
+        let _ = w.need(2, "something to set, such as opacity=0.5")?
+        // All of them or none: a mistake in the third shouldn't leave the first two done.
+        let was = u.e.p.clone()
+        for i in 2..w.all.len() {
+            try {
+                let (name, value) = pair(w.all[i])?
+                u.e.set(who, name, value, "set ${u.now}", u.now)?
+                if name == "id" { who = value.clone() }
+            } catch { Oops { said } => { if u.e.p != was { let _ = u.e.back(); u.e.redo.clear() }; fail oops(said) } }
+        }
+        if u.e.p.clip(who).is_some() { return u.where_is(who) }
+        return "Done."
+    }
+    if verb == "fx" || verb == "effect" { return u.effect_command(w)? }
+    if verb == "track" {
+        let what = w.need(1, "add, remove or move")?
+        let p = u.e.p.clone()
+        if what == "add" {
+            let id = p.add_track(w.at(2) != "back")
+            if w.option("id").len() > 0 { if p.track(id) is .Some(i) { p.tracks[i].id = w.option("id"); id = w.option("id") } }
+            u.e.commit(move p, "", u.now)?
+            return "Track $id is there."
+        }
+        let id = w.need(2, "the name of a track")?
+        let .Some(i) = p.track(id) else { fail oops("There's no track called $id.") }
+        if what == "remove" {
+            for c in p.clips { if c.track == id { fail oops("${c.id} is still on $id. Move or remove it first.") } }
+            try { let _ = p.tracks.remove(i)? } catch { _ => () }
+        } else if what == "move" {
+            let to = std.num.parse_u64(w.need(3, "a place, 1 is in front of all others")?) catch { _ => fail oops("The place is a number, and 1 is in front of all others.") }
+            try { let t = p.tracks.remove(i)?; p.tracks.insert(std.num.min<u64>(std.num.max<u64>(to, 1) - 1, p.tracks.len()), move t)? } catch { _ => () }
+        } else { fail oops("A track can be added, removed or moved. Use set for the rest: bloodline set $id muted=true") }
+        u.e.commit(move p, "", u.now)?
+        return "Done."
+    }
+    if verb == "undo" || verb == "redo" {
+        let n = std.num.parse_u64(w.at(1)) ?? 1
+        let did: u64 = 0
+        for _ in 0..n { if if verb == "undo" { u.e.back() } else { u.e.again() } { did += 1 } }
+        return if did == 0 { "There's nothing to $verb." } else { "Took $did ${if did == 1 { "step" } else { "steps" }} ${if verb == "undo" { "back" } else { "forward" }}." }
+    }
+    if verb == "select" { u.pick = w.at(1); return "" }
+    if verb == "seek" { u.at = u.e.p.frame_at(std.num.clamp<f64>(read_time(w.need(1, "a time")?, u.at, fps)?, 0.0, u.e.p.long())); u.wishes.push(.Seek); return clock(u.at, fps) }
+    if verb == "play" { if w.all.len() > 1 { u.at = u.e.p.frame_at(read_time(w.at(1), u.at, fps)?) }; u.playing = false; u.act(.Play); return "Playing from ${short(u.at)}." }
+    if verb == "pause" { u.playing = false; u.wishes.push(.Seek); return "Paused at ${short(u.at)}." }
+    if verb == "effects" { return effect_list() }
+    if verb == "help" || verb.len() == 0 { return help(w.at(1)) }
+    fail oops("There's no command $verb. See: bloodline help")
+}
+
+/// `title is on T1 from 1 to 5.`
+priv fn Ui.where_is(u: Ui, id: str) -> str {
+    let .Some(i) = u.e.p.clip(id) else { return "Done." }
+    let c = u.e.p.clips[i]
+    "$id is on ${c.track} from ${short(c.start)} to ${short(c.start + c.length)} (${c.src})."
+}
+
+priv fn Ui.effect_command(mut u: Ui, w: Words) -> str fails { Oops } {
+    let who = w.need(1, "a clip, a track or video")?
+    let what = w.at(2)
+    let all = u.e.effects_of(who)?
+    if what == "add" {
+        let x = filled(Effect { kind: w.need(3, "the name of an effect. See: bloodline effects")? })
+        x.check()?
+        for i in 4..w.all.len() { turn_knob(mut x, w.all[i])? }
+        all.push(move x)
+    } else if what == "set" || what == "on" || what == "off" || what == "remove" {
+        let k = which_effect(all, who, w.need(3, "the number or name of an effect")?)?
+        if what == "remove" { try { let _ = all.remove(k)? } catch { NotFound { .. } => () } }
+        else if what == "set" { for i in 4..w.all.len() { turn_knob(mut all[k], w.all[i])? } }
+        else { all[k].on = what == "on" }
+    } else if what.len() > 0 && what != "list" { fail oops("Effects can be added, set, turned on or off, and removed: bloodline fx $who add compressor threshold=-24") }
+    let o: str = if all.len() == 0 { "$who has no effects." } else { "" }
+    for i in 0..all.len() {
+        o.push("${if i > 0 { "\n" } else { "" }}${i + 1} ${all[i].kind}${if all[i].on { "" } else { " (off)" }}")
+        if effect_kind(all[i].kind) is .Some(k) { for q in k.knobs { o.push(" ${q.name}=${short(all[i].at(q.name))}") } }
+    }
+    if what.len() > 0 && what != "list" { u.e.put_effects_of(who, move all, "", u.now)? }
+    o
+}
+
+/// Puts a file into the project's folder, unless it's there already, and answers what the project calls it.
+pub fn Ui.bring(u: Ui, path: str) -> str needs { Mac, std.sys.Fs } fails { Oops } {
+    let here: str = if path.starts_with("/") { path.clone() } else { "${u.dir}/$path" }
+    let room: Vec<u8> = Vec.filled<u8>(4096, 0u8)
+    let n = Mac.real(here, mut room)
+    if n == 0 { fail oops("There's no file $path. Give its whole path, or its path in the project.") }
+    let real = std.text.from_utf8_slice(room[0..n]) catch { _ => fail oops("$path has a name that isn't text.") }
+    if real.starts_with("${u.dir}/") { return real[u.dir.len() + 1..real.len()].clone() }
+    let folder = if real.ends_with(".blood") { "clips" } else { "media" }
+    let name = file_name(real)
+    let to: str = "$folder/$name"
+    let k: u64 = 2
+    while Mac.stamp("${u.dir}/$to") != 0i64 {
+        if same_size(real, "${u.dir}/$to") { return to }
+        let s = stem(name)
+        to = "$folder/$s-$k${name[s.len()..name.len()]}"
+        k += 1
+    }
+    try { std.sys.Fs.make_dir_all("${u.dir}/$folder")?; let _ = std.sys.Fs.copy_file(real, "${u.dir}/$to")? } catch { std.sys.IoError { .. } => fail oops("$path can't be copied into the project.") }
+    to
+}
+priv fn same_size(a: str, b: str) -> bool needs { std.sys.Fs } {
+    let x = std.sys.Fs.lstat(a) catch { _ => return false }
+    let y = std.sys.Fs.lstat(b) catch { _ => return false }
+    x.len == y.len
+}
+
+/// Writes a new script into `clips/`, and answers its path. `from` is another clip whose script it starts as.
+pub fn Ui.write_script(u: Ui, wish: str, from: str) -> str needs { Mac, std.sys.Fs } fails { Oops } {
+    let name = if wish.ends_with(".blood") { stem(wish) } else { wish.clone() }
+    for i in 0..name.len() { let c = name.byte(i); if !((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '-') { fail oops("A script's name has letters, digits, - and _ only, not \"$wish\".") } }
+    if name.len() == 0 { fail oops("The script needs a name.") }
+    let to: str = "clips/$name.blood"
+    let k: u64 = 2
+    while Mac.stamp("${u.dir}/$to") != 0i64 { to = "clips/$name-$k.blood"; k += 1 }
+    let code = START.replace("scene", stem(to))
+    if from.len() > 0 {
+        let .Some(i) = u.e.p.clip(from) else { fail oops("There's no clip called $from.") }
+        if !u.e.p.clips[i].src.ends_with(".blood") { fail oops("$from isn't a script.") }
+        code = std.sys.Fs.read_text("${u.dir}/${u.e.p.clips[i].src}") catch { _ => fail oops("${u.e.p.clips[i].src} can't be read.") }
+    }
+    try { std.sys.Fs.make_dir_all("${u.dir}/clips")?; std.sys.Fs.write_atomic("${u.dir}/$to", std.bytes.of_str(code))? } catch { std.sys.IoError { .. } => fail oops("Can't write to ${u.dir}/clips.") }
+    to
+}
+
+/// What a new script begins as.
+pub const START: str = r#"/// What this block shows. Save the file, and the editor shows the new version right away.
+namespace scene
+
+pub fn draw(mut p: bl.Pen) {
+    // These four can be changed in the editor, without touching the code.
+    let words = p.words("Words", "Hello")
+    let size = p.number("Size", 180.0, 20.0, 500.0)
+    let accent = p.color("Accent", 0xff4d2e)
+    let dark = p.toggle("Background", false)
+
+    if dark { p.shade(top: bl.rgb(0x16181d), bottom: bl.rgb(0x07080a)) }
+
+    // 0 when the block begins, 1 half a second later. And it leaves in its last 0.4 seconds.
+    let come = bl.out(p.t / 0.5)
+    let stay = bl.ease(p.leave(0.4))
+
+    p.group(bl.Group { opacity: come * stay, y: (1.0 - come) * 80.0 }) { mut p =>
+        p.text(words, x: p.w * 0.5, y: p.h * 0.5, size: size, align: .Center)
+        p.box(x: p.w * 0.5 - 200.0 * come, y: p.h * 0.5 + size * 0.62, w: 400.0 * come, h: 12.0, round: 6.0, color: accent)
+    }
+}
+"#
+
+// ── What it tells ────────────────────────────────────────────────────────────────────────────
+
+pub fn Ui.state(u: Ui, json: bool) -> str {
+    if json {
+        let o: str = "{\n\"open\": ${u.open}, \"playhead\": ${short(u.at)}, \"playing\": ${u.playing}, \"selected\": ${std.json.encode<str>(u.pick)}, \"length\": ${short(u.e.p.long())},\n\"scripts\": ["
+        for i in 0..u.scripts.len() {
+            let s = u.scripts[i]
+            o.push("${if i > 0 { ", " } else { "" }}{ \"src\": ${std.json.encode<str>(s.src)}, \"ok\": ${s.state is .Ready}, \"said\": ${std.json.encode<str>(s.said)}, \"ms\": ${s.took_ms} }")
+        }
+        o.push("],\n\"project\": ${write_project(u.e.p).trim()}\n}")
+        return o
+    }
+    let p = u.e.p
+    let o: str = "${u.name}: ${p.width}x${p.height}, ${p.fps} fps, ${short(p.long())} seconds, ${p.clips.len()} clips\n"
+    if u.open { o.push("The editor is open${if u.playing { " and playing" } else { "" }}. Playhead at ${short(u.at)}${if u.pick.len() > 0 { ", selected: ${u.pick}" } else { "" }}.\n") }
+    else { o.push("The editor isn't open.\n") }
+    for t in p.tracks {
+        o.push("\n${t.id}${if t.hidden { " (hidden)" } else { "" }}${if t.muted { " (muted)" } else { "" }}${if t.volume != 0.0 { " ${short(t.volume)} dB" } else { "" }}\n")
+        let list: Vec<u64> = []
+        for i in 0..p.clips.len() { if p.clips[i].track == t.id { list.push(i) } }
+        list.sort_by { (a: u64, b: u64) -> std.Ordering => p.clips[a].start.to_bits().cmp(p.clips[b].start.to_bits()) }
+        if list.len() == 0 { o.push("  empty\n") }
+        for i in list {
+            let c = p.clips[i]
+            o.push("  ${c.id}  ${short(c.start)} to ${short(c.start + c.length)}  ${c.src}")
+            for e in c.effects { o.push("  +${e.kind}${if e.on { "" } else { " (off)" }}") }
+            for s in u.scripts { if s.src == c.src { if s.state is .Wrong { o.push("  MISTAKE: ${s.said}") } else if s.state is .Waiting | .Building { o.push("  compiling") } } }
+            for f in u.files { if f.src == c.src && f.bad.len() > 0 { o.push("  MISTAKE: ${f.bad}") } }
+            o.push("\n")
+        }
+    }
+    if p.tracks.len() > 1 { o.push("\nThe first track is in front.\n") }
+    o.trim().clone()
+}
+
+/// What's wrong with any script or file, or that all is well.
+pub fn Ui.mistakes(u: Ui) -> (bool, str) {
+    let o: str = ""
+    let n: u64 = 0
+    let slow: u64 = 0
+    for s in u.scripts { if s.state is .Wrong { o.push("${s.src}\n${s.full}\n\n") } else { n += 1; if s.took_ms > slow { slow = s.took_ms } } }
+    for f in u.files { if f.bad.len() > 0 { o.push("${f.bad}\n\n") } }
+    if o.len() > 0 { return (false, o.trim().clone()) }
+    (true, if n == 0 { "All is well." } else { "All is well: $n ${if n == 1 { "script" } else { "scripts" }} compiled, the slowest in $slow ms." })
+}
+
+priv fn effect_list() -> str {
+    let o: str = ""
+    for sound in [true, false] {
+        o.push(if sound { "Sound, for clips, tracks and the whole video:\n" } else { "\nPicture, for clips:\n" })
+        for k in effect_kinds() {
+            if (k.does is .Sound) != sound { continue }
+            o.push("  ${k.kind}: ${k.about}\n     ")
+            for q in k.knobs { o.push(" ${q.name}=${short(q.usual)} (${short(q.from)} to ${short(q.to)}${if q.unit.len() > 0 { " ${q.unit}" } else { "" }})") }
+            o.push("\n")
+        }
+    }
+    o.trim().clone()
+}
+
+pub fn help(topic: str) -> str {
+    if topic == "clip" || topic == "script" { return HELP_CLIP }
+    if topic == "file" { return HELP_FILE }
+    HELP
+}
+
+pub const HELP: str = r#"bloodline: a video editor whose blocks can be Blood scripts.
+
+  bloodline [folder]            open a project in the editor (default: this folder)
+  bloodline create <folder>     make a new project
+
+These work with the editor open or closed. They find the project in this folder or above it, or use --project <folder>.
+
+  state [--json]                tracks, clips, playhead, mistakes
+  check                         wait until every script is compiled, then say what's wrong. Ends with 1 if anything is.
+  still [file.png] [--at 2.5]   a picture of the video at that time
+  export [file.mp4]             the finished movie, with sound
+
+  new <name>                    write clips/<name>.blood and put it on the timeline
+  add <file>                    put a script, video, picture or sound on the timeline
+      --at 3.5 --track T1 --length 2 --id name    (all optional; track front or back makes a new one)
+  move <clip> --at 4            or --at +0.5, or --track T2, or both
+  trim <clip> --start 1 --end 3 (times on the timeline), or --length 2
+  split <clip> --at 2.5
+  copy <clip> [--at 6]
+  remove <clip>... [--close]    --close moves up what comes after it
+  set <clip> opacity=0.5 x=200 "Title=Hello"     values and script controls; also set T1 volume=-6, set video fps=60
+  fx <clip|track|video> add compressor threshold=-24     and: set, on, off, remove, list
+  effects                       every effect, with its knobs
+  track add [front|back], track remove T2, track move T2 1
+
+  seek 2.5, play [2.5], pause, select <clip>, undo [n], redo [n]     (with the editor open)
+  shot [file.png]               a picture of the editor's window
+
+Values of a clip: start length from speed x y scale turn opacity fade_in fade_out volume muted id src track.
+x and y are pixels from the middle, opacity goes from 0 to 1, volume is in dB. Times are in seconds, or 0:02.15 (minutes, seconds, frames).
+More: bloodline help script (what a script can draw with), bloodline help file (project.json)."#
+
+priv const HELP_FILE: str = r##"project.json is the whole project. Write it with any tool: an open editor takes it over at once and flashes what changed.
+
+{
+  "version": 1, "width": 1920, "height": 1080, "fps": 30,
+  "tracks": [{ "id": "T2" }, { "id": "T1", "volume": -3, "effects": [{ "kind": "compressor", "set": { "ratio": 4 } }] }],
+  "clips": [
+    { "id": "title", "track": "T2", "src": "clips/title.blood", "start": 1, "length": 4, "controls": { "Title": "Hello", "Accent": "#33dd88", "Speed": "1.5" } },
+    { "id": "cat", "track": "T1", "src": "media/cat.mp4", "start": 0, "length": 6, "from": 2.5, "speed": 1, "fade_in": 0.5 }
+  ],
+  "effects": [{ "kind": "limiter" }]
+}
+
+The first track is in front. Clips on one track can't overlap. What isn't there stands at its usual value: from 0, speed 1, x 0, y 0, scale 1, turn 0,
+opacity 1, fades 0, volume 0, muted false. Values of controls are always text. Files are inside the project's folder."##
+
+priv const HELP_CLIP: str = r##"A script draws one frame of its block. It's a file in clips/ with one function:
+
+    namespace title
+    pub fn draw(mut p: bl.Pen) { p.text("Hello", x: p.w * 0.5, y: p.h * 0.5, size: 160.0, align: .Center) }
+
+p.t is the time in seconds since the block began, p.long how long the block is, p.w and p.h the size of the video.
+Pixels count from the top left. What's drawn later lies on top. Where nothing is drawn, the tracks behind show through.
+The same p.t has to draw the same picture: there's no clock, no state from frame to frame and no files.
+
+Draw
+  p.text(words, x:, y:, size: 80.0, align: .Left|.Center|.Right, weight: .Regular|.Medium|.Bold|.Mono, color:, spacing: 0.0)   y is the middle of the line
+  p.box(x:, y:, w:, h:, round: 0.0, color:, edge: 0.0, shadow: 0.0)       x and y are the top left corner; edge draws only an outline
+  p.circle(x:, y:, r:, color:, edge: 0.0)      p.glow(x:, y:, r:, color:)      p.line(x:, y:, to_x:, to_y:, wide:, color:)
+  p.triangle(x1, y1, x2, y2, x3, y3, color)
+  p.fill(color)      p.shade(top:, bottom:)    the whole picture, in one color or from one to another
+  p.image("media/logo.png", x:, y:, w:, h:, opacity:)      p.video("media/cat.mp4", at, x:, y:, w:, h:, opacity:)
+  p.group(bl.Group { x: 0.0, y: 0.0, scale: 1.0, turn: 0.0, opacity: 1.0, blur: 0.0 }) { mut p => ... };    moves, turns and fades all of it as one
+
+Color      bl.rgb(0xff4d2e)   bl.hsl(hue, much, light)   bl.WHITE   bl.BLACK   color.fade(0.5)   color.mix(other, 0.5)
+Movement   p.ramp(from, lasts): 0 before, 1 after.   p.leave(lasts): 1, and down to 0 at the block's end.
+           bl.ease(u) both ends soft   bl.out(u) arrives   bl.into(u) leaves   bl.back(u) overshoots   bl.mix(a, b, u)
+           bl.sin(x)   bl.cos(x)   bl.random(n) always the same for n   bl.wander(x, seed) smooth and random
+Controls   p.number("Speed", start, from, to)   p.color("Accent", 0xff4d2e)   p.words("Title", "Hello")   p.toggle("Shadow", true)
+           Each one shows up in the editor's panel and answers what people have set there. Call them in every frame, at the top.
+
+Blood in short
+  let x = 1.0        variables can be changed: x += 0.5. Numbers with a point are f32 here; 1 is a whole number. i.to_f32() turns one into the other.
+  for i in 0..10u32 { };      if a { } else { };      let y = if a { 1.0 } else { 2.0 };      fn helper(mut p: bl.Pen, x: f32) { };  and call helper(mut p, 3.0)
+  "${n} of 10" puts values into text. No semicolons at line ends; a ; between two statements on one line.
+  A mistake never stops the video: the last version that worked goes on, and `bloodline check` says what's wrong and where."##

@@ -7,6 +7,7 @@ namespace bloodline
 @derive(Copy, Eq)
 pub enum Progress { Waiting, Building, Ready, Wrong }
 
+@derive(Eq)
 pub struct Control { kind: u32, name: str, value: f64 = 0.0, words: str = "", from: f64 = 0.0, to: f64 = 1.0 }
 
 pub struct Script {
@@ -30,6 +31,8 @@ pub struct Script {
     /// How long that took: the last one, in milliseconds.
     took_ms: u64 = 0
     library: str = ""
+    /// The version before that. If the new one stops in the middle of a frame, this one goes on instead.
+    older: str = ""
     controls: Vec<Control> = []
 }
 
@@ -44,6 +47,8 @@ pub struct Scripts {
     built: u64 = 0
     running: bool = false
     buf: Vec<u8> = []
+    /// Goes up whenever something about a script changes that the window shows.
+    turn: u64 = 0
     /// What went wrong with the compiler itself.
     trouble: str = ""
 }
@@ -135,6 +140,7 @@ pub fn Scripts.tick(mut s: Scripts) -> bool needs { std.sys.Fs, std.sys.Clock, M
         let r = Mac.job_poll(0u32, mut s.buf)
         if r == -1i64 { return news }
         s.building = .None
+        s.turn += 1
         news = true
         let said = std.text.from_utf8_slice(s.buf[0..(std.num.max<i64>(r, 0i64) & 0xffffffffi64).to_u64()]) ?? ""
         // It was saved again meanwhile. That version counts.
@@ -151,7 +157,8 @@ pub fn Scripts.tick(mut s: Scripts) -> bool needs { std.sys.Fs, std.sys.Clock, M
                     s.all[i].version += 1
                     s.all[i].done_ns = std.sys.Clock.now()
                     s.all[i].took_ms = (s.all[i].done_ns - s.all[i].seen_ns) / 1000000
-                    if old.len() > 0 { std.sys.Fs.remove(old) catch { _ => () } }
+                    if s.all[i].older.len() > 0 { std.sys.Fs.remove(s.all[i].older) catch { _ => () } }
+                    s.all[i].older = move old
                 }
             } else {
                 s.all[i].state = .Wrong
@@ -162,6 +169,7 @@ pub fn Scripts.tick(mut s: Scripts) -> bool needs { std.sys.Fs, std.sys.Clock, M
     }
     for i in 0..s.all.len() {
         if s.all[i].state != .Waiting || s.trouble.len() > 0 { continue }
+        s.turn += 1
         try { s.build(i)? } catch { _ => { s.all[i].state = .Wrong; s.all[i].said = "Can't write to ${s.work}." } }
         news = true
         break
@@ -223,7 +231,7 @@ pub fn seek(s: str, what: str, from: u64) -> Option<u64> { try { .Some(s.find_fr
 priv fn plain_words(said: str, pkg: str, src: str) -> (str, str) {
     let full = said.replace("$pkg/clip.blood", src).replace("$pkg.", "").trim().clone()
     let first: str = full.lines().get(0) ?? "It can't be compiled."
-    if full.contains("run_$pkg") && first.contains("unbound_name") { return ("It needs a function that begins with: pub fn draw(mut p: bl.Pen)", full) }
+    if full.contains("run_$pkg") && first.contains("unbound_name") { let need: str = "It needs a function that begins with: pub fn draw(mut p: bl.Pen)"; return (need.clone(), need) }
     let line: str = ""
     if seek(first, "$src:", 0) is .Some(k) {
         let i = k + src.len() + 1
@@ -242,6 +250,19 @@ priv fn plain_words(said: str, pkg: str, src: str) -> (str, str) {
     (if line.len() > 0 { "line $line: $what" } else { what }, full)
 }
 
+/// Why a script stopped in the middle of a frame: `line 14: index 1003 out of bounds for len 0, 1 s after it began`.
+priv fn stopped(why: str, pkg: str, t: f64) -> str {
+    let line: str = ""
+    let what: str = if why.len() > 0 { why.clone() } else { "it stopped" }
+    let mark = "$pkg/clip.blood:"
+    if seek(why, mark, 0) is .Some(k) {
+        let i = k + mark.len()
+        while i < why.len() && why.byte(i) >= '0' && why.byte(i) <= '9' { line.push(why[i..i + 1]); i += 1 }
+        if why[i..why.len()].starts_with(": ") { what = why[i + 2..why.len()].clone() }
+    }
+    "${if line.len() > 0 { "line $line: " } else { "" }}$what, ${short(t)} s after it began"
+}
+
 priv fn u32_at(b: [u8], at: u64) -> u32 { b[at].to_u32() | (b[at + 1].to_u32() << 8) | (b[at + 2].to_u32() << 16) | (b[at + 3].to_u32() << 24) }
 priv fn f32_at(b: [u8], at: u64) -> f32 { std.f32.from_bits(u32_at(b, at)) }
 
@@ -258,15 +279,18 @@ pub fn Scripts.draw(mut s: Scripts, i: u64, t: f64, long: f64, w: f32, h: f32, g
     let r = Mac.clips_ask(2u32, b, mut s.buf, 400u32)
     let n = (r & 0xffffffffi64).to_u64()
     if r >> 32 != 0i64 {
-        // This version isn't asked again. The others go on.
-        s.all[i].runs = false; s.all[i].state = .Wrong
+        // This version isn't asked again. The one before it goes on, and so do the other scripts.
+        s.turn += 1
+        s.all[i].state = .Wrong
         s.all[i].said = match r >> 32 {
-            1 => "It stopped at ${short(t)} s: ${std.text.from_utf8_slice(s.buf[0..n]) ?? "no reason"}"
+            1 => stopped(std.text.from_utf8_slice(s.buf[0..n]) ?? "", s.all[i].pkg, t)
             3 => "It took too long to draw one frame, at ${short(t)} s. Does a loop never end?"
             _ => "It crashed at ${short(t)} s."
         }
         s.all[i].full = s.all[i].said.clone()
-        if !s.alive() { s.start() }
+        s.all[i].library = std.mem.replace(mut s.all[i].older, "")
+        s.all[i].runs = s.all[i].library.len() > 0
+        if !s.alive() { s.start() } else if s.all[i].runs { if s.load(i).is_some() { s.all[i].runs = false } }
         return
     }
     if n < 12 { return }
@@ -286,17 +310,29 @@ pub fn Scripts.draw(mut s: Scripts, i: u64, t: f64, long: f64, w: f32, h: f32, g
     }
     look.words = s.buf[at..at + words].to_vec()
     at += words
-    s.all[i].controls.clear()
+    let now: Vec<Control> = []
     for _ in 0..controls {
         let from = u32_at(s.buf, at + 4).to_u64()
         let len = u32_at(s.buf, at + 8).to_u64()
         let more = u32_at(s.buf, at + 12).to_u64()
         if from + len + more <= words {
-            s.all[i].controls.push(Control {
+            now.push(Control {
                 kind: u32_at(s.buf, at), name: std.text.from_utf8_slice(look.words[from..from + len]) ?? "", words: std.text.from_utf8_slice(look.words[from + len..from + len + more]) ?? ""
                 value: f32_at(s.buf, at + 16).to_f64(), from: f32_at(s.buf, at + 20).to_f64(), to: f32_at(s.buf, at + 24).to_f64()
             })
         }
         at += 32
-    }
+    };    if now != s.all[i].controls { s.all[i].controls = move now; s.turn += 1 }
+}
+
+/// Is every script compiled that will be?
+pub fn Scripts.settled(s: Scripts) -> bool {
+    for x in s.all { if x.state is .Waiting | .Building { return s.trouble.len() > 0 } }
+    true
+}
+
+/// Has a script been saved that nobody has looked at yet?
+pub fn Scripts.stale(s: Scripts) -> bool needs { Mac } {
+    for x in s.all { if Mac.stamp("${s.dir}/${x.src}") != x.stamp { return true } }
+    false
 }

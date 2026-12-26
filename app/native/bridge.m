@@ -46,6 +46,14 @@ uint64_t bl_self(uint8_t *out, size_t cap) {
     memcpy(out, q, k); return k;
 }
 void bl_nap(uint32_t ms) { usleep(ms * 1000); }
+/// The one true name of a file or a folder, from `/`. 0 if it isn't there.
+uint64_t bl_real(Bytes path, size_t n, uint8_t *out, size_t cap) {
+    char p[2048], q[PATH_MAX]; if (n >= sizeof p) return 0;
+    memcpy(p, path, n); p[n] = 0;
+    if (!realpath(p, q)) return 0;
+    size_t k = strlen(q); if (k > cap) return 0;
+    memcpy(out, q, k); return k;
+}
 
 // ── Programs that run beside the editor ──────────────────────────────────────────────────────
 
@@ -200,7 +208,7 @@ void bl_sound_begin(int64_t at) {
     atomic_store(&stamp, seconds()); silent_since = seconds(); atomic_store(&running, true);
 }
 void bl_sound_end(void) { atomic_store(&running, false); atomic_store(&peak[0], 0); atomic_store(&peak[1], 0); }
-uint64_t bl_sound_room(void) { uint64_t used = atomic_load(&wrote) - atomic_load(&played); if (silent) used = 0; return used >= RING ? 0 : RING - used; }
+uint64_t bl_sound_room(void) { uint64_t w = atomic_load(&wrote), p = silent ? (uint64_t)((seconds() - silent_since) * RATE) : atomic_load(&played), used = w > p ? w - p : 0; return used >= RING ? 0 : RING - used; }
 void bl_sound_push(const float *s, size_t n) {
     uint64_t w = atomic_load(&wrote);
     for (size_t i = 0; i + 1 < n; i += 2, w++) { ring[(w % RING) * 2] = s[i]; ring[(w % RING) * 2 + 1] = s[i + 1]; }

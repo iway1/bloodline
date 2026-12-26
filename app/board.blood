@@ -14,8 +14,8 @@ pub fn paint(rgb: u32) -> Paint { Paint { r: rgb >> 16 & 255, g: rgb >> 8 & 255,
 pub struct Place { x: f64, w: f64, y: u64, h: u64, round: f64, color: Paint }
 
 pub fn Board.clear(mut b: Board, w: u64, h: u64) {
-    if b.w != w || b.h != h { b.w = w; b.h = h; b.px = Vec.filled<u8>(w * h * 4, 0u8); return }
-    for i in 0..b.px.len() { b.px[i] = 0u8 }
+    b.w = w; b.h = h
+    b.px = Vec.filled<u8>(w * h * 4, 0u8)
 }
 
 @inline

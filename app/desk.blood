@@ -111,6 +111,17 @@ priv fn Desk.look(mut d: Desk, p: Project, c: Clip, t: f64) -> Look needs { Mac,
     l
 }
 
+/// Some mistakes only show when a script runs. So this draws a few moments of every one.
+pub fn Desk.prove(mut d: Desk, p: Project) needs { Mac, bloodshot.Host } {
+    for c in p.clips {
+        if !c.src.ends_with(".blood") { continue }
+        for k in [0.0f64, 0.25, 0.5, 0.75, 1.0] {
+            let l = d.look(p, c, std.num.max<f64>(c.length * k - 1.0 / p.fps.to_f64(), 0.0))
+            if l.shapes.len() == 0 && d.s.all[d.s.find(c.src)].state is .Wrong { break }
+        }
+    }
+}
+
 // ── Small pictures of scripts ────────────────────────────────────────────────────────────────
 
 /// Draws one more small picture for the timeline, if one is missing. True if there's a new one to show.
@@ -119,7 +130,7 @@ pub fn Desk.film(mut d: Desk, p: Project) -> bool needs { Mac, bloodshot.Host, u
         if !c.src.ends_with(".blood") { continue }
         let i = d.s.find(c.src)
         if !d.s.all[i].runs { continue }
-        let now: str = "${d.s.all[i].version} ${short(c.length)} ${short(c.from)} ${short(c.speed)} ${short(c.whole)} ${p.width}x${p.height}"
+        let now: str = "${d.s.all[i].library} ${short(c.length)} ${short(c.from)} ${short(c.speed)} ${short(c.whole)} ${p.width}x${p.height}"
         for k in c.controls.keys_view() { now.push(" $k=${c.controls.lookup(k) ?? ""}") }
         let n = std.num.clamp<u64>((c.length * 1.0).to_u64() + 2, 3, 12)
         if (d.shows.lookup(c.id) ?? "") != now {

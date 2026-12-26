@@ -1,39 +1,96 @@
 namespace bloodline
 
-pub fn main() fails { Oops, bloodshot.Error, std.sys.IoError } {
-    provide { std.sys.Host, ui.WindowHost, bloodshot.Host, Mac } {
-        let u = Ui { name: "First film", now: std.sys.Clock.now() }
-        let d = Desk.open("/tmp/bl-proj", u.e.p, "/tmp/bl-test", "/tmp/code/bloodline")?
+/// The project that a command is about: the one named, or the closest one above the folder it was called in.
+priv fn find_project(named: str, here: str) -> str needs { Mac } fails { Oops } {
+    if named.len() > 0 {
+        let path = if named.starts_with("/") { named.clone() } else { "$here/$named" }
+        return real_of(path) ?? fail oops("There's no folder $named.")
+    }
+    let dir = real_of(here) ?? here.clone()
+    loop {
+        if Mac.stamp("$dir/project.json") != 0i64 { return dir }
+        dir = std.path.parent(dir) catch { _ => fail oops("There's no project here. Go to its folder, name it with --project <folder>, or make one with: bloodline create <folder>") }
+        if dir == "/" { fail oops("There's no project here. Go to its folder, name it with --project <folder>, or make one with: bloodline create <folder>") }
+    }
+}
+
+priv fn create(path: str) -> str needs { Mac, std.sys.Fs } fails { Oops } {
+    if Mac.stamp("$path/project.json") != 0i64 { fail oops("There's a project in $path already.") }
+    std.sys.Fs.make_dir_all(path) catch { _ => fail oops("Can't make the folder $path.") }
+    let dir = real_of(path) ?? path.clone()
+    let u = Ui { dir: dir.clone(), name: file_name(dir), now: 1 }
+    let src = u.write_script("title", "")?
+    let _ = u.e.add(src, "", 0.0, 4.0, "title", 1)?
+    u.save()?
+    dir
+}
+
+/// Does a command, with the open editor if there is one.
+priv fn run(args: [str], here: str) -> (bool, str) needs { std.sys.Fs, std.sys.Clock, std.sys.Env, std.sys.Stdio, std.sys.Process, Mac, ui.WindowHost, bloodshot.Host } fails { Oops, bloodshot.Error } {
+    let w = words_of(args)
+    let verb = w.at(0)
+    if verb == "help" || verb == "--help" || verb == "-h" { return (true, help(w.at(1))) }
+    if verb == "effects" { let u = Ui {}; return (true, u.command(w)?) }
+    if verb == "create" {
+        let name = w.at(1)
+        if name.len() == 0 { fail oops("The project needs a folder: bloodline create my-video") }
+        let dir = create(if name.starts_with("/") { name } else { "$here/$name" })?
+        return (true, "Made $dir. Open it with: bloodline $name")
+    }
+    // A folder, or nothing: open the editor.
+    if verb.len() == 0 || verb == "open" || Mac.stamp("${if verb.starts_with("/") { verb.clone() } else { "$here/$verb" }}/project.json") != 0i64 {
+        let named = if verb == "open" { w.at(1) } else if verb.len() > 0 { verb.clone() } else { w.option("project") }
+        let home = home_of(find_project(named, here)?)
+        edit(home, w.option("quiet") == "yes", w.option("hidden") == "yes")?
+        return (true, "")
+    }
+    let home = home_of(find_project(w.option("project"), here)?)
+    if verb == "export" { return (true, export(home, w)?) }
+
+    // Files are named from where the command was called, not from where the editor was opened.
+    let sent: Vec<str> = args.to_vec()
+    if (verb == "add" || verb == "still" || verb == "shot") && w.all.len() > 1 && !w.at(1).starts_with("/") {
+        let whole = "$here/${w.at(1)}"
+        for i in 1..sent.len() { if sent[i] == w.at(1) { if verb != "add" || Mac.stamp(whole) != 0i64 { sent[i] = whole.clone() }; break } }
+    }
+    let answer: Vec<u8> = Vec.filled<u8>(1000000, 0u8)
+    let n = Mac.send(home.door, std.text.join(sent, "\u{1f}"), mut answer)
+    if n > 0i64 {
+        let text = std.text.from_utf8_slice(answer[1..n.to_u64()]) ?? ""
+        return (answer[0] == '0', text)
+    }
+
+    // Nobody has it open.
+    let u = load(home, std.sys.Clock.now())?
+    let w2 = words_of(sent)
+    if verb == "check" || verb == "still" || verb == "state" {
+        let d = Desk.open(home.dir, u.e.p, "${home.work}/side", home.root)?
         defer d.close()
-        for src in ["media/bars.mp4", "media/voice.wav"] { let k = d.lib.find(src) - 1; u.e.longs.insert(src.clone(), d.lib.files[k].long) }
-        let v = u.e.add("media/bars.mp4", "", 0.0, 0.0, "", 2)?
-        let t = u.e.add("clips/title.blood", "", 1.0, 0.0, "", 1)?
-        let s = u.e.add("media/voice.wav", "", 1.0, 0.0, "", 3)?
-        u.e.put_effects_of(s, [filled(Effect { kind: "compressor" })], "", 3)?
-        let q = u.e.add("media/square.png", "", 5.2, 2.0, "", 3)?
         d.meet(mut u.e)
-        for _ in 0..3000 { let _ = d.s.tick(); let _ = d.lib.tick(); if d.s.all[0].state == .Ready && !d.lib.busy() { break }; Mac.nap(1u32) }
-        u.at = 2.5
-        u.pick = t.clone()
-        let _ = (v, q)
-        d.draw(u.e.p, u.at)?
-        d.meet(mut u.e)
+        settle(mut d, mut u)
+        if verb == "state" { return (true, u.state(w2.option("json").len() > 0)) }
+        if verb == "still" { return (true, still(mut d, u, w2, home)?) }
+        d.prove(u.e.p)
         u.scripts = d.s.all.clone()
-        while d.film(u.e.p) { }
-        let sh = ui.Window.open(1440.0, 900.0, "Bloodline", ui.tokens.Theme.Dark, ui.SurfaceMode.Headless {})
-        defer sh.close()
-        let scene = ui.Scene.open<Msg>(256, 1440.0, 900.0)
-        let b = Board {}
-        paint_board(mut b, u, d, 2.0)
-        if ui.ExternalSlot.new(1u32) is .Some(slot) { std.sys.Stdio.eprintln("up ${sh.upload_external(slot, d.px, 1920, 1080, .Bgra8)}") }
-        if ui.ExternalSlot.new(2u32) is .Some(slot) { std.sys.Stdio.eprintln("up ${sh.upload_external(slot, b.px, b.w, b.h, .Rgba8)}") }
-        for k in 0..3u64 {
-            let a = std.sys.Clock.now()
-            scene.invalidate()
-            let kind = scene.step_host_with(u, mut sh) { u, mut v => draw(u, mut v) }
-            let _ = sh.present(mut scene, kind, false)
-            std.sys.Stdio.eprintln("window $k ${(std.sys.Clock.now() - a) / 1000} us")
+        return u.mistakes()
+    }
+    for x in ["seek", "play", "pause", "select", "shot", "close", "undo", "redo"] { if verb == x { fail oops("${home.name} isn't open in the editor. Open it with: bloodline open ${home.dir}") } }
+    let said = u.command(w2)?
+    u.save()?
+    (true, said)
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, ui.WindowHost, bloodshot.Host, Mac } {
+        let args = std.os.args()
+        let here = std.sys.Env.var("PWD") ?? "/"
+        try {
+            let (good, said) = run(args, here)?
+            if said.len() > 0 { if good { std.sys.Stdio.write_out(std.bytes.of_str("$said\n")) catch { _ => () } } else { std.sys.Stdio.eprintln(said) } }
+            if good { 0u8 } else { 1u8 }
+        } catch {
+            Oops { said } => { std.sys.Stdio.eprintln(said); 1u8 }
+            bloodshot.Error { detail, .. } => { std.sys.Stdio.eprintln(detail); 1u8 }
         }
-        std.sys.Stdio.eprintln("shot ${sh.screenshot("target/ui.png")}")
     }
 }

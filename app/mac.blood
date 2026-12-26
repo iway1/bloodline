@@ -6,6 +6,7 @@ pub extern service Mac {
     fn setenv(name: [u8], value: [u8]) = "bl_setenv"
     fn self_path(mut out: [u8]) -> u64 = "bl_self"
     fn nap(ms: u32) = "bl_nap"
+    fn real(path: [u8], mut out: [u8]) -> u64 = "bl_real"
 
     fn job_start(k: u32, dir: [u8], args: [u8]) -> i32 = "bl_job_start"
     fn job_poll(k: u32, mut out: [u8]) -> i64 = "bl_job_poll"

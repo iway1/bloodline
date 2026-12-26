@@ -77,8 +77,14 @@ pub struct Ui {
     /// How far an export is, from 0 to 1.
     exporting: Option<f64> = .None
     wishes: Vec<Wish> = []
-    /// Counts the frames that were drawn, so that the picture is new to the window.
-    shown: u64 = 0
+    /// Is this an open editor, or a command that works on the file alone?
+    open: bool = false
+    /// project.json as it was last read or written, when that was, and which revision it has.
+    text: str = ""
+    stamp: i64 = 0i64
+    saved: u64 = 0
+    /// What's wrong with project.json, if somebody broke it.
+    broken: str = ""
 }
 
 pub const HEAD: f32 = 148.0
@@ -428,7 +434,7 @@ pub fn Ui.turn(mut u: Ui, who: str, name: str, x: f64) {
             let all = u.e.effects_of(one)?
             if n < all.len() { all[n].set.insert(parts[2].clone(), x) }
             u.e.put_effects_of(one, move all, tag, u.now)?
-        } else if name.starts_with("= ") { u.e.set(who, name[2..name.len()], short(x), tag, u.now)? }
+        } else if name.starts_with("= ") { u.e.set(who, name[2..name.len()].clone(), short(x), tag, u.now)? }
         else { u.e.set(who, name, short(x), tag, u.now)? }
         .None
     } catch { Oops { said } => .Some(said.clone()) }
@@ -440,7 +446,7 @@ priv fn Ui.write(mut u: Ui, who: str, name: str, text: str) {
         if name == "id" {
             u.e.set(who, "id", text, "write $who", u.now)?
             u.pick = text.clone()
-        } else { u.e.set(who, if name.starts_with("= ") { name[2..name.len()] } else { name }, text, "write $who $name", u.now)? }
+        } else { u.e.set(who, if name.starts_with("= ") { name[2..name.len()].clone() } else { name.clone() }, text, "write $who $name", u.now)? }
         .None
     } catch { Oops { said } => .Some(said.clone()) }
     u.done(why)
@@ -457,7 +463,7 @@ priv fn Ui.flip(mut u: Ui, who: str, name: str) {
             u.e.put_effects_of(one, move all, "", u.now)?
         } else if name.starts_with("= ") {
             let now = u.words_of(who, name[2..name.len()])
-            u.e.set(who, name[2..name.len()], if now == "1" || now == "true" { "false" } else { "true" }, "", u.now)?
+            u.e.set(who, name[2..name.len()].clone(), if now == "1" || now == "true" { "false" } else { "true" }, "", u.now)?
         } else {
             let on = false
             if u.e.p.track(who) is .Some(i) { on = if name == "muted" { u.e.p.tracks[i].muted } else { u.e.p.tracks[i].hidden } }
