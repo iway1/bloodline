@@ -45,6 +45,10 @@ pub fn draw(mut p: bl.Pen) {
 
 `p.words`, `p.color`, `p.number` and `p.toggle` can be changed without the code: `bloodline set hello "Words=Good morning"`. `bloodline help script` lists everything that a script can draw.
 
+Click **Terminal** above the tracks or press **⌘J** to open a shell below the timeline. It starts in your project folder. Try `bloodline state` and press Return. Control-C interrupts a command. Drag the zsh bar to resize the pane, or press ⌘J to hide it and keep the session running.
+
+Click the timeline to use the editing keys again.
+
 | Key | |
 |---|---|
 | Space | play or stop |
@@ -72,7 +76,7 @@ Every new project has an `AGENTS.md`, so an agent that works in its folder knows
 
 OpenAI doesn't say whether Skydive reads skills. So tell it once, in ChatGPT under Settings, Integrations, Skydive, Custom instructions:
 
-> To edit a video in Bloodline, first run `bloodline help` in Terminal, and make every change with that command. Read ~/.agents/skills/bloodline/SKILL.md for how to work.
+> To edit a video in Bloodline, first run `bloodline help` in the editor’s terminal, and make every change with that command. Read ~/.agents/skills/bloodline/SKILL.md for how to work.
 
 Then ask for what you want: "Open with a title that slides in, cut the walk to three seconds, and duck the music under the voice."
 

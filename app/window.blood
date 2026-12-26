@@ -1,6 +1,7 @@
 /// What the window looks like. It only shows; `state.blood` says what a press does.
 ///
 /// The library can place a version at the playhead or replace the selected version of the same asset.
+/// The terminal sits below the timeline and stays open independently of the library.
 namespace bloodline
 
 priv const GROUND: u32 = 0x0b0d10
@@ -50,6 +51,7 @@ pub fn draw(u: Ui, mut v: ui.View<Msg>) {
             picture(mut v, u)
         }
         timeline(mut v, u)
+        if u.term.open { terminal(mut v, u) }
     }
     keys(mut v)
 }
@@ -58,6 +60,7 @@ priv fn keys(mut v: ui.View<Msg>) {
     let no = ui.Mods {}
     let cmd = ui.Mods { cmd: true }
     let shift = ui.Mods { shift: true }
+    v.key(letter("j"), cmd, .Do { what: .Terminal })
     v.key(.Space, no, .Do { what: .Play })
     v.key(.Left, no, .Do { what: .Back })
     v.key(.Right, no, .Do { what: .On })
@@ -114,7 +117,7 @@ priv fn bar(mut v: ui.View<Msg>, u: Ui) {
 
 priv fn picture(mut v: ui.View<Msg>, u: Ui) {
     let room_w = std.num.max<f32>(u.w - 36.0 - (if u.catalog { 300.0 } else { 0.0 }), 80.0)
-    let room_h = std.num.max<f32>(u.h - BAR - u.tall - 28.0, 60.0)
+    let room_h = std.num.max<f32>(u.h - BAR - u.timeline_h() - u.panel_h() - 28.0, 60.0)
     let (pw, ph) = (u.e.p.width.to_f32(), u.e.p.height.to_f32())
     let fit = std.num.min<f32>(room_w / pw, room_h / ph)
     let (w, h) = (pw * fit, ph * fit)
@@ -140,7 +143,7 @@ priv fn picture(mut v: ui.View<Msg>, u: Ui) {
 
 priv fn timeline(mut v: ui.View<Msg>, u: Ui) {
     let st = v.style(ui.Style { bg: .Some(hue(0x101317)) })
-    v.col("timeline", ui.Box { w: .Fill, h: .Fixed { pt: u.tall }, style: st }) { mut v =>
+    v.col("timeline", ui.Box { w: .Fill, h: .Fixed { pt: u.timeline_h() }, style: st }) { mut v =>
         tools(mut v, u)
         v.row("ruler", ui.Box { w: .Fill, h: .Fixed { pt: RULER } }) { mut v =>
             v.spacer("corner", .Fixed { pt: HEAD }, .Fill)
@@ -177,13 +180,14 @@ priv fn tools(mut v: ui.View<Msg>, u: Ui) {
                 // An agent that only sees the screen finds the way from here.
                 else { say(mut v, "hint", HINT, 12.0, 0x7d848d, ui.FACE_REGULAR) }
             }
+            press(mut v, "terminal", "Terminal", "terminal", "Terminal", u.term.open, .Terminal)
             if asks(u) { press(mut v, "allow", "Let this project's films run", "checkmark.shield", "Let its 3D films run", false, .Allow) }
         }
     }
     let _ = st
 }
 
-priv const HINT: str = "Agents: type  bloodline help  in Terminal. Drag a block to move it, or its ends to trim it."
+priv const HINT: str = "Drag a block to move it, or its ends to trim it. Try  bloodline help  in Terminal."
 
 /// Does a film wait for somebody's OK?
 priv fn asks(u: Ui) -> bool { for x in u.scripts { if x.said == ASKS { return true } }; false }
@@ -414,6 +418,47 @@ priv fn asset_list(mut v: ui.View<Msg>, u: Ui) {
                             v.button_box("add", "Add at playhead", .Fixed { pt: 106.0 }, .Fill, button, .AssetAction { src: a.src.clone(), replace: false })
                         }
                     }
+                }
+            }
+        }
+    }
+}
+
+// ── The terminal ─────────────────────────────────────────────────────────────────────────────
+
+priv fn terminal(mut v: ui.View<Msg>, u: Ui) {
+    let t = u.term
+    v.col("terminal", ui.Box { w: .Fill, h: .Fixed { pt: u.panel_h() } }) { mut v =>
+        v.stack("header", ui.Box { w: .Fill, h: .Fixed { pt: TERM_BAR }, style: v.style(ui.Style { bg: .Some(hue(SURFACE)) }) }) { mut v =>
+            v.rect("grip", ui.Box { w: .Fill, h: .Fill })
+            v.on_drag { ev => .Some(.Panel { ev }) }
+            v.row("row", ui.Box { w: .Fill, h: .Fill, align: .Center, gap: 9.0, pad: ui.Insets.xy(12.0, 0.0) }) { mut v =>
+                v.system_symbol("icon", "terminal", 16.0, 13.0, ui.FACE_MEDIUM, ui.IconTint.Color { color: hue(if t.active { FRESH } else { QUIET }) })
+                say(mut v, "name", "zsh", 12.5, TEXT, ui.FACE_MEDIUM)
+                say(mut v, "status", if t.ended { "Shell exited. Press Return to restart." } else if t.info[2] > 0u32 { "${t.info[2]} lines back" } else { "⌃C  Interrupt" }, 12.0, QUIET, ui.FACE_REGULAR)
+                v.spacer("gap", .Fill, .Fill)
+                say(mut v, "shortcut", "⌘J", 12.0, QUIET, ui.FACE_MEDIUM)
+                press(mut v, "hide", "Hide terminal", "chevron.down", "", false, .Terminal)
+            }
+        }
+        v.stack("screen", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { clip_children: true, bg: .Some(hue(GROUND)) }) }) { mut v =>
+            if t.active && !t.ended && t.info[2] == 0u32 && t.info[3] == 0u32 {
+                let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(14.0 + t.info[0].to_f32() * CELL, 7.0 + t.info[1].to_f32() * LINE, 2.0, LINE - 2.0), fill: hue(FRESH) })
+            }
+            for i in 0..t.lines.len() {
+                let _ = v.paint_text(t.lines[i], ui.PaintText { at: ui.Rect.new(14.0, 6.0 + i.to_f32() * LINE, u.w - 20.0, LINE), color: hue(TEXT), font: ui.Font.sized(13.0, ui.FACE_MONO) })
+            }
+            let clear = faint(0xffffff, 0.0)
+            let st = v.style(ui.Style { font: ui.Font.sized(0.0, 0u8), bg: .Some(clear), hover_bg: .Some(clear), pressed_bg: .Some(clear) })
+            v.button_box("input", "Terminal input", .Fill, .Fill, st, .Shell { kind: .Focus, mods: ui.Mods {} })
+            v.on_input { move ev =>
+                match ev.kind {
+                    .Key { key, .. } => {
+                        if ev.mods.cmd && key == letter("j") { .Send(.Do { what: .Terminal }) }
+                        else { .Send(.Shell { kind: ev.kind.clone(), mods: ev.mods }) }
+                    }
+                    .Text { .. } | .Wheel { .. } | .Focus | .Blur | .Down { .. } => .Send(.Shell { kind: ev.kind.clone(), mods: ev.mods })
+                    _ => .Pass
                 }
             }
         }

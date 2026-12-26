@@ -65,6 +65,15 @@ class Editor:
     def write(self, path, text):
         with open(f"{self.dir}/{path}", "w") as f: f.write(text)
 
+    def wait_for(self, path, expected=None):
+        until = time.monotonic() + 5
+        while time.monotonic() < until:
+            if os.path.isfile(f"{self.dir}/{path}"):
+                text = self.read(path).strip()
+                if text and (expected is None or text == expected): return
+            time.sleep(0.02)
+        raise AssertionError(f"timed out waiting for {path} ({expected})")
+
     def sound(self, path, seconds, hz=440, loud=0.25):
         os.makedirs(os.path.dirname(f"{self.dir}/{path}"), exist_ok=True)
         with wave.open(f"{self.dir}/{path}", "wb") as w:
@@ -258,6 +267,95 @@ def test_keys(e):
     e.poke("key", "s"); assert len(e.state()["project"]["clips"]) == 2, "S doesn't split"
     e.poke("key", "back"); assert len(e.state()["project"]["clips"]) == 1, "Backspace doesn't delete"
     e.poke("key", "z", "cmd"); e.poke("key", "z", "cmd"); assert len(e.state()["project"]["clips"]) == 1 and e.clip("title")["length"] == 4
+
+def test_terminal(e):
+    """Typing goes to an interactive shell in the project, including when Bloodline itself is the command."""
+    e.do("select", "title"); e.do("seek", 1)
+    x, y, w, h = e.where("Terminal")
+    e.poke("down", x + w/2, y + h/2); e.poke("up", x + w/2, y + h/2)
+    _, top, _, height = e.where("Terminal input")
+    assert near(top + height, 900), "the terminal isn't at the bottom"
+    e.poke("text", "test -t 0 && test -t 1 && pwd > here")
+    e.poke("key", "enter")
+    e.wait_for("here", e.dir)
+    e.poke("text", "echo")
+    e.poke("key", "space"); e.poke("key", "s"); e.poke("key", "back")
+    e.poke("text", "café >> typed")
+    e.poke("key", "enter")
+    e.wait_for("typed", "café")
+    e.poke("key", "up"); e.poke("key", "enter")
+    e.wait_for("typed", "café\ncafé")
+    assert len(e.state()["project"]["clips"]) == 1 and e.clip("title")
+    is_near("playhead", e.state()["playhead"], 1)
+    e.poke("text", "bloodline move title --at 2 && echo done > moved")
+    e.poke("key", "enter")
+    e.wait_for("moved", "done")
+    is_near("moved", e.clip("title")["start"], 2)
+    e.poke("key", "j", "cmd")
+    e.refuse("where", "Terminal input")
+    e.poke("key", "z", "cmd")
+    is_near("undone", e.clip("title")["start"], 0)
+
+def test_terminal_session(e):
+    """A running job leaves the editor responsive. Hiding and resizing preserve the shell."""
+    e.poke("key", "j", "cmd")
+    _, top, _, height = e.where("Terminal input")
+    e.poke("text", "cd clips && echo $$ > pid && sleep 30")
+    e.poke("key", "enter")
+    e.wait_for("clips/pid")
+    e.do("seek", 1)
+    e.poke("key", "c", "ctrl")
+    e.poke("text", "pwd > cwd"); e.poke("key", "enter")
+    e.wait_for("clips/cwd", e.dir + "/clips")
+    e.poke("key", "j", "cmd"); e.poke("key", "j", "cmd")
+    e.poke("text", "echo $$ > again"); e.poke("key", "enter")
+    e.wait_for("clips/again", e.read("clips/pid").strip())
+    e.drag(600, top - 14, 0, -75)
+    _, new_top, _, new_height = e.where("Terminal input")
+    is_near("height", new_height, height + 75)
+    x, y, _, _ = e.where("Track T1")
+    e.poke("down", x + 10, y + 10); e.poke("up", x + 10, y + 10)
+    e.poke("key", "right")
+    is_near("focus back on the timeline", e.state()["playhead"], 1 + 1/30, 0.001)
+    e.poke("down", 20, new_top + 8); e.poke("up", 20, new_top + 8)
+    e.poke("text", "exit"); e.poke("key", "enter")
+    pid = int(e.read("clips/pid"))
+    until = time.monotonic() + 4
+    while time.monotonic() < until:
+        try: os.kill(pid, 0)
+        except ProcessLookupError: break
+        time.sleep(0.02)
+    else: raise AssertionError("shell wasn't reaped")
+    e.poke("key", "enter")
+    e.poke("text", "pwd > restarted; echo $$ > shell; sh -c 'echo $$ > job; exec sleep 30'")
+    e.poke("key", "enter")
+    e.wait_for("restarted", e.dir); e.wait_for("job")
+    e.do("close"); e.window.wait(5)
+    for path in ("shell", "job"):
+        try: os.kill(int(e.read(path)), 0)
+        except ProcessLookupError: continue
+        raise AssertionError(f"{path} still here after closing")
+
+def test_terminal_output(e):
+    """Long output scrolls. Both stdout and stderr reach the screen, after wrapping the ring."""
+    e.poke("key", "j", "cmd")
+    _, top, _, _ = e.where("Terminal input")
+    # Fill the ring, leave a page of blank lines, then print two wide lines on different streams.
+    e.poke("text", "print -l {1..1400}; repeat 20 echo; echo X{1..40}; echo E{1..40} >&2; echo done > printed")
+    e.poke("key", "enter")
+    e.wait_for("printed", "done")
+    def ink():
+        # Count bright pixels far to the right of the prompt, excluding the header.
+        crop = f"scale=1440:900,crop=200:180:420:{int(top)},format=gray"
+        data = subprocess.check_output(["ffmpeg", "-v", "error", "-i", e.shot(), "-vf", crop, "-f", "rawvideo", "-"])
+        return [sum(b > 80 for b in data[i:i+3600]) for i in range(1200, len(data)-3599, 3600)]
+    # The marker can precede the frame that presents the last chunk of output.
+    until = time.monotonic() + 4
+    while time.monotonic() < until:
+        if sum(n > 70 for n in ink()) == 2: break
+    else: raise AssertionError("stdout or stderr missing from the pane")
+    e.poke("wheel", 100, top + 20, 0, -180)
+    assert not any(ink()), "scrolling didn't reveal the blank page"
 
 def test_no_buttons(e):
     """The main toolbar stays compact. Asset actions belong in the library."""
@@ -526,6 +624,27 @@ def click_button(e, name):
     x, y, w, h = e.where(name)
     e.poke("down", x + w / 2, y + h / 2)
     e.poke("up", x + w / 2, y + h / 2)
+
+
+def test_terminal_library(e):
+    """Import in the shell, place from the library, then undo in the same shell."""
+    e.sound("sounds/bell.wav", 1)
+    e.do("seek", 2)
+    e.poke("key", "l", "cmd")
+    e.poke("key", "j", "cmd")
+    e.poke("text", "bloodline library import sounds/bell.wav")
+    e.poke("key", "enter")
+    wait_for(lambda: e.ask("where", "Add at playhead")[0] == 0)
+    _, y, _, h = e.where("Add at playhead")
+    assert y + h <= e.where("Terminal input")[1]
+    click_button(e, "Add at playhead")
+    placed = e.state()["project"]["clips"][-1]
+    assert placed["src"] == "library/bell.wav" and placed["start"] == 2, placed
+    click_button(e, "Terminal input")
+    e.poke("text", "bloodline undo")
+    e.poke("key", "enter")
+    wait_for(lambda: not e.clip(placed["id"]))
+    assert "library/bell.wav" in e.do("library")
 
 
 def test_library(e):

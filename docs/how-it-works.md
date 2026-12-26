@@ -36,6 +36,14 @@ The window reads snapshots from a background queue twice a second and checks act
 
 The library sits beside the picture. Command-L toggles it. Clicking a ready filename reveals that version in Finder. Add at playhead and Replace use the same commands as agents. Blocks can be dragged and keys still work. Letting a project's 3D films run is a person's decision.
 
+## The terminal
+
+**Terminal** or Command-J makes room below the timeline. The picture, the tracks and the places where files can be dropped all use the same pane height. The focused pane gets keystrokes before the editor's shortcuts. A click on the timeline gives them back.
+
+The first time it opens, `app/native/terminal.m` starts macOS's interactive zsh on a pseudo-terminal in the project folder. It skips user startup files and puts this build's `target` first on PATH, so `bloodline` works even after a double-click in Finder. The shell handles history, completion and job control. Its display is monochrome, with basic cursor and erase sequences and a ring of 1,024 lines including the visible rows.
+
+`app/terminal.blood` reads and writes a little each turn of the editor loop. A command like `bloodline check` needs that same loop to answer it. Hiding the pane keeps draining output. Closing the editor hangs up the terminal and reaps the shell. The session stays out of project.json and undo.
+
 ## Commands
 
 `bloodline` with a command talks to the open editor through a socket, so a change shows up on screen and in undo. The editor holds a per-project lock until exit so a second window cannot take over the socket while the first is busy. If no editor is open, the same code changes the file directly. An export runs as a program of its own, so the editor stays quick meanwhile.

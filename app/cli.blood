@@ -438,6 +438,9 @@ pub const HELP: str = r#"bloodline: a video editor whose blocks can be Blood scr
   bloodline [folder]            open a project in the editor (default: this folder)
   bloodline create <folder>     make a new project
 
+In the editor, click Terminal or press Command-J for a zsh shell below the timeline, in the project's folder.
+Return runs a command. Control-C interrupts it. Click the timeline to use editing keys. Command-J hides the shell and keeps it running.
+
 These work with the editor open or closed. They find the project in this folder or above it, or use --project <folder>.
 
   state [--json]                tracks, clips, playhead, mistakes

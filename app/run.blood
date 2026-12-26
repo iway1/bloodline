@@ -105,6 +105,7 @@ pub fn edit(home: Home, quiet: bool, hidden: bool) needs { std.sys.Fs, std.sys.C
     let sh = ui.Window.open(u.w, u.h, "${home.name}: Bloodline", ui.tokens.Theme.Dark, mode)
     if !sh.is_open() { fail oops("The window doesn't open.") }
     defer sh.close()
+    defer Mac.term_close()
     let scene = ui.Scene.open<Msg>(256, u.w, u.h)
     let ev: Vec<ui.engine.HostEvent> = Vec.filled<ui.engine.HostEvent>(64, ui.engine.HostEvent { kind: 0u32, mods: 0u32, a: 0, b: 0, t_ns: 0u64 })
     let _ = Mac.sound_open(if quiet { 1u32 } else { 0u32 })
@@ -281,7 +282,8 @@ pub fn edit(home: Home, quiet: bool, hidden: bool) needs { std.sys.Fs, std.sys.C
             if n > 0 {
                 let names = std.text.from_utf8_slice(ask[0..n]) ?? ""
                 // On the timeline it goes where it was dropped, and anywhere else to the playhead.
-                let lane = at[1] > u.h - u.tall + TOOLS && at[0] > HEAD
+                let bottom = u.h - u.panel_h()
+                let lane = at[1] > bottom - u.timeline_h() + TOOLS && at[1] < bottom && at[0] > HEAD
                 bring_all(mut u, names, if lane { std.num.max<f64>(u.left + (at[0] - HEAD).to_f64() / u.zoom, 0.0) } else { u.at }, "")
                 news = true
             }
@@ -321,7 +323,8 @@ pub fn edit(home: Home, quiet: bool, hidden: bool) needs { std.sys.Fs, std.sys.C
 
         // The timeline.
         let vp = scene.slab.v.vp(); u.w = vp.w; u.h = vp.h
-        let now = Seen { rev: u.e.rev, zoom: u.zoom, left: u.left, down: u.down, tall: u.tall, w: u.w, films }
+        if u.pump_terminal(home.root) { news = true }
+        let now = Seen { rev: u.e.rev, zoom: u.zoom, left: u.left, down: u.down, tall: u.timeline_h(), w: u.w, films }
         if now != seen {
             seen = now
             let scale = if sh.pixel_size().w > 0u64 && u.w > 0.0 { sh.pixel_size().w.to_f64() / u.w.to_f64() } else { 2.0 }
@@ -341,6 +344,14 @@ pub fn edit(home: Home, quiet: bool, hidden: bool) needs { std.sys.Fs, std.sys.C
         if !on { break }
         let kind = scene.step_host_with(u, mut sh) { u, mut v => draw(u, mut v) }
         if !(kind is .Idle) || sh.has_pending_submit() { let _ = sh.present(mut scene, kind, scene.wants_frame()) }
+        // Wait until the new input button has a route in the presented scene.
+        if u.term.want_focus {
+            let id = ui.key("window").child("terminal").child("screen").child("input")
+            if scene.control(id).is_some() {
+                u.term.want_focus = false
+                scene.input_with(mut u, .Focus { id }, { u, mut v => draw(u, mut v) }, { mut u, move m, move c => u.on(move m); c })
+            }
+        }
     }
     Mac.sound_end()
     Mac.job_stop(1u32)
@@ -434,8 +445,8 @@ priv fn poke(mut scene: ui.Scene<Msg>, mut u: Ui, w: Words) fails { Oops } {
         else if what == "text" { .Commit { text: w.at(2) } }
         else if what == "key" {
             let k = w.at(2)
-            .Key { key: if k == "space" { .Space } else if k == "left" { .Left } else if k == "right" { .Right } else if k == "back" { .Backspace } else if k == "home" { .Home } else if k == "end" { .End } else if k == "enter" { .Enter } else if k == "escape" { .Escape } else if k == "tab" { .Tab } else { .Char { ch: k.byte(0).to_u32() } }
-                mods: ui.Mods { cmd: w.at(3) == "cmd" || w.at(4) == "cmd", shift: w.at(3) == "shift" || w.at(4) == "shift" } }
+            .Key { key: if k == "space" { .Space } else if k == "up" { .Up } else if k == "down" { .Down } else if k == "left" { .Left } else if k == "right" { .Right } else if k == "back" { .Backspace } else if k == "home" { .Home } else if k == "end" { .End } else if k == "enter" { .Enter } else if k == "escape" { .Escape } else if k == "tab" { .Tab } else { .Char { ch: k.byte(0).to_u32() } }
+                mods: ui.Mods { ctrl: w.at(3) == "ctrl", cmd: w.at(3) == "cmd" || w.at(4) == "cmd", shift: w.at(3) == "shift" || w.at(4) == "shift" } }
         } else { fail oops("Poke what?") }
     scene.input_with(mut u, e, { u, mut v => draw(u, mut v) }, { mut u, move m, move c => u.on(move m); c })
 }

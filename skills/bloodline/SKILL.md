@@ -132,10 +132,13 @@ bloodline fx voice set compressor ratio=4
 
 ## In the window
 
-For agents who see the screen and use the mouse. Files and commands are faster and exact, so use those if you can, also by typing them into Terminal.
+For agents who see the screen and use the mouse. Files and commands are faster and exact, so use those if you can.
 
-- The timeline is at the bottom, and every block has its name on it. Drag the middle of a block to move it, and its last few pixels at either end to trim it. It snaps to other blocks and to the playhead, and N turns that off and on.
-- Command and L opens Library. Click a ready filename to reveal it in Finder. Add at playhead places a ready or loading version. With its block selected, Replace on another version switches that block. For other commands, open Terminal, go to the project's folder and use `bloodline`. `bloodline state` says which project is open, and what everything is called.
+- The timeline is below the picture, and every block has its name on it. Drag the middle of a block to move it, and its last few pixels at either end to trim it. It snaps to other blocks and to the playhead, and N turns that off and on.
+- Command and L opens Library. Click a ready filename to reveal it in Finder. Add at playhead places a ready or loading version. With its block selected, Replace on another version switches that block.
+- Click **Terminal** above the tracks or press Command-J. A zsh shell opens below the timeline in the project's folder. Type `bloodline state` and press Return to see what's open. Ordinary shell commands work here too.
+- Up recalls a command, Command-V pastes, and Control-C interrupts. Scroll to read earlier output. Drag the zsh bar to resize. Command-J hides the pane and leaves the shell running. After `exit`, press Return for a fresh shell.
+- Click the timeline before using editing keys. While the terminal has focus, keys go to the shell.
 - A press on a block chooses it. The keys below work on the chosen one.
 - Space plays. Left and Right go one frame, with Shift ten. S splits at the playhead. Backspace deletes, and Shift with it closes the gap too. Command and Z undoes. Command and D makes a second one, Command and N a new script, and Command and E exports.
 - A green flash means that a script reloaded, and a blue one that a clip was changed from outside. A red block has a mistake, which is written on it.

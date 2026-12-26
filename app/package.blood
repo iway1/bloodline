@@ -14,7 +14,7 @@ Package {
     ffi: Ffi {
         symbols: ["bl_*"]
         macos: Link {
-            c_sources: ["native/bridge.m", "native/library.m", "native/t3.m"]
+            c_sources: ["native/bridge.m", "native/library.m", "native/t3.m", "native/terminal.m"]
             c_flags: ["-std=c23", "-fobjc-arc", "-Wall", "-Wextra", "-Werror"]
             frameworks: ["AVFoundation", "AudioToolbox", "AppKit", "CoreMedia", "Foundation", "CoreGraphics", "ImageIO", "IOSurface", "CoreVideo"]
         }

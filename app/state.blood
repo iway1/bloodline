@@ -15,10 +15,12 @@ pub enum Msg {
     Reveal { src: str }
     Do { what: Act }
     Tall { ev: ui.DragEvent }
+    Panel { ev: ui.DragEvent }
+    Shell { kind: ui.InputKind, mods: ui.Mods }
 }
 
 @derive(Copy, Eq)
-pub enum Act { Play, First, Last, Back, On, BackMore, OnMore, Split, Delete, CloseGap, Twice, Undo, Redo, In, Out, Fit, New, Export, Nothing, Snap, Allow, Catalog, Folder }
+pub enum Act { Play, First, Last, Back, On, BackMore, OnMore, Split, Delete, CloseGap, Twice, Undo, Redo, In, Out, Fit, New, Export, Nothing, Snap, Allow, Catalog, Folder, Terminal }
 
 /// What the window asks of the part that can reach files and other programs.
 pub enum Wish { Allow, New, Export, Seek, Folder, Reveal { src: str }, UseAsset { src: str, replace: bool } }
@@ -52,6 +54,7 @@ pub struct Ui {
     down: f32 = 0.0
     tall: f32 = 330.0
     tall0: f32 = 330.0
+    term: Terminal = Terminal {}
     held: Option<Held> = .None
     /// Where the picture was when it was taken.
     hold0: f64 = 0.0
@@ -115,7 +118,10 @@ pub fn row_h(p: Project, track: str) -> f32 {
 }
 
 pub fn Ui.lanes_w(u: Ui) -> f32 { std.num.max<f32>(u.w - HEAD, 100.0) }
-pub fn Ui.lanes_h(u: Ui) -> f32 { std.num.max<f32>(u.tall - TOOLS - RULER, 40.0) }
+/// Keep the chosen height when the terminal temporarily takes space away from the tracks.
+priv fn Ui.timeline_limit(u: Ui) -> f32 { std.num.max<f32>(170.0, u.h - u.panel_h() - 180.0) }
+pub fn Ui.timeline_h(u: Ui) -> f32 { std.num.min<f32>(u.tall, u.timeline_limit()) }
+pub fn Ui.lanes_h(u: Ui) -> f32 { std.num.max<f32>(u.timeline_h() - TOOLS - RULER, 40.0) }
 pub fn Ui.x_of(u: Ui, t: f64) -> f64 { (t - u.left) * u.zoom }
 
 // ── What a press does ────────────────────────────────────────────────────────────────────────
@@ -158,9 +164,14 @@ pub fn Ui.on(mut u: Ui, move m: Msg) {
         .AssetAction { src, replace } => u.wishes.push(.UseAsset { src: src.clone(), replace })
         .Choose { id } => u.pick = id.clone()
         .Do { what } => u.act(what)
+        .Shell { kind, mods } => u.term.input(move kind, mods)
+        .Panel { ev } => {
+            if ev.kind is .Start { u.term.before = u.panel_h(); return }
+            u.term.height = std.num.clamp<f32>(u.term.before - ev.dy, 120.0, u.panel_limit())
+        }
         .Tall { ev } => {
-            if ev.kind is .Start { u.tall0 = u.tall; return }
-            u.tall = std.num.clamp<f32>(u.tall0 - ev.dy, 170.0, std.num.max<f32>(u.h - 260.0, 180.0))
+            if ev.kind is .Start { u.tall0 = u.timeline_h(); return }
+            u.tall = std.num.clamp<f32>(u.tall0 - ev.dy, 170.0, if u.term.open { u.timeline_limit() } else { std.num.max<f32>(u.h - 260.0, 180.0) })
         }
     }
 }
@@ -219,6 +230,11 @@ pub fn Ui.act(mut u: Ui, what: Act) {
         .Snap => u.snap = !u.snap
         .Catalog => u.catalog = !u.catalog
         .Folder => u.wishes.push(.Folder)
+        .Terminal => {
+            u.term.open = !u.term.open
+            u.term.want_focus = u.term.open
+            u.term.active = false
+        }
         .Allow => u.wishes.push(.Allow)
     }
 }

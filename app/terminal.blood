@@ -1,0 +1,100 @@
+/// The bottom pane. zsh owns line editing, history, completion and interrupts.
+namespace bloodline
+
+pub struct Terminal {
+    open: bool = false
+    want_focus: bool = false
+    active: bool = false
+    started: bool = false
+    ended: bool = false
+    height: f32 = 220.0
+    before: f32 = 0.0
+    typed: str = ""
+    paste: bool = false
+    scroll: f32 = 0.0
+    lines: Vec<str> = []
+    // Cursor column and row, lines back from the bottom, cursor hidden.
+    info: Vec<u32> = [0u32, 0u32, 0u32, 0u32]
+    cols: u32 = 0u32
+    rows: u32 = 0u32
+}
+
+/// The advance of one character in the Mac system monospace font at 13 pt.
+pub const CELL: f32 = 8.036133
+pub const LINE: f32 = 18.0
+
+pub const TERM_BAR: f32 = 34.0
+
+/// Leave 180 points for the toolbar and picture, and 170 for the timeline.
+pub fn Ui.panel_limit(u: Ui) -> f32 { std.num.max<f32>(120.0, u.h - 350.0) }
+
+pub fn Ui.panel_h(u: Ui) -> f32 {
+    if !u.term.open { return 0.0 }
+    std.num.min<f32>(u.term.height, u.panel_limit())
+}
+
+pub fn Terminal.input(mut t: Terminal, move kind: ui.InputKind, mods: ui.Mods) {
+    match move kind {
+        .Focus | .Down { .. } => t.active = true
+        .Blur => t.active = false
+        .Wheel { dy, .. } => t.scroll += dy
+        .Text { text } => { if !t.ended { t.typed.push(text) } }
+        .Key { key, .. } => {
+            if t.ended {
+                if key is .Enter { t.started = false; t.ended = false }
+                return
+            }
+            if mods.cmd {
+                if key is .Char { ch } { if ch == 'v' { t.paste = true } }
+                return
+            }
+            t.typed.push(match key {
+                .Enter => "\r"
+                .Tab => "\t"
+                .Space => " "
+                .Backspace => "\u{7f}"
+                .Delete => "\u{1b}[3~"
+                .Escape => "\u{1b}"
+                .Home => "\u{1}"
+                .End => "\u{5}"
+                .Up => "\u{1b}[A"
+                .Down => "\u{1b}[B"
+                .Right => "\u{1b}[C"
+                .Left => "\u{1b}[D"
+                .Char { ch } => std.text.from_scalar(if mods.ctrl { ch & 31u32 } else { ch })
+                _ => ""
+            })
+        }
+        _ => ()
+    }
+}
+
+/// A hidden pane keeps its shell and keeps draining output.
+pub fn Ui.pump_terminal(mut u: Ui, root: str) -> bool needs { Mac } {
+    if !u.term.open && !u.term.started { return false }
+    if u.term.ended && u.term.scroll.abs() < LINE { return false }
+    let height = u.panel_h()
+    if u.term.open {
+        u.term.cols = std.num.clamp<f32>((u.w - 28.0) / CELL, 2.0, 512.0).to_u32()
+        u.term.rows = std.num.clamp<f32>((height - TERM_BAR - 12.0) / LINE, 1.0, 128.0).to_u32()
+    }
+    if !u.term.started {
+        u.term.started = true
+        u.term.lines = []
+        if Mac.term_open(u.dir, root) != 1i32 { u.term.ended = true; u.tell("Can't start zsh.", true); return true }
+    }
+    if u.term.paste { u.term.paste = false; Mac.term_paste() }
+    let by = (u.term.scroll / LINE).to_i32()
+    u.term.scroll -= by.to_f32() * LINE
+    let input = std.mem.take(mut u.term.typed)
+    let status = Mac.term_poll(u.term.cols, u.term.rows, input, by, mut u.term.info)
+    if status == 0i32 { return false }
+    u.term.ended = status < 0i32
+    let buf: Vec<u8> = Vec.filled<u8>(2048, 0u8)
+    u.term.lines = []
+    for y in 0..u.term.rows.to_u64() {
+        let n = Mac.term_line(y.to_u32(), mut buf)
+        u.term.lines.push(std.text.from_utf8_slice(buf[0..n]) ?? "")
+    }
+    u.term.open
+}
