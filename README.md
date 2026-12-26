@@ -4,7 +4,7 @@ A small video editor for the Mac where any block on the timeline can be a script
 
 ![The editor: a title over a timeline with four tracks](docs/editor.jpg)
 
-- **Your agent edits, you watch.** There are no editing buttons. Agents write the scripts, run commands, or drag the blocks with the mouse. You see every change as it happens, and play it whenever you like.
+- **Your agent edits, you watch.** Agents write the scripts, run commands, or drag the blocks with the mouse. You see every change as it happens, and play it whenever you like.
 - **Everything an editor needs.** Tracks, clips, trimming, snapping, undo, playback with sound, export to mp4.
 - **Blocks are code.** Scripts are [Blood](https://blood-lang.org), a fast new language. If one has a mistake, the last good version goes on, and the block says what's wrong and in which line.
 - **Mix the sound.** Compressor, EQ, ducking, noise gate, reverb, loudness and more, on every clip, every track and the whole video.
@@ -52,6 +52,19 @@ pub fn draw(mut p: bl.Pen) {
 | S | split at the playhead |
 | Backspace | delete, and close the gap with Shift |
 | ⌘Z, ⌘D | undo, duplicate |
+
+## Project library
+
+Press **⌘L** to browse this video's assets. Click a finished filename to reveal it in Finder, or **Add at playhead** to place a ready or loading version. Select a block and click **Replace** on another version to compare them. Undo restores the previous version.
+
+```sh
+bloodline library import ~/Desktop/sky.mov
+bloodline task start "Make a sunset color card" --output sunset.png
+bloodline task list
+bloodline library
+```
+
+Background tasks use a running T3 Code and `~/bin/t3`. If the project has no default model, pass both `--provider <id>` and `--model <slug>`. Use `bloodline task iterate <id> "Make it dusk"` for another version in the same thread. See [the skill](skills/bloodline/SKILL.md) for placement and version paths.
 
 ## For agents
 

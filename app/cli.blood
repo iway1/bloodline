@@ -33,7 +33,8 @@ pub fn Words.check_options(w: Words) fails { Oops } {
         "split" => "at"
         "remove" | "delete" => "close"
         "track" => "id"
-        "state" => "json"
+        "state" | "library" => "json"
+        "task" => "json output provider model"
         "still" => "at width"
         "export" => "progress"
         "create" | "fx" | "effect" | "set" | "undo" | "redo" | "select" | "seek" | "play" | "pause" | "effects" | "check" | "shot" | "close" | "allow" | "levels" | "save" | "where" | "poke" => ""
@@ -67,7 +68,7 @@ pub fn Ui.command(mut u: Ui, w: Words) -> str needs { Mac, std.sys.Fs } fails { 
         // Whoever puts a film here wants it to run.
         if k is .Film { u.allow() }
         if k is .Unknown { fail oops("$src isn't something a video can show or play. It takes .blood, mp4, mov, png, jpg, webp, heic, wav, mp3, m4a, aiff and flac.") }
-        if !(k is .Script | .Film | .Picture) && !u.e.longs.contains(src) { let long = (Mac.media("${u.dir}/$src") & 0xffffffffffi64).to_f64() / 1000.0; if long > 0.0 { u.e.longs.insert(src.clone(), long) } }
+        if !(k is .Script | .Film | .Picture) && !u.e.longs.contains(src) && Mac.stamp("${u.dir}/$src") != 0i64 { let long = (Mac.media("${u.dir}/$src") & 0xffffffffffi64).to_f64() / 1000.0; if long > 0.0 { u.e.longs.insert(src.clone(), long) } }
         let start = if at.len() > 0 { read_time(at, u.at, fps)? } else { u.at }
         let length = if w.option("length").len() > 0 { read_time(w.option("length"), 0.0, fps)? } else { 0.0 }
         // For a new script, `from` is the clip whose code it begins with.
@@ -221,7 +222,11 @@ pub fn Ui.bring(u: Ui, path: str) -> str needs { Mac, std.sys.Fs } fails { Oops 
     let here: str = if path.starts_with("/") { path.clone() } else { "${u.dir}/$path" }
     let room: Vec<u8> = Vec.filled<u8>(4096, 0u8)
     let n = Mac.real(here, mut room)
-    if n == 0 { fail oops("There's no file $path. Give its whole path, or its path in the project.") }
+    if n == 0 {
+        let src = if here.starts_with("${u.dir}/") { here[u.dir.len() + 1..here.len()].clone() } else { "" }
+        if src.starts_with("library/") && Mac.pending(u.dir, src) == 1i32 { return src }
+        fail oops("There's no file $path. Give its whole path, or its path in the project.")
+    }
     let real = std.text.from_utf8_slice(room[0..n]) catch { _ => fail oops("$path has a name that isn't text.") }
     if real.starts_with("${u.dir}/") { return real[u.dir.len() + 1..real.len()].clone() }
     let folder = if !real.ends_with(".blood") { "media" } else if (read_text(real) ?? "").contains("bloodshot.FilmHost") { "films" } else { "clips" }
@@ -361,9 +366,11 @@ pub fn Ui.state(u: Ui, json: bool) -> str {
         let o: str = "{\n\"open\": ${u.open}, \"playhead\": ${short(u.at)}, \"playing\": ${u.playing}, \"selected\": ${std.json.encode<str>(u.pick)}, \"length\": ${short(u.e.p.long())},\n\"frames\": { \"shown\": ${u.shown}, \"missed\": ${u.missed}, \"slowest_ms\": ${short(u.slowest)} }, \"flashing\": [$fresh], \"zoom\": ${u.zoom}, \"left\": ${u.left}, \"down\": ${u.down},\n\"scripts\": ["
         for i in 0..u.scripts.len() {
             let s = u.scripts[i]
-            o.push("${if i > 0 { ", " } else { "" }}{ \"src\": ${std.json.encode<str>(s.src)}, \"ok\": ${s.state is .Ready}, \"said\": ${std.json.encode<str>(s.said)}, \"ms\": ${s.took_ms}, \"note\": ${std.json.encode<str>(s.note)} }")
+            let note = if u.loading(s.src) { "loading" } else { s.note.clone() }
+            let said = if u.loading(s.src) { "" } else { s.said.clone() }
+            o.push("${if i > 0 { ", " } else { "" }}{ \"src\": ${std.json.encode<str>(s.src)}, \"ok\": ${s.state is .Ready}, \"said\": ${std.json.encode<str>(said)}, \"ms\": ${s.took_ms}, \"note\": ${std.json.encode<str>(note)} }")
         }
-        o.push("],\n\"project\": ${write_project(u.e.p).trim()}\n}")
+        o.push("],\n\"loading\": ${std.json.encode<Vec<str>>(u.pending)},\n\"project\": ${write_project(u.e.p).trim()}\n}")
         return o
     }
     let p = u.e.p
@@ -380,6 +387,7 @@ pub fn Ui.state(u: Ui, json: bool) -> str {
             let c = p.clips[i]
             o.push("  ${c.id}  ${short(c.start)} to ${short(c.start + c.length)}  ${c.src}")
             o.push(details(c))
+            if u.loading(c.src) { o.push("  loading\n"); continue }
             for s in u.scripts { if s.src == c.src { if s.state is .Wrong { o.push("  MISTAKE: ${s.said}") } else if s.note.len() > 0 { o.push("  rendering: ${s.note}") } else if s.state is .Waiting | .Building { o.push("  compiling") } } }
             for f in u.files { if f.src == c.src && f.bad.len() > 0 { o.push("  MISTAKE: ${f.bad}") } }
             o.push("\n")
@@ -396,8 +404,9 @@ pub fn Ui.mistakes(u: Ui) -> (bool, str) {
     let n: u64 = 0
     let slow: u64 = 0
     let still: str = ""
-    for s in u.scripts { if s.state is .Wrong { o.push("${s.src}\n${s.full}\n\n") } else if kind_of(s.src) is .Film { if s.note.len() > 0 { still.push("\n${s.src} goes on rendering: ${s.note}.") } } else { n += 1; if s.took_ms > slow { slow = s.took_ms } } }
-    for f in u.files { if f.bad.len() > 0 { o.push("${f.bad}\n\n") } }
+    for src in u.pending { o.push("Loading $src. Wait for its task to finish.\n") }
+    for s in u.scripts { if u.loading(s.src) { continue }; if s.state is .Wrong { o.push("${s.src}\n${s.full}\n\n") } else if kind_of(s.src) is .Film { if s.note.len() > 0 { still.push("\n${s.src} goes on rendering: ${s.note}.") } } else { n += 1; if s.took_ms > slow { slow = s.took_ms } } }
+    for f in u.files { if !u.loading(f.src) && f.bad.len() > 0 { o.push("${f.bad}\n\n") } }
     if o.len() > 0 { return (false, o.trim().clone()) }
     let well: str = if n == 0 { "All is well." } else { if n == 1 { "All is well: 1 script compiled in $slow ms." } else { "All is well: $n scripts compiled, the slowest in $slow ms." } }
     (true, "$well$still")
@@ -437,6 +446,17 @@ These work with the editor open or closed. They find the project in this folder 
   levels                        how loud each track and the whole video are, for whoever can't hear them
   export [file.mp4]             the finished movie, with sound. It refuses if anything is wrong.
 
+  library [list]                assets, versions and loading states in this project. All library and task commands take --json.
+  library import <file>         copy a file into library/ without placing it
+  task start "instructions" [--output name.png]    start a visible T3 Code thread here, returning a task ID and version path
+                                Uses ~/bin/t3 and the project default model, or give --provider <id> --model <slug>.
+                                Without --output, a written reply goes into result.md.
+  task list, task show <id>     refresh tasks and collect finished outputs. Answer waiting requests in T3 Code.
+  task iterate <id> "changes"   resume the same thread for another version. Existing blocks keep their version.
+  add library/<id>/v1/name.png --at 2 --length 3    optional, even while loading. Use the exact src returned by the task.
+  set <clip> src=library/<id>/v2/name.png           switch a block to that version. Use the old path to revert.
+  In the editor, Command-L opens Library. Add at playhead places a version. Replace changes the selected block.
+
   new <name>                    write clips/<name>.blood and put it on the timeline. --from <clip> begins with that clip's code.
   new <name> --film             the same for 3D: films/<name>.blood, which renders in the background (bloodline help film)
   add <file>                    put a script, video, picture or sound on the timeline
@@ -475,7 +495,7 @@ So: use a script for words, shapes and anything flat, and a film only for what n
 Everything in a film follows from sample.t_ns. Trace3D.spp is how many rays each pixel gets: half of it is twice as fast and noisier.
 What else there is: vendor/bloodshot/skills/bloodshot/SKILL.md in Bloodline's folder, and its references. A film ends where its Scene.duration_ns says."##
 
-priv const HELP_FILE: str = r##"project.json is the whole project. Write it with any tool: an open editor takes it over at once and flashes what changed.
+priv const HELP_FILE: str = r##"project.json is the timeline. The library lives separately in library/. Write it with any tool: an open editor takes it over at once and flashes what changed.
 
 {
   "version": 1, "width": 1920, "height": 1080, "fps": 30,

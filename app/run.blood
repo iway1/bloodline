@@ -112,6 +112,7 @@ pub fn edit(home: Home, quiet: bool, hidden: bool) needs { std.sys.Fs, std.sys.C
     let m = Mixer {}
     let block: Vec<f32> = Vec.filled<f32>(BLOCK * 2, 0.0)
     let ask: Vec<u8> = Vec.filled<u8>(65536, 0u8)
+    let catalog_buf = Vec.filled<u8>(1048576, 0u8)
     let b = Board {}
     let seen = Seen {}
     let films: u64 = 1
@@ -165,9 +166,15 @@ pub fn edit(home: Home, quiet: bool, hidden: bool) needs { std.sys.Fs, std.sys.C
         d.f.allowed = u.allowed
         if d.tick(mut u.e) { news = true }
         if d.lib.tick() { news = true; films += 1; d.meet(mut u.e) }
-        if u.now - still_ns > 500000000 { still_ns = u.now; if d.lib.fresh() { news = true; films += 1; drawn = -1i64; d.meet(mut u.e) } }
+        if u.now - still_ns > 500000000 {
+            still_ns = u.now
+            if u.refresh_assets(mut catalog_buf) { news = true }
+            if u.refresh_pending() { news = true }
+            if d.lib.fresh() { news = true; films += 1; drawn = -1i64; d.meet(mut u.e) }
+        }
         if u.e.rev != rev {
             rev = u.e.rev
+            let _ = u.refresh_pending()
             last_change = u.now
             news = true
             d.meet(mut u.e)
@@ -201,7 +208,7 @@ pub fn edit(home: Home, quiet: bool, hidden: bool) needs { std.sys.Fs, std.sys.C
             d.meet(mut u.e)
         }
         let bad: Vec<FileNote> = []
-        for f in d.lib.files { if f.bad.len() > 0 { bad.push(FileNote { src: f.src.clone(), bad: f.bad.clone() }) } }
+        for f in d.lib.files { if f.bad.len() > 0 && (!f.src.starts_with("library/") || uses(u.e.p, f.src)) { bad.push(FileNote { src: f.src.clone(), bad: f.bad.clone() }) } }
         if bad.len() != u.files.len() { news = true }
         u.files = move bad
         if waiting.len() > 0 {
@@ -231,6 +238,16 @@ pub fn edit(home: Home, quiet: bool, hidden: bool) needs { std.sys.Fs, std.sys.C
             news = true
             match move x {
                 .Seek => going = false
+                .Reveal { src } => { if !hidden { Mac.reveal("${u.dir}/$src", 1u32) } }
+                .Folder => {
+                    let folder = "${u.dir}/library"
+                    std.sys.Fs.make_dir_all(folder) catch { _ => { u.tell("Unable to open the library.", true); continue } }
+                    if !hidden { Mac.reveal(folder, 0u32) }
+                }
+                .UseAsset { src, replace } => {
+                    let cmd = if replace { Words { all: ["set", u.pick.clone(), "src=$src"] } } else { Words { all: ["add", src.clone()] } }
+                    try { let _ = u.command(cmd)? } catch { Oops { said } => u.tell(said, true) }
+                }
                 .Allow => u.allow()
                 .New => {
                     let why: Option<str> = try { let _ = u.command(words_of(["new", "scene"]))?; .None } catch { Oops { said } => .Some(said.clone()) }
@@ -430,6 +447,7 @@ pub fn export(home: Home, w: Words) -> str needs { std.sys.Fs, std.sys.Clock, st
     let said_n = Mac.send(home.door, "save", mut answer)
     if said_n > 1i64 && answer[0] == '1' { fail oops(std.text.from_utf8_slice(answer[1..said_n.to_u64()]) ?? "") }
     let u = load(home, std.sys.Clock.now())?
+    u.collect_assets()
     let long = u.e.p.long()
     if long <= 0.0 { fail oops("There's nothing on the timeline yet.") }
     let to = if w.all.len() > 1 { w.at(1) } else { "${home.dir}/${home.name}.mp4" }
@@ -482,6 +500,7 @@ priv fn one(x: f64) -> str { short(std.f64.round(x * 10.0) / 10.0) }
 /// How loud each track and the whole video are.
 pub fn levels(home: Home) -> str needs { std.sys.Fs, std.sys.Clock, Mac, ui.WindowHost, bloodshot.Host } fails { Oops, bloodshot.Error } {
     let u = load(home, std.sys.Clock.now())?
+    u.collect_assets()
     let lib = Library.open(home.dir)
     defer lib.close()
     for c in u.e.p.clips { if !is_script(c.src) && !(kind_of(c.src) is .Film) { let _ = lib.find(c.src) } }
@@ -518,6 +537,7 @@ pub fn settle(mut d: Desk, mut u: Ui, whole: bool) needs { std.sys.Fs, std.sys.C
         Mac.nap(1u32)
     }
     u.scripts = d.states(u.e.p)
+    let _ = u.refresh_pending()
     u.files = []
     for f in d.lib.files { if f.bad.len() > 0 { u.files.push(FileNote { src: f.src.clone(), bad: f.bad.clone() }) } }
     if d.s.trouble.len() > 0 { u.files.push(FileNote { src: "", bad: d.s.trouble.clone() }) }

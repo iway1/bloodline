@@ -20,7 +20,8 @@ pub struct Script {
     /// What its compiled versions are called.
     pkg: str
     slot: u32
-    stamp: i64 = 0i64
+    // Zero means missing. Check even a missing (possibly pending) script on its first tick.
+    stamp: i64 = -1i64
     state: Progress = .Waiting
     /// Does any version of it run?
     runs: bool = false

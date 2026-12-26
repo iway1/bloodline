@@ -55,6 +55,23 @@ Scripts draw flat pictures, and those reload at once. For real 3D with light and
 - The block goes on with the old movie until there's a new one. Get the shapes, the camera and the timing right on drafts, and don't wait for the full picture in between.
 - Films of a project from somewhere else don't run before somebody allows it, because a film can do anything on this computer. Ask the person, and read the film first. They can press **Let its 3D films run**, or you run `bloodline allow` after they said yes. Never press it yourself without asking.
 
+## Project library and background tasks
+
+Run `bloodline library --json` to see available files, including loading versions. Put finished files directly in this project's `library/` or run `bloodline library import <file>` for a collision-safe copy. Neither changes the timeline.
+
+```sh
+bloodline task start "Make a blue card with a gold border" --output card.png --json
+bloodline task list --json
+bloodline task show <id> --json
+bloodline task iterate <id> "Use a thinner border" --json
+```
+
+- Start takes arbitrary instructions. It registers this video folder with the running T3 Code and returns after starting a visible thread. Use the project's default model or pass `--provider <id> --model <slug>` together. The CLI is `~/bin/t3` or `BLOODLINE_T3`. Tasks use the agent's own tools and permissions.
+- Give one expected filename with `--output`. For a text task omit it and the reply becomes `result.md`. If you're the background agent, put the finished files directly in the absolute output folder in the prompt, even if T3 opened a separate checkout. Don't edit the timeline or previous versions.
+- The returned `id` identifies this asset and its task. `controller` and `threadId` identify the agent. Each entry in `versions` has a `src` and a `status`. Use the last entry for the new version. Check `task show` to collect results with the editor closed, inspect failures or find the thread link. Answer waiting requests in T3 Code. A temporary connection error can be retried.
+- Placement is optional. Read `bloodline state` first. Use the exact project-relative `src`, even while loading, e.g. `bloodline add library/<id>/v1/card.png --at 3 --length 2 --track front`. Pending blocks default to four seconds. Their timing stays fixed. `state --json` lists loading paths. Check and export need placed assets to be ready.
+- For changes, iterate from the original project folder on this Mac. This resumes the same thread and keeps each output separate. Compare the files, then explicitly switch just the chosen block with `bloodline set card src=library/<id>/v2/card.png`. Set its earlier path to revert. A new version never switches a placed block by itself.
+
 ## The timeline
 
 ```sh
@@ -97,7 +114,7 @@ bloodline fx voice set compressor ratio=4
 For agents who see the screen and use the mouse. Files and commands are faster and exact, so use those if you can, also by typing them into Terminal.
 
 - The timeline is at the bottom, and every block has its name on it. Drag the middle of a block to move it, and its last few pixels at either end to trim it. It snaps to other blocks and to the playhead, and N turns that off and on.
-- There are no buttons for editing, and no fields for numbers. For anything but moving, trimming, cutting and deleting, open Terminal, go to the project's folder and use `bloodline`. `bloodline state` says which project is open, and what everything is called.
+- Command and L opens Library. Click a ready filename to reveal it in Finder. Add at playhead places a ready or loading version. With its block selected, Replace on another version switches that block. For other commands, open Terminal, go to the project's folder and use `bloodline`. `bloodline state` says which project is open, and what everything is called.
 - A press on a block chooses it. The keys below work on the chosen one.
 - Space plays. Left and Right go one frame, with Shift ten. S splits at the playhead. Backspace deletes, and Shift with it closes the gap too. Command and Z undoes. Command and D makes a second one, Command and N a new script, and Command and E exports.
 - A green flash means that a script reloaded, and a blue one that a clip was changed from outside. A red block has a mistake, which is written on it.

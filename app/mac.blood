@@ -39,6 +39,10 @@ pub extern service Mac {
     fn task_sound(k: i32, mut to: [f32]) = "bl_task_sound"
     fn task_bytes(k: i32, mut to: [u8]) = "bl_task_bytes"
 
+    fn catalog(dir: [u8], request: [u8], mut out: [u8]) -> i64 = "bl_catalog"
+    fn catalog_poll(dir: [u8], mut out: [u8]) -> i64 = "bl_catalog_poll"
+    fn pending(dir: [u8], src: [u8]) -> i32 = "bl_pending"
+
     fn drop_open() = "bl_drop_open"
     fn dropped(mut out: [u8], mut at: [f32]) -> u64 = "bl_dropped"
     fn pick(mut out: [u8], folder: u32) -> u64 = "bl_pick"

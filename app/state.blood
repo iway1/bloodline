@@ -11,15 +11,17 @@ pub enum Msg {
     Place { ev: ui.DragEvent, per: f32 }
     Scroll { dx: f32, dy: f32, zoom: bool, x: f32 }
     Choose { id: str }
+    AssetAction { src: str, replace: bool }
+    Reveal { src: str }
     Do { what: Act }
     Tall { ev: ui.DragEvent }
 }
 
 @derive(Copy, Eq)
-pub enum Act { Play, First, Last, Back, On, BackMore, OnMore, Split, Delete, CloseGap, Twice, Undo, Redo, In, Out, Fit, New, Export, Nothing, Snap, Allow }
+pub enum Act { Play, First, Last, Back, On, BackMore, OnMore, Split, Delete, CloseGap, Twice, Undo, Redo, In, Out, Fit, New, Export, Nothing, Snap, Allow, Catalog, Folder }
 
 /// What the window asks of the part that can reach files and other programs.
-pub enum Wish { Allow, New, Export, Seek }
+pub enum Wish { Allow, New, Export, Seek, Folder, Reveal { src: str }, UseAsset { src: str, replace: bool } }
 
 @derive(Copy, Eq)
 pub enum Part { All, Start, End }
@@ -60,6 +62,9 @@ pub struct Ui {
     flashes: Map<str, Flash> = Map.new<str, Flash>()
     scripts: Vec<Script> = []
     files: Vec<FileNote> = []
+    catalog: bool = false
+    assets: Vec<Asset> = []
+    pending: Vec<str> = []
     peak: f32 = 0.0
     levels: Map<str, f32> = Map.new<str, f32>()
     /// A line of news, and since when.
@@ -149,6 +154,8 @@ pub fn Ui.on(mut u: Ui, move m: Msg) {
                 u.down = std.num.clamp<f32>(u.down + dy, 0.0, std.num.max<f32>(all + 20.0 - u.lanes_h(), 0.0))
             }
         }
+        .Reveal { src } => u.wishes.push(.Reveal { src: src.clone() })
+        .AssetAction { src, replace } => u.wishes.push(.UseAsset { src: src.clone(), replace })
         .Choose { id } => u.pick = id.clone()
         .Do { what } => u.act(what)
         .Tall { ev } => {
@@ -210,6 +217,8 @@ pub fn Ui.act(mut u: Ui, what: Act) {
             u.pick = ""
         }
         .Snap => u.snap = !u.snap
+        .Catalog => u.catalog = !u.catalog
+        .Folder => u.wishes.push(.Folder)
         .Allow => u.wishes.push(.Allow)
     }
 }

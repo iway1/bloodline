@@ -438,12 +438,18 @@ static bool address(struct sockaddr_un *a, Bytes path, size_t n) {
 /// 1: other programs of this user can now send commands here. 0: they can't, for instance because the project is open already.
 int32_t bl_listen(Bytes path, size_t n) {
     struct sockaddr_un a; if (!address(&a, path, n)) return 0;
-    int s = socket(AF_UNIX, SOCK_STREAM, 0); if (s < 0) return 0;
-    if (!connect(s, (struct sockaddr *)&a, sizeof a)) { close(s); return 0; }
+    // A busy editor can have a full accept queue. A failed connection alone
+    // doesn't mean its socket is stale. Hold this lock until process exit.
+    char lock[sizeof a.sun_path + 6];
+    snprintf(lock, sizeof lock, "%s.lock", a.sun_path);
+    int owner = open(lock, O_RDWR | O_CREAT | O_EXLOCK | O_NONBLOCK | O_CLOEXEC | O_NOFOLLOW, 0600);
+    if (owner < 0) return 0;
+    int s = socket(AF_UNIX, SOCK_STREAM, 0);
+    if (s < 0 || !connect(s, (struct sockaddr *)&a, sizeof a)) { if (s >= 0) close(s); close(owner); return 0; }
     close(s); unlink(a.sun_path);
     s = socket(AF_UNIX, SOCK_STREAM, 0); mode_t was = umask(0077);
     bool ok = s >= 0 && !bind(s, (struct sockaddr *)&a, sizeof a) && !listen(s, 8); umask(was);
-    if (!ok) { if (s >= 0) close(s); return 0; }
+    if (!ok) { if (s >= 0) close(s); close(owner); return 0; }
     fcntl(s, F_SETFL, O_NONBLOCK); fcntl(s, F_SETFD, FD_CLOEXEC); door = s;
     for (int i = 0; i < CALLS; i++) calls[i].fd = -1;
     return 1;
