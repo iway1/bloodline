@@ -1,0 +1,37 @@
+/// The app's icon: a playhead that ends in a drop of blood, over the blocks of a timeline.
+namespace icon
+
+/// Half the width of a drop, `a` of the way around it from its tip.
+priv fn wide(a: f32) -> f32 { let s = std.f32.sin(a * 0.5); std.f32.sin(a) * s * std.f32.sqrt(s) }
+
+priv fn drop(mut p: bl.Pen, x: f32, y: f32, r: f32, color: bl.Color) {
+    let n: u32 = 160u32
+    for i in 0..n {
+        let a = i.to_f32() / n.to_f32() * 3.1415927
+        let b = (i + 1u32).to_f32() / n.to_f32() * 3.1415927
+        let (y1, y2) = (y - r * 1.18 * std.f32.cos(a), y - r * 1.18 * std.f32.cos(b))
+        let (w1, w2) = (r * wide(a), r * wide(b))
+        p.triangle(x - w1, y1, x + w1, y1, x + w2, y2, color)
+        p.triangle(x - w1, y1, x + w2, y2, x - w2, y2, color)
+    }
+}
+
+pub fn draw(mut p: bl.Pen) {
+    let red = bl.rgb(0xff3b2f)
+    p.shade(top: bl.rgb(0x2b3038), bottom: bl.rgb(0x0c0e12))
+    // The blocks.
+    for (x, y, w, c) in [(-80.0f32, 330.0f32, 780.0f32, 0x4f8dffu32), (770.0f32, 330.0f32, 1500.0f32, 0x3a4250u32), (-80.0f32, 690.0f32, 1360.0f32, 0x3a4250u32), (1350.0f32, 690.0f32, 900.0f32, 0xb072ffu32), (-80.0f32, 1050.0f32, 520.0f32, 0x3a4250u32), (510.0f32, 1050.0f32, 1700.0f32, 0x2fb98au32)] {
+        p.box(x: x, y: y, w: w, h: 290.0, round: 62.0, color: bl.rgb(c))
+        p.box(x: x + 8.0, y: y + 8.0, w: w - 16.0, h: 274.0, round: 56.0, color: bl.WHITE.fade(0.12), edge: 8.0)
+    }
+    p.box(x: 0.0, y: 0.0, w: p.w, h: p.h, color: bl.BLACK.fade(0.18))
+    // The playhead.
+    p.glow(x: 1024.0, y: 1380.0, r: 860.0, color: red.fade(0.55))
+    p.box(x: 1000.0, y: -40.0, w: 48.0, h: 1100.0, color: red)
+    drop(mut p, 1024.0, 1330.0, 500.0, red)
+    drop(mut p, 1024.0, 1345.0, 430.0, bl.rgb(0xff4b3a))
+    // Light on it.
+    p.group(bl.Group { x: 0.0, y: 0.0, blur: 14.0 }) { mut p =>
+        p.group(bl.Group { x: 810.0 - 1024.0, y: 1500.0 - 1024.0, turn: 28.0 }) { mut p => p.box(x: 1024.0 - 38.0, y: 1024.0 - 110.0, w: 76.0, h: 220.0, round: 38.0, color: bl.WHITE.fade(0.75)) }
+    }
+}

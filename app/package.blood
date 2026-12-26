@@ -16,7 +16,7 @@ Package {
         macos: Link {
             c_sources: ["native/bridge.m"]
             c_flags: ["-std=c23", "-fobjc-arc", "-Wall", "-Wextra", "-Werror"]
-            frameworks: ["AVFoundation", "AudioToolbox", "AppKit", "CoreMedia", "Foundation", "CoreGraphics", "ImageIO"]
+            frameworks: ["AVFoundation", "AudioToolbox", "AppKit", "CoreMedia", "Foundation", "CoreGraphics", "ImageIO", "IOSurface", "CoreVideo"]
         }
     }
 }

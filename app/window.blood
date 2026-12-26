@@ -408,6 +408,7 @@ priv fn clip_panel(mut v: ui.View<Msg>, u: Ui, c: Clip) {
     if state is .Wrong {
         v.col("wrong", ui.Box { w: .Fill, h: .Hug, style: v.style(ui.Style { bg: .Some(faint(0xd03030, 0.22)), radius: 7.0, border_w: 1.0, border: .Some(faint(ALARM, 0.6)), pad: ui.Insets.all(9.0) }) }) { mut v => say(mut v, "t", said, 12.0, 0xffd9d5, ui.FACE_REGULAR) }
     }
+    if said == ASKS { press(mut v, "allow", "Let this project's films run", "checkmark.shield", "Let them run", false, .Allow) }
     if c.src.ends_with(".blood") {
         v.row("code", ui.Box { w: .Fill, h: .Hug, gap: 4.0 }) { mut v =>
             press(mut v, "open", "Open the code", "curlybraces", "Open code", false, .Code)

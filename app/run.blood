@@ -32,7 +32,15 @@ pub fn read_text(path: str) -> Option<str> needs { std.sys.Fs } { try { .Some(st
 pub fn load(home: Home, now: u64) -> Ui needs { std.sys.Fs, Mac } fails { Oops } {
     let .Some(text) = read_text("${home.dir}/project.json") else { fail oops("There's no project.json in ${home.dir}. Make a project with: bloodline create <folder>") }
     let p = read_project(text)?
-    Ui { e: Edit { p: move p }, dir: home.dir.clone(), name: home.name.clone(), now, text, stamp: Mac.stamp("${home.dir}/project.json"), saved: 0 }
+    Ui { allowed: Mac.stamp("${home.work}/films-allowed") != 0i64, work: home.work.clone(), e: Edit { p: move p }, dir: home.dir.clone(), name: home.name.clone(), now, text, stamp: Mac.stamp("${home.dir}/project.json"), saved: 0 }
+}
+
+/// Somebody said that this project's films may run. It's remembered for this folder on this computer.
+pub fn Ui.allow(mut u: Ui) needs { std.sys.Fs } {
+    if u.allowed { return }
+    u.allowed = true
+    std.sys.Fs.make_dir_all(u.work) catch { _ => () }
+    std.sys.write_text("${u.work}/films-allowed", "") catch { _ => () }
 }
 
 pub fn Ui.save(mut u: Ui) needs { std.sys.Fs, Mac } fails { Oops } {
@@ -79,7 +87,7 @@ priv struct Seen { rev: u64 = 0, zoom: f64 = 0.0, left: f64 = 0.0, down: f32 = 0
 /// An agent that waits for scripts to be compiled.
 priv struct Waiting { who: u32, since: u64 }
 
-pub fn edit(home: Home, quiet: bool, hidden: bool) needs { std.sys.Fs, std.sys.Clock, std.sys.Env, std.sys.Stdio, Mac, ui.WindowHost, bloodshot.Host } fails { Oops, bloodshot.Error } {
+pub fn edit(home: Home, quiet: bool, hidden: bool) needs { std.sys.Fs, std.sys.Clock, std.sys.Env, std.sys.Stdio, Mac, ui.WindowHost, ui.MacUnsafeHost, bloodshot.Host } fails { Oops, bloodshot.Error } {
     let u = load(home, std.sys.Clock.now())?
     std.sys.Fs.make_dir_all(home.work) catch { _ => fail oops("Can't write to ${home.work}.") }
     if Mac.listen(home.door) != 1i32 { fail oops("${home.name} is open already.") }
@@ -149,6 +157,7 @@ pub fn edit(home: Home, quiet: bool, hidden: bool) needs { std.sys.Fs, std.sys.C
 
         // The disk.
         if !u.e.holding { u.watch() }
+        d.f.allowed = u.allowed
         if d.tick(mut u.e) { news = true }
         if d.lib.tick() { news = true; films += 1; d.meet(mut u.e) }
         if u.now - still_ns > 500000000 { still_ns = u.now; if d.lib.fresh() { news = true; films += 1; drawn = -1i64; d.meet(mut u.e) } }
@@ -204,6 +213,7 @@ pub fn edit(home: Home, quiet: bool, hidden: bool) needs { std.sys.Fs, std.sys.C
             news = true
             match move x {
                 .Seek => going = false
+                .Allow => u.allow()
                 .New => {
                     let why: Option<str> = try { let _ = u.command(words_of(["new", "scene"]))?; .None } catch { Oops { said } => .Some(said.clone()) }
                     if why is .Some(s) { u.tell(s, true) }
@@ -271,7 +281,7 @@ pub fn edit(home: Home, quiet: bool, hidden: bool) needs { std.sys.Fs, std.sys.C
             let t = n.to_f64() / u.e.p.fps.to_f64()
             let last = std.num.max<f64>(u.e.p.long() - 1.0 / u.e.p.fps.to_f64(), 0.0)
             d.draw(u.e.p, std.num.min<f64>(t, last)) catch { bloodshot.Error { detail, .. } => u.tell(detail, true) }
-            if ui.ExternalSlot.new(1u32) is .Some(slot) { let _ = sh.upload_external(slot, d.px, d.scene.rig.w.to_u64(), d.scene.rig.h.to_u64(), .Bgra8) }
+            sh.show(1u32, d.px, d.scene.rig.w.to_u32(), d.scene.rig.h.to_u32())
             if u.playing { u.slowest = std.num.max<f64>(u.slowest, (std.sys.Clock.now() - began).to_f64() / 1000000.0) }
             news = true
         } else if !u.playing && !u.e.holding && d.film(u.e.p) { films += 1 }
@@ -291,7 +301,9 @@ pub fn edit(home: Home, quiet: bool, hidden: bool) needs { std.sys.Fs, std.sys.C
         if u.said.len() > 0 && u.now - u.said_ns > 9000000000 { u.said = ""; news = true }
         if news || moving { scene.invalidate() }
         // While something is going on it looks around more often.
-        let wait: u64 = if u.playing || moving || waiting.len() > 0 { 2 } else if d.settled() { 8 } else { 1 }
+        // While it plays it waits for the next frame, and not at all if that one is due.
+        let early = (n.to_f64() + 1.0) / u.e.p.fps.to_f64() * RATE - Mac.sound_now().to_f64()
+        let wait: u64 = if u.playing { std.num.clamp<f64>(early / RATE * 1000.0, 0.0, 2.0).to_u64() } else if moving || waiting.len() > 0 { 2 } else if d.settled() { 8 } else { 1 }
         let on = sh.poll_inputs_with(wait, mut ev, mut scene, mut u, ui.OutlineText {}, { u, mut v => draw(u, mut v) }, { mut u, move m, move c => u.on(move m); c })
         if !on { break }
         if u.leave { u.leave = false; scene.eph.focus = ui.Id.none(); scene.eph.caret = .None; scene.invalidate() }
@@ -303,6 +315,14 @@ pub fn edit(home: Home, quiet: bool, hidden: bool) needs { std.sys.Fs, std.sys.C
     Mac.sound_end()
     Mac.job_stop(1u32)
     if u.e.rev != u.saved { u.save()? }
+}
+
+/// Gives the window the picture that it shows in place `slot`.
+priv fn ui.Window.show(mut sh: ui.Window, slot: u32, px: [u8], w: u32, h: u32) needs { Mac, ui.WindowHost, ui.MacUnsafeHost } {
+    let .Some(s) = ui.ExternalSlot.new(slot) else { return }
+    let at = Mac.surface(px, w, h)
+    if at != 0 && sh.bind_external(s, .Surface, at, false) { return }
+    let _ = sh.upload_external(s, px, w.to_u64(), h.to_u64(), .Bgra8)
 }
 
 /// Puts files that somebody dropped or picked on the timeline, one after the other.
@@ -334,7 +354,10 @@ pub fn still(mut d: Desk, u: Ui, w: Words, home: Home) -> str needs { std.sys.Fs
     let rgb: Vec<u8> = Vec.filled<u8>(d.px.len() / 4 * 3, 0u8)
     for i in 0..d.px.len() / 4 { rgb[i * 3] = d.px[i * 4 + 2]; rgb[i * 3 + 1] = d.px[i * 4 + 1]; rgb[i * 3 + 2] = d.px[i * 4] }
     std.sys.Fs.write_atomic(path, bloodshot.measure.encode_png_rgb(u.e.p.width, u.e.p.height, rgb)) catch { std.sys.IoError { .. } => fail oops("Can't write $path.") }
-    path
+    // Whoever looks at the picture should know if it isn't what the code says.
+    let o = path.clone()
+    for s in d.states() { if s.state is .Wrong { o.push("\nMISTAKE in ${s.src}: ${s.said}${if s.runs { " The picture shows the version before." } else { "" }}") } }
+    o
 }
 
 /// Where the button or the field is that VoiceOver calls this: left, top, width and height.
@@ -412,6 +435,7 @@ pub fn export(home: Home, w: Words) -> str needs { std.sys.Fs, std.sys.Clock, st
 /// Waits until every script and every sound is there. `whole`: every film as well, and not just a draft of it.
 pub fn settle(mut d: Desk, mut u: Ui, whole: bool) needs { std.sys.Fs, std.sys.Clock, Mac, bloodshot.Host } {
     let until = std.sys.Clock.now() + 120000000000
+    d.f.allowed = u.allowed
     loop {
         // A film may take as long as it likes.
         if d.f.busy.is_some() { until = std.sys.Clock.now() + 120000000000 }

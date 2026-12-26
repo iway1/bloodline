@@ -89,7 +89,7 @@ class Editor:
         for k in (0.1, 0.5, 1): self.poke("move", x + dx * k, y + dy * k)
         if let_go: self.poke("up", x + dx, y + dy)
     def shot(self): return self.do("shot", self.dir + "/shot.png")
-    def still(self, at): return self.do("still", self.dir + "/still.png", "--at", at)
+    def still(self, at): return self.do("still", self.dir + "/still.png", "--at", at).split("\n")[0]
 
     def close(self):
         if self.window:
@@ -148,6 +148,7 @@ def test_bad_scripts(e):
         code, why = e.ask("check"); assert code, f"{name} isn't found: {why}"
         assert said in why, f"{name}: {why}"
         assert alike(pixel(e.still(1), 300, 200), (255, 0, 0)), f"{name}: the old version is gone"
+        assert "MISTAKE in clips/title.blood" in e.do("still", "look.png"), f"{name}: a still doesn't say that it's an old version"
         e.write("clips/title.blood", SCRIPT); e.do("check")
     os.remove(e.dir + "/clips/title.blood")
     assert "There's no file" in e.refuse("check")
@@ -304,6 +305,15 @@ def test_files_change(e):
     while time.time() < until and "There's no file media/card.png" not in e.do("state"): time.sleep(0.05)
     assert "There's no file media/card.png" in e.refuse("check"); paint("blue"); e.do("pause"); time.sleep(0.7)
     e.do("check"); r, g, b = middle(); assert b > 200 and g < 60, f"it's back, but not on screen: {(r, g, b)}"
+
+def test_films_ask(e):
+    """A film is a whole program. One that came with somebody else's project doesn't run before somebody allowed it."""
+    p = e.file(); os.makedirs(e.dir + "/films"); e.write("films/theirs.blood", "namespace theirs\npub fn main() -> u8 { 0u8 }\n")
+    p["clips"][0]["src"] = "films/theirs.blood"; e.write("project.json", json.dumps(p)); time.sleep(0.2)
+    said = e.refuse("check"); assert "bloodline allow" in said, said
+    assert "bloodline allow" in e.refuse("export", "out.mp4"); assert not e.state()["scripts"][-1]["note"], "it runs already"
+    e.do("select", "title"); x, y, w, h = e.where("Let this project's films run"); e.poke("down", x + w / 2, y + h / 2); e.poke("up", x + w / 2, y + h / 2)
+    time.sleep(0.3); s = next(s for s in e.state()["scripts"] if s["src"] == "films/theirs.blood"); assert s["note"] == "compiling", s
 
 def test_one_editor(e):
     """A project can only be open once."""

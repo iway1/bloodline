@@ -39,6 +39,8 @@ pub fn Ui.command(mut u: Ui, w: Words) -> str needs { Mac, std.sys.Fs } fails { 
         if verb == "add" { src = u.bring(w.need(1, "a file")?)? }
         else { src = u.write_script(if w.all.len() > 1 { w.at(1) } else { "scene" }, w.option("from"), w.option("film").len() > 0)? }
         let k = kind_of(src)
+        // Whoever puts a film here wants it to run.
+        if k is .Film { u.allow() }
         if k is .Unknown { fail oops("$src isn't something a video can show or play. It takes .blood, mp4, mov, png, jpg, webp, heic, wav, mp3, m4a, aiff and flac.") }
         if !(k is .Script | .Film | .Picture) && !u.e.longs.contains(src) { let long = (Mac.media("${u.dir}/$src") & 0xffffffffffi64).to_f64() / 1000.0; if long > 0.0 { u.e.longs.insert(src.clone(), long) } }
         let start = if at.len() > 0 { read_time(at, u.at, fps)? } else { u.at }
@@ -47,6 +49,7 @@ pub fn Ui.command(mut u: Ui, w: Words) -> str needs { Mac, std.sys.Fs } fails { 
         u.pick = id.clone()
         return u.where_is(id)
     }
+    if verb == "allow" { u.allow(); return "The films in this project may run now." }
     if verb == "move" {
         let id = w.need(1, "the name of a clip")?
         let from = if u.e.p.clip(id) is .Some(i) { u.e.p.clips[i].start } else { 0.0 }
@@ -354,7 +357,7 @@ pub fn Ui.mistakes(u: Ui) -> (bool, str) {
     for s in u.scripts { if s.state is .Wrong { o.push("${s.src}\n${s.full}\n\n") } else if kind_of(s.src) is .Film { if s.note.len() > 0 { still.push("\n${s.src} goes on rendering: ${s.note}.") } } else { n += 1; if s.took_ms > slow { slow = s.took_ms } } }
     for f in u.files { if f.bad.len() > 0 { o.push("${f.bad}\n\n") } }
     if o.len() > 0 { return (false, o.trim().clone()) }
-    let well: str = if n == 0 { "All is well." } else { "All is well: $n ${if n == 1 { "script" } else { "scripts" }} compiled, the slowest in $slow ms." }
+    let well: str = if n == 0 { "All is well." } else { if n == 1 { "All is well: 1 script compiled in $slow ms." } else { "All is well: $n scripts compiled, the slowest in $slow ms." } }
     (true, "$well$still")
 }
 
@@ -422,6 +425,8 @@ So: use a script for words, shapes and anything flat, and a film only for what n
   bloodline check               waits until the draft is there, or says what's wrong
   bloodline state               says how far it is
   bloodline export              waits until every film is there in full
+  bloodline allow               lets the films of a project from somewhere else run. They're whole programs and can do anything that you can, so
+                                look at them first. Those that you add yourself just run.
 
 Everything in a film follows from sample.t_ns. Trace3D.spp is how many rays each pixel gets: half of it is twice as fast and noisier.
 What else there is: vendor/bloodshot/skills/bloodshot/SKILL.md in Bloodline's folder, and its references. A film ends where its Scene.duration_ns says."##

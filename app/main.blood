@@ -60,7 +60,7 @@ priv fn last_or_picked() -> str needs { Mac, std.sys.Fs, std.sys.Env } fails { O
 }
 
 /// Does a command, with the open editor if there is one.
-priv fn run(args: [str], here: str) -> (bool, str) needs { std.sys.Fs, std.sys.Clock, std.sys.Env, std.sys.Stdio, std.sys.Process, Mac, ui.WindowHost, bloodshot.Host } fails { Oops, bloodshot.Error } {
+priv fn run(args: [str], here: str) -> (bool, str) needs { std.sys.Fs, std.sys.Clock, std.sys.Env, std.sys.Stdio, std.sys.Process, Mac, ui.WindowHost, ui.MacUnsafeHost, bloodshot.Host } fails { Oops, bloodshot.Error } {
     let w = words_of(args)
     let verb = w.at(0)
     if verb == "help" || verb == "--help" || verb == "-h" { return (true, help(w.at(1))) }
@@ -127,7 +127,7 @@ priv fn run(args: [str], here: str) -> (bool, str) needs { std.sys.Fs, std.sys.C
 }
 
 pub fn main() -> u8 {
-    provide { std.sys.Host, ui.WindowHost, bloodshot.Host, Mac } {
+    provide { std.sys.Host, ui.WindowHost, ui.MacUnsafeHost, bloodshot.Host, Mac } {
         let args = std.os.args()
         let here = real_of(".") ?? std.sys.Env.var("PWD") ?? "/"
         try {

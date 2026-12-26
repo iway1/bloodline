@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "width": 2048,
+  "height": 2048,
+  "fps": 30,
+  "tracks": [
+    { "id": "T1" }
+  ],
+  "clips": [
+    { "id": "icon", "track": "T1", "src": "clips/icon.blood", "start": 0, "length": 1 }
+  ]
+}

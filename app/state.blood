@@ -28,10 +28,10 @@ pub enum Msg {
 }
 
 @derive(Copy, Eq)
-pub enum Act { Play, First, Last, Back, On, BackMore, OnMore, Split, Delete, CloseGap, Twice, Undo, Redo, In, Out, Fit, New, Import, Export, Code, Reveal, Effects, Nothing, Front, Rear, Snap }
+pub enum Act { Play, First, Last, Back, On, BackMore, OnMore, Split, Delete, CloseGap, Twice, Undo, Redo, In, Out, Fit, New, Import, Export, Code, Reveal, Effects, Nothing, Front, Rear, Snap, Allow }
 
 /// What the window asks of the part that can reach files and other programs.
-pub enum Wish { New, Import, Export, Code { src: str }, Reveal { src: str }, Seek }
+pub enum Wish { Allow, New, Import, Export, Code { src: str }, Reveal { src: str }, Seek }
 
 @derive(Copy, Eq)
 pub enum Part { All, Start, End }
@@ -99,6 +99,10 @@ pub struct Ui {
     shown: u64 = 0
     missed: u64 = 0
     slowest: f64 = 0.0
+    /// May films run? They're whole programs, so a project from somewhere else has to ask first.
+    allowed: bool = false
+    /// What's kept about this project outside of it.
+    work: str = ""
     /// What's wrong with project.json, if somebody broke it.
     broken: str = ""
 }
@@ -257,6 +261,7 @@ pub fn Ui.act(mut u: Ui, what: Act) {
         }
         .Front | .Rear => { let p = u.e.p.clone(); let _ = p.add_track(what is .Front); u.commit(move p, "") }
         .Snap => u.snap = !u.snap
+        .Allow => u.wishes.push(.Allow)
     }
 }
 

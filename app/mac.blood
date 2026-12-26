@@ -17,6 +17,8 @@ pub extern service Mac {
     fn clips_alive() -> i32 = "bl_clips_alive"
     fn clips_ask(what: u32, input: [u8], mut out: [u8], wait_ms: u32) -> i64 = "bl_clips_ask"
 
+    fn surface(px: [u8], w: u32, h: u32) -> u64 = "bl_surface"
+
     fn sound_open(quiet: u32) -> i32 = "bl_sound_open"
     fn sound_begin(at: i64) = "bl_sound_begin"
     fn sound_end() = "bl_sound_end"

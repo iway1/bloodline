@@ -5,12 +5,16 @@
 /// small draft, then all of it. A movie is kept under a name made from its code and its size, so nothing is rendered twice.
 namespace bloodline
 
+pub const ASKS: str = "This film is a whole program, so it needs your OK before it runs. Only give it if you trust where this project comes from."
+
 pub struct Films {
     dir: str
     work: str
     home: str
     all: Vec<Script> = []
     busy: Option<u64> = .None
+    /// May they run? A film is a whole program, and can do whatever the person who runs it can.
+    allowed: bool = false
     turn: u64 = 0
     w: u32 = 0u32
     h: u32 = 0u32
@@ -76,8 +80,10 @@ pub fn Films.tick(mut f: Films, p: Project) -> bool needs { std.sys.Fs, std.sys.
     }
     if !f.busy.is_some() {
         for i in 0..f.all.len() {
+            if f.allowed && f.all[i].state is .Wrong && f.all[i].said == ASKS { f.all[i].state = .Waiting }
             if f.all[i].state != .Waiting { continue }
             f.turn += 1
+            if !f.allowed { f.wrong(i, ASKS); f.all[i].full = "$ASKS To let the films of this project run: bloodline allow"; continue }
             std.sys.Fs.make_dir_all(f.work) catch { _ => () }
             let args = "${f.home}/native/film.sh\n${f.home}\n${f.dir}/${f.all[i].src}\n${f.all[i].pkg}\n${f.work}/${f.all[i].pkg}\n${f.w}\n${f.h}\n${f.fps}"
             if Mac.job_start(2u32, f.home, args) == 1i32 { f.all[i].state = .Building; f.all[i].note = "compiling"; f.busy = .Some(i) } else { f.wrong(i, "native/film.sh doesn't start.") }

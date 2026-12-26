@@ -163,6 +163,25 @@ int64_t bl_clips_ask(uint32_t what, Bytes in, size_t n, uint8_t *out, size_t cap
     return (int64_t)(head[0] ? 1 : 0) << 32 | head[1];
 }
 
+// ── Pictures for the window ──────────────────────────────────────────────────────────────────
+
+/// Puts BGRA pixels where the graphics card can read them without another copy, and answers where that is. The window
+/// keeps up to three frames on their way, so each picture goes into a surface that nobody uses any more.
+uint64_t bl_surface(Bytes px, size_t n, uint32_t w, uint32_t h) { @autoreleasepool {
+    enum { MOST = 6 };
+    static IOSurfaceRef all[MOST]; static uint32_t aw, ah;
+    if (!w || !h || n < (size_t)w * h * 4) return 0;
+    if (w != aw || h != ah) { for (int i = 0; i < MOST; i++) if (all[i]) { CFRelease(all[i]); all[i] = NULL; } aw = w; ah = h; }
+    int k = 0; while (k < MOST && all[k] && IOSurfaceIsInUse(all[k])) k++;
+    if (k == MOST) return 0;
+    if (!all[k]) all[k] = IOSurfaceCreate((__bridge CFDictionaryRef)@{(id)kIOSurfaceWidth: @(w), (id)kIOSurfaceHeight: @(h), (id)kIOSurfaceBytesPerElement: @4, (id)kIOSurfacePixelFormat: @(kCVPixelFormatType_32BGRA)});
+    if (!all[k] || IOSurfaceLock(all[k], 0, NULL)) return 0;
+    uint8_t *to = IOSurfaceGetBaseAddress(all[k]); size_t row = IOSurfaceGetBytesPerRow(all[k]);
+    if (row == (size_t)w * 4) memcpy(to, px, (size_t)w * h * 4); else for (uint32_t y = 0; y < h; y++) memcpy(to + y * row, px + (size_t)y * w * 4, (size_t)w * 4);
+    IOSurfaceUnlock(all[k], 0, NULL);
+    return (uint64_t)(uintptr_t)all[k];
+} }
+
 // ── Sound that plays ─────────────────────────────────────────────────────────────────────────
 
 enum { RATE = 48000, RING = 1 << 15 }; // frames, two thirds of a second
