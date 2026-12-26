@@ -105,6 +105,7 @@ pub fn edit(home: Home, quiet: bool, hidden: bool) needs { std.sys.Fs, std.sys.C
     let sh = ui.Window.open(u.w, u.h, "${home.name}: Bloodline", ui.tokens.Theme.Dark, mode)
     if !sh.is_open() { fail oops("The window doesn't open.") }
     defer sh.close()
+    defer Mac.term_close()
     let scene = ui.Scene.open<Msg>(256, u.w, u.h)
     let ev: Vec<ui.engine.HostEvent> = Vec.filled<ui.engine.HostEvent>(64, ui.engine.HostEvent { kind: 0u32, mods: 0u32, a: 0, b: 0, t_ns: 0u64 })
     let _ = Mac.sound_open(if quiet { 1u32 } else { 0u32 })
@@ -112,6 +113,7 @@ pub fn edit(home: Home, quiet: bool, hidden: bool) needs { std.sys.Fs, std.sys.C
     let m = Mixer {}
     let block: Vec<f32> = Vec.filled<f32>(BLOCK * 2, 0.0)
     let ask: Vec<u8> = Vec.filled<u8>(65536, 0u8)
+    let catalog_buf = Vec.filled<u8>(1048576, 0u8)
     let b = Board {}
     let seen = Seen {}
     let films: u64 = 1
@@ -165,9 +167,15 @@ pub fn edit(home: Home, quiet: bool, hidden: bool) needs { std.sys.Fs, std.sys.C
         d.f.allowed = u.allowed
         if d.tick(mut u.e) { news = true }
         if d.lib.tick() { news = true; films += 1; d.meet(mut u.e) }
-        if u.now - still_ns > 500000000 { still_ns = u.now; if d.lib.fresh() { news = true; films += 1; drawn = -1i64; d.meet(mut u.e) } }
+        if u.now - still_ns > 500000000 {
+            still_ns = u.now
+            if u.refresh_assets(mut catalog_buf) { news = true }
+            if u.refresh_pending() { news = true }
+            if d.lib.fresh() { news = true; films += 1; drawn = -1i64; d.meet(mut u.e) }
+        }
         if u.e.rev != rev {
             rev = u.e.rev
+            let _ = u.refresh_pending()
             last_change = u.now
             news = true
             d.meet(mut u.e)
@@ -201,7 +209,7 @@ pub fn edit(home: Home, quiet: bool, hidden: bool) needs { std.sys.Fs, std.sys.C
             d.meet(mut u.e)
         }
         let bad: Vec<FileNote> = []
-        for f in d.lib.files { if f.bad.len() > 0 { bad.push(FileNote { src: f.src.clone(), bad: f.bad.clone() }) } }
+        for f in d.lib.files { if f.bad.len() > 0 && (!f.src.starts_with("library/") || uses(u.e.p, f.src)) { bad.push(FileNote { src: f.src.clone(), bad: f.bad.clone() }) } }
         if bad.len() != u.files.len() { news = true }
         u.files = move bad
         if waiting.len() > 0 {
@@ -231,6 +239,16 @@ pub fn edit(home: Home, quiet: bool, hidden: bool) needs { std.sys.Fs, std.sys.C
             news = true
             match move x {
                 .Seek => going = false
+                .Reveal { src } => { if !hidden { Mac.reveal("${u.dir}/$src", 1u32) } }
+                .Folder => {
+                    let folder = "${u.dir}/library"
+                    std.sys.Fs.make_dir_all(folder) catch { _ => { u.tell("Unable to open the library.", true); continue } }
+                    if !hidden { Mac.reveal(folder, 0u32) }
+                }
+                .UseAsset { src, replace } => {
+                    let cmd = if replace { Words { all: ["set", u.pick.clone(), "src=$src"] } } else { Words { all: ["add", src.clone()] } }
+                    try { let _ = u.command(cmd)? } catch { Oops { said } => u.tell(said, true) }
+                }
                 .Allow => u.allow()
                 .New => {
                     let why: Option<str> = try { let _ = u.command(words_of(["new", "scene"]))?; .None } catch { Oops { said } => .Some(said.clone()) }
@@ -264,7 +282,8 @@ pub fn edit(home: Home, quiet: bool, hidden: bool) needs { std.sys.Fs, std.sys.C
             if n > 0 {
                 let names = std.text.from_utf8_slice(ask[0..n]) ?? ""
                 // On the timeline it goes where it was dropped, and anywhere else to the playhead.
-                let lane = at[1] > u.h - u.tall + TOOLS && at[0] > HEAD
+                let bottom = u.h - u.panel_h()
+                let lane = at[1] > bottom - u.timeline_h() + TOOLS && at[1] < bottom && at[0] > HEAD
                 bring_all(mut u, names, if lane { std.num.max<f64>(u.left + (at[0] - HEAD).to_f64() / u.zoom, 0.0) } else { u.at }, "")
                 news = true
             }
@@ -304,7 +323,8 @@ pub fn edit(home: Home, quiet: bool, hidden: bool) needs { std.sys.Fs, std.sys.C
 
         // The timeline.
         let vp = scene.slab.v.vp(); u.w = vp.w; u.h = vp.h
-        let now = Seen { rev: u.e.rev, zoom: u.zoom, left: u.left, down: u.down, tall: u.tall, w: u.w, films }
+        if u.pump_terminal(home.root) { news = true }
+        let now = Seen { rev: u.e.rev, zoom: u.zoom, left: u.left, down: u.down, tall: u.timeline_h(), w: u.w, films }
         if now != seen {
             seen = now
             let scale = if sh.pixel_size().w > 0u64 && u.w > 0.0 { sh.pixel_size().w.to_f64() / u.w.to_f64() } else { 2.0 }
@@ -324,6 +344,14 @@ pub fn edit(home: Home, quiet: bool, hidden: bool) needs { std.sys.Fs, std.sys.C
         if !on { break }
         let kind = scene.step_host_with(u, mut sh) { u, mut v => draw(u, mut v) }
         if !(kind is .Idle) || sh.has_pending_submit() { let _ = sh.present(mut scene, kind, scene.wants_frame()) }
+        // Wait until the new input button has a route in the presented scene.
+        if u.term.want_focus {
+            let id = ui.key("window").child("terminal").child("screen").child("input")
+            if scene.control(id).is_some() {
+                u.term.want_focus = false
+                scene.input_with(mut u, .Focus { id }, { u, mut v => draw(u, mut v) }, { mut u, move m, move c => u.on(move m); c })
+            }
+        }
     }
     Mac.sound_end()
     Mac.job_stop(1u32)
@@ -417,8 +445,8 @@ priv fn poke(mut scene: ui.Scene<Msg>, mut u: Ui, w: Words) fails { Oops } {
         else if what == "text" { .Commit { text: w.at(2) } }
         else if what == "key" {
             let k = w.at(2)
-            .Key { key: if k == "space" { .Space } else if k == "left" { .Left } else if k == "right" { .Right } else if k == "back" { .Backspace } else if k == "home" { .Home } else if k == "end" { .End } else if k == "enter" { .Enter } else if k == "escape" { .Escape } else if k == "tab" { .Tab } else { .Char { ch: k.byte(0).to_u32() } }
-                mods: ui.Mods { cmd: w.at(3) == "cmd" || w.at(4) == "cmd", shift: w.at(3) == "shift" || w.at(4) == "shift" } }
+            .Key { key: if k == "space" { .Space } else if k == "up" { .Up } else if k == "down" { .Down } else if k == "left" { .Left } else if k == "right" { .Right } else if k == "back" { .Backspace } else if k == "home" { .Home } else if k == "end" { .End } else if k == "enter" { .Enter } else if k == "escape" { .Escape } else if k == "tab" { .Tab } else { .Char { ch: k.byte(0).to_u32() } }
+                mods: ui.Mods { ctrl: w.at(3) == "ctrl", cmd: w.at(3) == "cmd" || w.at(4) == "cmd", shift: w.at(3) == "shift" || w.at(4) == "shift" } }
         } else { fail oops("Poke what?") }
     scene.input_with(mut u, e, { u, mut v => draw(u, mut v) }, { mut u, move m, move c => u.on(move m); c })
 }
@@ -430,6 +458,7 @@ pub fn export(home: Home, w: Words) -> str needs { std.sys.Fs, std.sys.Clock, st
     let said_n = Mac.send(home.door, "save", mut answer)
     if said_n > 1i64 && answer[0] == '1' { fail oops(std.text.from_utf8_slice(answer[1..said_n.to_u64()]) ?? "") }
     let u = load(home, std.sys.Clock.now())?
+    u.collect_assets()
     let long = u.e.p.long()
     if long <= 0.0 { fail oops("There's nothing on the timeline yet.") }
     let to = if w.all.len() > 1 { w.at(1) } else { "${home.dir}/${home.name}.mp4" }
@@ -482,6 +511,7 @@ priv fn one(x: f64) -> str { short(std.f64.round(x * 10.0) / 10.0) }
 /// How loud each track and the whole video are.
 pub fn levels(home: Home) -> str needs { std.sys.Fs, std.sys.Clock, Mac, ui.WindowHost, bloodshot.Host } fails { Oops, bloodshot.Error } {
     let u = load(home, std.sys.Clock.now())?
+    u.collect_assets()
     let lib = Library.open(home.dir)
     defer lib.close()
     for c in u.e.p.clips { if !is_script(c.src) && !(kind_of(c.src) is .Film) { let _ = lib.find(c.src) } }
@@ -518,6 +548,7 @@ pub fn settle(mut d: Desk, mut u: Ui, whole: bool) needs { std.sys.Fs, std.sys.C
         Mac.nap(1u32)
     }
     u.scripts = d.states(u.e.p)
+    let _ = u.refresh_pending()
     u.files = []
     for f in d.lib.files { if f.bad.len() > 0 { u.files.push(FileNote { src: f.src.clone(), bad: f.bad.clone() }) } }
     if d.s.trouble.len() > 0 { u.files.push(FileNote { src: "", bad: d.s.trouble.clone() }) }

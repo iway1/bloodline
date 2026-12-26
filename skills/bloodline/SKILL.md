@@ -1,11 +1,11 @@
 ---
 name: bloodline
-description: Make and edit videos in Bloodline, a Mac video editor whose timeline blocks can be Blood scripts that reload the moment they are saved. Use when asked to make, cut, animate, title, score or export a video in a folder with a project.json from Bloodline, to write or change a .blood clip, to fix or mix its sound, or to work in the open Bloodline window.
+description: Make and edit videos in Bloodline, a Mac video editor whose timeline blocks can be Blood scripts that reload the moment they are saved. Use when asked to make, cut, animate, title, score or export a video in a folder with a project.json from Bloodline, to generate, fetch, import or revise assets in a Bloodline project library, to manage background T3 Code tasks, to place pending or ready assets, to write or change a .blood clip, to fix or mix its sound, or to work in the open Bloodline window.
 ---
 
 # Bloodline
 
-A project is a folder: `project.json` is the timeline, `clips/*.blood` are blocks that a script draws, `media/` is footage and sound, and `films/*.blood` are the few blocks in real 3D. People often watch in the open editor while you work. They see every change as it lands, and each one can be undone.
+Each video has its own project folder. `project.json` holds the timeline, `library/` holds assets and their versions, and `media/` holds footage and sound. Scripts live in `clips/` and 3D films in `films/`. People may be watching and editing while you work. Undo applies to timeline edits. Generating an asset leaves the timeline alone.
 
 If `bloodline` isn't a command here, try `~/.local/bin/bloodline`, or `target/bloodline` in the folder that Bloodline was built in.
 
@@ -55,6 +55,44 @@ Scripts draw flat pictures, and those reload at once. For real 3D with light and
 - The block goes on with the old movie until there's a new one. Get the shapes, the camera and the timing right on drafts, and don't wait for the full picture in between.
 - Films of a project from somewhere else don't run before somebody allows it, because a film can do anything on this computer. Ask the person, and read the film first. They can press **Let its 3D films run**, or you run `bloodline allow` after they said yes. Never press it yourself without asking.
 
+## Generate and revise project assets
+
+Work in the video folder or pass `--project <folder>`. Run `bloodline library --json` first to find existing assets and work in progress. To bring in an existing file, use `bloodline library import "path/to/file.mov" --json` or put it directly in `library/`. Import gives colliding names separate paths.
+
+### Start a background task
+
+Give the agent arbitrary instructions, including the source, desired format and timing where relevant. It can generate or retrieve assets using its own tools and permissions. For example, to extract a shot from footage already in this project, run
+
+```sh
+bloodline task start "Extract seconds 12 through 15 of media/walk.mov with its sound" --output walk-cut.mp4 --json
+```
+
+- This registers the video folder with the running T3 Code and starts a visible thread. The command returns while the work continues. Use the project's default model or give both `--provider <id>` and `--model <slug>`. Bloodline uses `~/bin/t3` unless `BLOODLINE_T3` overrides it.
+- Give one primary filename without folders in `--output`. Omit it for a text task and the reply becomes `result.md`. **If you are the background agent**, write the primary file and any extra files directly into the absolute output folder in the prompt, even if T3 opened another checkout. Leave the timeline and earlier versions alone.
+- Save the returned `id` as the asset ID. Use it for Bloodline task commands. `controller` and `threadId` identify the originating thread. The last entry of `versions` gives the new `runId`, `status` and reserved project-relative `src`. Keep that exact path.
+- The editor collects results automatically. With it closed, run `bloodline task list --json` or `bloodline task show "$id" --json` to refresh. For `waiting`, follow the thread link and answer in T3 Code. For `failed`, inspect the version's `error` or `reply`. If a temporary connection problem appears in `notice`, retry the status check before starting duplicate work.
+
+### Place, compare or revert
+
+**Placement is optional.** If the request is only to generate an asset, verify its version is `completed` and the library shows the expected file as `ready`. Inspect the output and report its path. An unplaced asset never blocks export.
+
+To reserve timeline space, set `src` to the returned version path and run
+
+```sh
+bloodline state --json
+bloodline add "$src" --id walk-cut --at 3 --length 3 --track front
+```
+
+A pending version shows **Loading** in the library and on any placed block. `bloodline state --json` lists these paths in `loading`. Pending blocks default to four seconds and keep the chosen timing when the file arrives. Check and export require placed versions to be ready.
+
+After the run finishes, use the original project folder on this Mac to resume the same thread. Set `id` to the asset ID from the start response.
+
+```sh
+bloodline task iterate "$id" "Make the same shot brighter" --json
+```
+
+Each iteration reserves a separate version. Compare the files in Finder or place both for review. To switch just the chosen block, read `bloodline state` again, then use `bloodline set walk-cut "src=$new_src"` with the new version's exact path. Use `bloodline set walk-cut "src=$src"` to restore the original. Generating another version never switches a placed block.
+
 ## The timeline
 
 ```sh
@@ -94,15 +132,20 @@ bloodline fx voice set compressor ratio=4
 
 ## In the window
 
-For agents who see the screen and use the mouse. Files and commands are faster and exact, so use those if you can, also by typing them into Terminal.
+For agents who see the screen and use the mouse. Files and commands are faster and exact, so use those if you can.
 
-- The timeline is at the bottom, and every block has its name on it. Drag the middle of a block to move it, and its last few pixels at either end to trim it. It snaps to other blocks and to the playhead, and N turns that off and on.
-- There are no buttons for editing, and no fields for numbers. For anything but moving, trimming, cutting and deleting, open Terminal, go to the project's folder and use `bloodline`. `bloodline state` says which project is open, and what everything is called.
+- The timeline is below the picture, and every block has its name on it. Drag the middle of a block to move it, and its last few pixels at either end to trim it. It snaps to other blocks and to the playhead, and N turns that off and on.
+- Command and L opens Library. Click a ready filename to reveal it in Finder. Add at playhead places a ready or loading version. With its block selected, Replace on another version switches that block.
+- Click **Terminal** above the tracks or press Command-J. A zsh shell opens below the timeline in the project's folder. Type `bloodline state` and press Return to see what's open. Ordinary shell commands work here too.
+- Up recalls a command, Command-V pastes, and Control-C interrupts. Scroll to read earlier output. Drag the zsh bar to resize. Command-J hides the pane and leaves the shell running. After `exit`, press Return for a fresh shell.
+- Click the timeline before using editing keys. While the terminal has focus, keys go to the shell.
 - A press on a block chooses it. The keys below work on the chosen one.
 - Space plays. Left and Right go one frame, with Shift ten. S splits at the playhead. Backspace deletes, and Shift with it closes the gap too. Command and Z undoes. Command and D makes a second one, Command and N a new script, and Command and E exports.
 - A green flash means that a script reloaded, and a blue one that a clip was changed from outside. A red block has a mistake, which is written on it.
 
 ## Before you say that it's done
+
+For timeline edits, verify the following before finishing. For library-only work, verify the requested asset itself as described above.
 
 1. `bloodline check` says "All is well", and `bloodline state` shows nothing that surprises you.
 2. You've looked at stills from every clip that you touched, and at the moments where one goes over into the next.

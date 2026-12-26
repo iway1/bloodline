@@ -6,11 +6,12 @@ people and agents do. They need a Mac, ffmpeg, and a finished ./build.
     tests/editor.py drag undo  only those with that in their name
     tests/editor.py slow_film  3D films: about a minute, and only by name
 """
-import atexit, concurrent.futures, json, math, os, shutil, struct, subprocess, sys, tempfile, time, traceback, wave
+import atexit, concurrent.futures, json, math, os, shutil, signal, struct, subprocess, sys, tempfile, time, traceback, wave
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 CACHES = tempfile.mkdtemp(prefix="bl-caches-", dir="/tmp"); atexit.register(shutil.rmtree, CACHES, True)
 os.environ["BLOODLINE_CACHES"] = CACHES
+os.environ["BLOODLINE_T3"] = os.path.join(ROOT, "tests", "t3.py")
 BLOODLINE = os.path.join(ROOT, "target", "bloodline")
 SCRIPT = """namespace title
 pub fn draw(mut p: bl.Pen) {
@@ -63,6 +64,15 @@ class Editor:
     def read(self, path): return open(f"{self.dir}/{path}").read()
     def write(self, path, text):
         with open(f"{self.dir}/{path}", "w") as f: f.write(text)
+
+    def wait_for(self, path, expected=None):
+        until = time.monotonic() + 5
+        while time.monotonic() < until:
+            if os.path.isfile(f"{self.dir}/{path}"):
+                text = self.read(path).strip()
+                if text and (expected is None or text == expected): return
+            time.sleep(0.02)
+        raise AssertionError(f"timed out waiting for {path} ({expected})")
 
     def sound(self, path, seconds, hz=440, loud=0.25):
         os.makedirs(os.path.dirname(f"{self.dir}/{path}"), exist_ok=True)
@@ -258,8 +268,97 @@ def test_keys(e):
     e.poke("key", "back"); assert len(e.state()["project"]["clips"]) == 1, "Backspace doesn't delete"
     e.poke("key", "z", "cmd"); e.poke("key", "z", "cmd"); assert len(e.state()["project"]["clips"]) == 1 and e.clip("title")["length"] == 4
 
+def test_terminal(e):
+    """Typing goes to an interactive shell in the project, including when Bloodline itself is the command."""
+    e.do("select", "title"); e.do("seek", 1)
+    x, y, w, h = e.where("Terminal")
+    e.poke("down", x + w/2, y + h/2); e.poke("up", x + w/2, y + h/2)
+    _, top, _, height = e.where("Terminal input")
+    assert near(top + height, 900), "the terminal isn't at the bottom"
+    e.poke("text", "test -t 0 && test -t 1 && pwd > here")
+    e.poke("key", "enter")
+    e.wait_for("here", e.dir)
+    e.poke("text", "echo")
+    e.poke("key", "space"); e.poke("key", "s"); e.poke("key", "back")
+    e.poke("text", "café >> typed")
+    e.poke("key", "enter")
+    e.wait_for("typed", "café")
+    e.poke("key", "up"); e.poke("key", "enter")
+    e.wait_for("typed", "café\ncafé")
+    assert len(e.state()["project"]["clips"]) == 1 and e.clip("title")
+    is_near("playhead", e.state()["playhead"], 1)
+    e.poke("text", "bloodline move title --at 2 && echo done > moved")
+    e.poke("key", "enter")
+    e.wait_for("moved", "done")
+    is_near("moved", e.clip("title")["start"], 2)
+    e.poke("key", "j", "cmd")
+    e.refuse("where", "Terminal input")
+    e.poke("key", "z", "cmd")
+    is_near("undone", e.clip("title")["start"], 0)
+
+def test_terminal_session(e):
+    """A running job leaves the editor responsive. Hiding and resizing preserve the shell."""
+    e.poke("key", "j", "cmd")
+    _, top, _, height = e.where("Terminal input")
+    e.poke("text", "cd clips && echo $$ > pid && sleep 30")
+    e.poke("key", "enter")
+    e.wait_for("clips/pid")
+    e.do("seek", 1)
+    e.poke("key", "c", "ctrl")
+    e.poke("text", "pwd > cwd"); e.poke("key", "enter")
+    e.wait_for("clips/cwd", e.dir + "/clips")
+    e.poke("key", "j", "cmd"); e.poke("key", "j", "cmd")
+    e.poke("text", "echo $$ > again"); e.poke("key", "enter")
+    e.wait_for("clips/again", e.read("clips/pid").strip())
+    e.drag(600, top - 14, 0, -75)
+    _, new_top, _, new_height = e.where("Terminal input")
+    is_near("height", new_height, height + 75)
+    x, y, _, _ = e.where("Track T1")
+    e.poke("down", x + 10, y + 10); e.poke("up", x + 10, y + 10)
+    e.poke("key", "right")
+    is_near("focus back on the timeline", e.state()["playhead"], 1 + 1/30, 0.001)
+    e.poke("down", 20, new_top + 8); e.poke("up", 20, new_top + 8)
+    e.poke("text", "exit"); e.poke("key", "enter")
+    pid = int(e.read("clips/pid"))
+    until = time.monotonic() + 4
+    while time.monotonic() < until:
+        try: os.kill(pid, 0)
+        except ProcessLookupError: break
+        time.sleep(0.02)
+    else: raise AssertionError("shell wasn't reaped")
+    e.poke("key", "enter")
+    e.poke("text", "pwd > restarted; echo $$ > shell; sh -c 'echo $$ > job; exec sleep 30'")
+    e.poke("key", "enter")
+    e.wait_for("restarted", e.dir); e.wait_for("job")
+    e.do("close"); e.window.wait(5)
+    for path in ("shell", "job"):
+        try: os.kill(int(e.read(path)), 0)
+        except ProcessLookupError: continue
+        raise AssertionError(f"{path} still here after closing")
+
+def test_terminal_output(e):
+    """Long output scrolls. Both stdout and stderr reach the screen, after wrapping the ring."""
+    e.poke("key", "j", "cmd")
+    _, top, _, _ = e.where("Terminal input")
+    # Fill the ring, leave a page of blank lines, then print two wide lines on different streams.
+    e.poke("text", "print -l {1..1400}; repeat 20 echo; echo X{1..40}; echo E{1..40} >&2; echo done > printed")
+    e.poke("key", "enter")
+    e.wait_for("printed", "done")
+    def ink():
+        # Count bright pixels far to the right of the prompt, excluding the header.
+        crop = f"scale=1440:900,crop=200:180:420:{int(top)},format=gray"
+        data = subprocess.check_output(["ffmpeg", "-v", "error", "-i", e.shot(), "-vf", crop, "-f", "rawvideo", "-"])
+        return [sum(b > 80 for b in data[i:i+3600]) for i in range(1200, len(data)-3599, 3600)]
+    # The marker can precede the frame that presents the last chunk of output.
+    until = time.monotonic() + 4
+    while time.monotonic() < until:
+        if sum(n > 70 for n in ink()) == 2: break
+    else: raise AssertionError("stdout or stderr missing from the pane")
+    e.poke("wheel", 100, top + 20, 0, -180)
+    assert not any(ink()), "scrolling didn't reveal the blank page"
+
 def test_no_buttons(e):
-    """Agents edit. The window has nothing to press for that, apart from the blocks themselves."""
+    """The main toolbar stays compact. Asset actions belong in the library."""
     e.do("select", "title"); e.where("Play")
     for label in ("New script", "Add files", "Export as a movie", "Cut at the playhead", "Remove", "Duplicate", "Undo", "Redo", "Add an effect", "New track", "Hide T1", "Mute T1", "Open the code", "Name of the clip", "Let this project's films run"):
         assert "Nothing here is called" in e.refuse("where", label), f"there's still something called {label}"
@@ -343,8 +442,15 @@ def test_films_ask(e):
     time.sleep(0.3); s = next(s for s in e.state()["scripts"] if s["src"] == "films/theirs.blood"); assert s["note"] == "compiling", s
 
 def test_one_editor(e):
-    """A project can only be open once."""
-    assert "open already" in e.refuse("open", e.dir, "--hidden", "yes", "--quiet", "yes")
+    """Even if the first editor is busy, a second one can't take its command socket."""
+    e.window.send_signal(signal.SIGSTOP)
+    try:
+        r = subprocess.run([BLOODLINE, "open", e.dir, "--hidden", "yes", "--quiet", "yes"],
+                           capture_output=True, text=True, timeout=6)
+        assert r.returncode and "open already" in r.stderr, r.stderr
+    finally:
+        e.window.send_signal(signal.SIGCONT)
+    assert e.state()["open"]
 
 def test_saved_after_kill(e):
     """What was done is in the file a moment later, whatever happens to the editor."""
@@ -504,11 +610,209 @@ def test_levels(e):
     assert abs(click() - plain) < 60, f"limiters make it late: {click()}, not {plain}"
 
 
+# ── Project library and background tasks ───────────────────────────────────────────────────────
+
+def wait_for(predicate):
+    until = time.monotonic() + 8
+    while time.monotonic() < until:
+        if predicate(): return
+        time.sleep(0.08)
+    raise AssertionError("editor didn't reflect the task change")
+
+
+def click_button(e, name):
+    x, y, w, h = e.where(name)
+    e.poke("down", x + w / 2, y + h / 2)
+    e.poke("up", x + w / 2, y + h / 2)
+
+
+def test_terminal_library(e):
+    """Import in the shell, place from the library, then undo in the same shell."""
+    e.sound("sounds/bell.wav", 1)
+    e.do("seek", 2)
+    e.poke("key", "l", "cmd")
+    e.poke("key", "j", "cmd")
+    e.poke("text", "bloodline library import sounds/bell.wav")
+    e.poke("key", "enter")
+    wait_for(lambda: e.ask("where", "Add at playhead")[0] == 0)
+    _, y, _, h = e.where("Add at playhead")
+    assert y + h <= e.where("Terminal input")[1]
+    click_button(e, "Add at playhead")
+    placed = e.state()["project"]["clips"][-1]
+    assert placed["src"] == "library/bell.wav" and placed["start"] == 2, placed
+    click_button(e, "Terminal input")
+    e.poke("text", "bloodline undo")
+    e.poke("key", "enter")
+    wait_for(lambda: not e.clip(placed["id"]))
+    assert "library/bell.wav" in e.do("library")
+
+
+def test_library(e):
+    """Loose files, collision-free imports, explicit placement and isolation across projects."""
+    e.sound("one/same.wav", 1)
+    e.sound("two/same.wav", 1, hz=220)
+    other = Editor("other", opened=False)
+    try:
+        for n, folder in enumerate(["one", "two"]):
+            src = json.loads(e.do("library", "import", folder + "/same.wav", "--json"))["src"]
+            assert src == ("library/same-2.wav" if n else "library/same.wav")
+            assert open(e.dir + "/" + src, "rb").read() == open(e.dir + "/" + folder + "/same.wav", "rb").read()
+        e.write("library/notes.md", "notes")
+        assert len(json.loads(e.do("library", "--json"))) == 3
+        assert json.loads(other.do("library", "--json")) == []
+        assert len(e.state()["project"]["clips"]) == 1
+        e.do("seek", 2)
+        e.poke("key", "l", "cmd")
+        wait_for(lambda: e.ask("where", "Add at playhead")[0] == 0)
+        click_button(e, "Add at playhead")
+        placed = e.state()["project"]["clips"][-1]
+        assert placed["start"] == 2 and placed["src"] in ("library/same.wav", "library/same-2.wav"), placed
+        e.do("undo")
+        assert not e.clip(placed["id"]) and "same.wav" in e.do("library")
+        other.refuse("add", "library/same.wav")
+        e.refuse("add", "library/same.wav", "--project", other.dir)
+        assert not os.path.exists(other.dir + "/media/same.wav")
+        e.refuse("task", "start", "test", "--output", "../out.png")
+        e.refuse("task", "start", "test", "--provider", "foo")
+        e.refuse("task", "show", "../other")
+    finally: other.close()
+
+
+def test_task_versions(e):
+    """A pending version can be placed, finishes after reopen, and stays pinned across iteration."""
+    prompt = 'Make a color card.\nKeep "$HOME" literal.'
+    task = json.loads(e.do("task", "start", prompt, "--output", "card.png", "--json"))
+    thread, key = task["threadId"], task["id"]
+    v1 = task["versions"][0]
+    assert task["controller"] == "t3" and v1["src"] == f"library/{key}/v1/card.png"
+    assert json.loads(e.read(thread))["message"].endswith(prompt)
+    assert json.loads(e.do("library", "--json"))[0]["status"] == "loading"
+    assert len(e.state()["project"]["clips"]) == 1
+    e.refuse("add", v1["src"].replace("card.png", "other.png"))
+    e.do("add", v1["src"], "--at", 1, "--length", 2, "--track", "front")
+    assert e.state()["loading"] == [v1["src"]]
+    assert "Loading" in e.refuse("check") and "Loading" in e.refuse("export", "early.mp4")
+    e.do("undo")
+    e.do("check")
+    e.do("redo")
+    e.do("close")
+    e.window.wait(10)
+    e.window.stdout.close()
+    assert e.state()["loading"] == [v1["src"]]
+    e.refuse("task", "iterate", key, "not yet")
+    def finish(v, color):
+        dest = json.loads(e.read(thread))["path"]
+        subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", f"color={color}:size=64x36", "-frames:v", "1", dest], check=True)
+        assert not os.path.exists(e.dir + "/" + v["src"])
+        e.write(v["runId"], "completed")
+    finish(v1, "cyan")
+    e.do("check")
+    assert "ready" in e.do("library")
+    e.open()
+    assert not e.state()["loading"] and alike(pixel(e.still(1.5), 300, 200), (0, 255, 255))
+    task = json.loads(e.do("task", "iterate", key, "now magenta", "--json"))
+    assert task["threadId"] == thread and len(task["versions"]) == 2
+    v2 = task["versions"][-1]
+    assert v2["src"] == f"library/{key}/v2/card.png" and v2["runId"] != v1["runId"]
+    e.write(v2["runId"], "stale")
+    assert "loading" in e.do("library")
+    finish(v2, "magenta")
+    wait_for(lambda: os.path.exists(e.dir + "/" + v2["src"]))
+    assets = json.loads(e.do("library", "--json"))
+    assert [a["version"] for a in assets] == [2, 1]
+    assert all(a["threadId"] == thread and a["controller"] == "t3" and a["status"] == "ready" for a in assets)
+    assert e.clip("card")["src"] == v1["src"] and alike(pixel(e.still(1.5), 300, 200), (0, 255, 255))
+    e.do("select", "card")
+    click_button(e, "Project library")
+    wait_for(lambda: e.ask("where", "Replace")[0] == 0)
+    click_button(e, "Replace")
+    assert e.clip("card")["src"] == v2["src"] and alike(pixel(e.still(1.5), 300, 200), (255, 0, 255))
+    e.do("undo")
+    assert e.clip("card")["src"] == v1["src"]
+    e.do("set", "card", "src=" + v2["src"])
+    e.do("set", "card", "src=" + v1["src"])
+    assert e.clip("card")["start"] == 1 and e.clip("card")["length"] == 2
+
+
+def test_task_pending(e):
+    """The library button can place an unfinished script. It reloads without an edit."""
+    task = json.loads(e.do("task", "start", "Make the background blue", "--output", "blue.blood", "--json"))
+    v = task["versions"][0]
+    e.do("seek", 1)
+    e.poke("key", "l", "cmd")
+    wait_for(lambda: e.ask("where", "Add at playhead")[0] == 0)
+    click_button(e, "Add at playhead")
+    wait_for(lambda: e.state()["loading"] == [v["src"]])
+    assert "Loading" in e.refuse("check")
+    assert "loading" in e.do("state") and "MISTAKE" not in e.do("state")
+    assert any(s["note"] == "loading" and not s["said"] for s in e.state()["scripts"])
+    block = e.clip("blue")
+    e.where(f'blue, script on {block["track"]}, from 1 to 5 seconds, loading')
+    with open(json.loads(e.read(task["threadId"]))["path"], "w") as f:
+        f.write(SCRIPT.replace("0xff0000", "0x0000ff"))
+    e.write(v["runId"], "completed")
+    wait_for(lambda: not e.state()["loading"])
+    e.do("check")
+    assert e.clip("blue") == block
+    assert alike(pixel(e.still(2), 300, 200), (0, 0, 255))
+
+
+def test_task_movie(e):
+    """An unfinished movie holds its place and publishes with its accompanying files."""
+    task = json.loads(e.do("task", "start", "Make a two second shot", "--output", "shot.mp4", "--json"))
+    v = task["versions"][0]
+    e.do("add", v["src"], "--track", "front", "--at", 1, "--from", 0.5, "--length", 1)
+    before = e.clip("shot")
+    assert before["start"] == 1 and before["from"] == 0.5 and before["length"] == 1
+    assert e.state()["loading"] == [v["src"]]
+    dest = json.loads(e.read(task["threadId"]))["path"]
+    subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "color=yellow:size=320x180:duration=2",
+                    "-pix_fmt", "yuv420p", dest], check=True)
+    with open(os.path.join(os.path.dirname(dest), "notes.txt"), "w") as f: f.write("Notes")
+    assert len(json.loads(e.do("library", "--json"))) == 1
+    e.write(v["runId"], "completed")
+    wait_for(lambda: not e.state()["loading"])
+    e.do("check")
+    assets = json.loads(e.do("library", "--json"))
+    assert len(assets) == 2 and all(a["status"] == "ready" and a["id"] == task["id"] for a in assets)
+    assert e.clip("shot") == before and alike(pixel(e.still(1.5), 300, 200), (255, 255, 0))
+
+
+def test_task_results(e):
+    """Independent tasks, waiting, a transient error, arbitrary text and a missing output."""
+    text = json.loads(e.do("task", "start", "Write a summary", "--json"))
+    job = json.loads(e.do("task", "start", "Draw a square", "--output", "square.png", "--json"))
+    v = job["versions"][0]
+    e.write(v["runId"], "waiting")
+    assert "waiting" in e.do("task", "show", job["id"])
+    e.write(v["runId"], "offline")
+    assert "unavailable" in e.do("task", "list")
+    e.do("add", v["src"])
+    e.write(v["runId"], "completed")
+    result = text["versions"][0]
+    e.write(result["runId"], "completed")
+    tasks = json.loads(e.do("task", "list", "--json"))
+    assert len(tasks) == 2
+    assert e.read(result["src"]) == "Done."
+    assert "Finished without" in e.do("task", "show", job["id"])
+    assert "failed" in e.do("library")
+    wait_for(lambda: not e.state()["loading"])
+    assert "square.png" in e.refuse("check")
+    e.do("remove", "square")
+    e.do("check")
+    other = Editor("copy", opened=False)
+    try:
+        other.refuse("task", "iterate", text["id"], "cross-project")
+        shutil.copytree(e.dir + "/library", other.dir + "/library", dirs_exist_ok=True)
+        other.refuse("task", "iterate", text["id"], "copied")
+    finally: other.close()
+
+
 def run(name, test):
     began = time.time(); e = None
     try:
         e = Editor(name[5:], size=(960, 540) if name == "slow_film" else (640, 360)); test(e); said = None
-    except Exception as x: said = "".join(traceback.format_exception(x)[-3:]) if not isinstance(x, AssertionError) else f"{x}  (line {traceback.extract_tb(x.__traceback__)[-1].lineno})"
+    except Exception as x: said = "".join(traceback.format_exception(type(x), x, x.__traceback__)[-3:]) if not isinstance(x, AssertionError) else f"{x}  (line {traceback.extract_tb(x.__traceback__)[-1].lineno})"
     try:
         if e: e.close()
     except Exception as x: said = said or str(x)

@@ -22,13 +22,31 @@ Films compile in a second copy of Bloodshot, `vendor/films`, because Blood can't
 
 What can be made again lies in `~/Library/Caches/Bloodline`, never in the project's folder.
 
+## Library and background tasks
+
+The library is the project's `library/` folder. Files at its top level appear automatically. Import copies to a hidden file and renames it exclusively, so simultaneous imports with the same name get separate files. An agent task has its own UUID folder with a `.task.json` record. Its ID is also the asset ID. Each version records its prompt, run, status, reply and final source path. The controller and thread ID belong to the whole history. Copies carry the files and history. A local receipt in Application Support binds the thread to the original project path, so opening a project from someone else cannot poll or resume one of this Mac's threads.
+
+`app/native/controller.h` defines start, resume and inspect. The T3 adapter registers the exact project directory, starts a visible thread, and sends later prompts to that same thread. It passes arguments directly and never waits for the agent to finish. Each prompt specifies an absolute inbox because T3 can give an agent a separate Git worktree. These are instructions to the agent, not a filesystem sandbox. The controller can ask for input in T3. A failed status request leaves the run pending for retry.
+
+`app/native/library.m` makes the reserved path `library/<id>/vN/name` visible as loading. The agent writes to `.vN/`. A matching completion publishes the folder with a single rename. Missing expected output fails that version. Directory locks and atomic writes coordinate independent command processes and the open window. Nothing retargets existing blocks. Each clip's normal `src` pins its version, so add, replace, undo and redo use existing timeline edits. The media and script watchers pick up a published file. Pending blocks keep the timing chosen when added. Check and export refuse an unresolved block. Unplaced work never holds up a video.
+
+The window reads snapshots from a background queue twice a second and checks active threads roughly every three seconds. The server keeps running after the window closes. Reopening or querying the library or tasks collects results. Headless rendering also refreshes pending sources. Task launch and library commands run in the calling process, outside the editor socket. A terminal should run this build's `bloodline` in the video folder and use `--json` for results. The editor socket still owns add, set and undo.
+
 ## The window
 
-It has no buttons for editing, because agents do that. It shows the timeline and plays it. Blocks can still be dragged and keys still work, for agents that use the screen. The one button besides those for playing lets a project's 3D films run, which has to be a person's decision.
+The library sits beside the picture. Command-L toggles it. Clicking a ready filename reveals that version in Finder. Add at playhead and Replace use the same commands as agents. Blocks can be dragged and keys still work. Letting a project's 3D films run is a person's decision.
+
+## The terminal
+
+**Terminal** or Command-J makes room below the timeline. The picture, the tracks and the places where files can be dropped all use the same pane height. The focused pane gets keystrokes before the editor's shortcuts. A click on the timeline gives them back.
+
+The first time it opens, `app/native/terminal.m` starts macOS's interactive zsh on a pseudo-terminal in the project folder. It skips user startup files and puts this build's `target` first on PATH, so `bloodline` works even after a double-click in Finder. The shell handles history, completion and job control. Its display is monochrome, with basic cursor and erase sequences and a ring of 1,024 lines including the visible rows.
+
+`app/terminal.blood` reads and writes a little each turn of the editor loop. A command like `bloodline check` needs that same loop to answer it. Hiding the pane keeps draining output. Closing the editor hangs up the terminal and reaps the shell. The session stays out of project.json and undo.
 
 ## Commands
 
-`bloodline` with a command talks to the open editor through a socket, so a change shows up on screen and in undo. If no editor is open, the same code changes the file directly. An export runs as a program of its own, so the editor stays quick meanwhile.
+`bloodline` with a command talks to the open editor through a socket, so a change shows up on screen and in undo. The editor holds a per-project lock until exit so a second window cannot take over the socket while the first is busy. If no editor is open, the same code changes the file directly. An export runs as a program of its own, so the editor stays quick meanwhile.
 
 ## Sound
 

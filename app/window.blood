@@ -1,7 +1,7 @@
 /// What the window looks like. It only shows; `state.blood` says what a press does.
 ///
-/// There are no buttons for editing: agents do that, with commands, with the mouse on the blocks, or with keys. The only
-/// buttons play the video, and one lets a film run, because that has to be a person's decision.
+/// The library can place a version at the playhead or replace the selected version of the same asset.
+/// The terminal sits below the timeline and stays open independently of the library.
 namespace bloodline
 
 priv const GROUND: u32 = 0x0b0d10
@@ -46,8 +46,12 @@ pub fn draw(u: Ui, mut v: ui.View<Msg>) {
     let ground = v.style(ui.Style { bg: .Some(hue(GROUND)) })
     v.col("window", ui.Box { w: .Fill, h: .Fill, style: ground }) { mut v =>
         bar(mut v, u)
-        picture(mut v, u)
+        v.row("stage", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+            if u.catalog { asset_list(mut v, u) }
+            picture(mut v, u)
+        }
         timeline(mut v, u)
+        if u.term.open { terminal(mut v, u) }
     }
     keys(mut v)
 }
@@ -56,6 +60,7 @@ priv fn keys(mut v: ui.View<Msg>) {
     let no = ui.Mods {}
     let cmd = ui.Mods { cmd: true }
     let shift = ui.Mods { shift: true }
+    v.key(letter("j"), cmd, .Do { what: .Terminal })
     v.key(.Space, no, .Do { what: .Play })
     v.key(.Left, no, .Do { what: .Back })
     v.key(.Right, no, .Do { what: .On })
@@ -77,6 +82,7 @@ priv fn keys(mut v: ui.View<Msg>) {
     v.key(letter("-"), cmd, .Do { what: .Out })
     v.key(letter("0"), cmd, .Do { what: .Fit })
     v.key(letter("n"), no, .Do { what: .Snap })
+    v.key(letter("l"), cmd, .Do { what: .Catalog })
     v.key(letter("e"), cmd, .Do { what: .Export })
     v.key(letter("n"), cmd, .Do { what: .New })
     v.key(.Escape, no, .Do { what: .Nothing })
@@ -101,6 +107,7 @@ priv fn bar(mut v: ui.View<Msg>, u: Ui) {
             say(mut v, "of", clock(u.e.p.long(), u.e.p.fps), 11.5, QUIET, ui.FACE_MONO)
         }
         v.row("right", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .End, gap: 4.0 }) { mut v =>
+            press(mut v, "catalog", "Project library", "books.vertical", "Library", u.catalog, .Catalog)
             if u.exporting is .Some(x) { say(mut v, "busy", "Exporting ${(x * 100.0).to_u64()}%", 12.5, FRESH, ui.FACE_MEDIUM) }
         }
     }
@@ -109,8 +116,8 @@ priv fn bar(mut v: ui.View<Msg>, u: Ui) {
 // ── The picture ──────────────────────────────────────────────────────────────────────────────
 
 priv fn picture(mut v: ui.View<Msg>, u: Ui) {
-    let room_w = std.num.max<f32>(u.w - 36.0, 80.0)
-    let room_h = std.num.max<f32>(u.h - BAR - u.tall - 28.0, 60.0)
+    let room_w = std.num.max<f32>(u.w - 36.0 - (if u.catalog { 300.0 } else { 0.0 }), 80.0)
+    let room_h = std.num.max<f32>(u.h - BAR - u.timeline_h() - u.panel_h() - 28.0, 60.0)
     let (pw, ph) = (u.e.p.width.to_f32(), u.e.p.height.to_f32())
     let fit = std.num.min<f32>(room_w / pw, room_h / ph)
     let (w, h) = (pw * fit, ph * fit)
@@ -136,7 +143,7 @@ priv fn picture(mut v: ui.View<Msg>, u: Ui) {
 
 priv fn timeline(mut v: ui.View<Msg>, u: Ui) {
     let st = v.style(ui.Style { bg: .Some(hue(0x101317)) })
-    v.col("timeline", ui.Box { w: .Fill, h: .Fixed { pt: u.tall }, style: st }) { mut v =>
+    v.col("timeline", ui.Box { w: .Fill, h: .Fixed { pt: u.timeline_h() }, style: st }) { mut v =>
         tools(mut v, u)
         v.row("ruler", ui.Box { w: .Fill, h: .Fixed { pt: RULER } }) { mut v =>
             v.spacer("corner", .Fixed { pt: HEAD }, .Fill)
@@ -173,13 +180,14 @@ priv fn tools(mut v: ui.View<Msg>, u: Ui) {
                 // An agent that only sees the screen finds the way from here.
                 else { say(mut v, "hint", HINT, 12.0, 0x7d848d, ui.FACE_REGULAR) }
             }
+            press(mut v, "terminal", "Terminal", "terminal", "Terminal", u.term.open, .Terminal)
             if asks(u) { press(mut v, "allow", "Let this project's films run", "checkmark.shield", "Let its 3D films run", false, .Allow) }
         }
     }
     let _ = st
 }
 
-priv const HINT: str = "Agents: type  bloodline help  in Terminal. Drag a block to move it, or its ends to trim it."
+priv const HINT: str = "Drag a block to move it, or its ends to trim it. Try  bloodline help  in Terminal."
 
 /// Does a film wait for somebody's OK?
 priv fn asks(u: Ui) -> bool { for x in u.scripts { if x.said == ASKS { return true } }; false }
@@ -311,7 +319,8 @@ priv fn block(mut v: ui.View<Msg>, u: Ui, c: Clip) {
     let top = std.num.max<f32>(y, 0.0)
     let tall = std.num.max<f32>(h + std.num.min<f32>(y, 0.0), 2.0)
     let (state, said) = state_of(u, c.src)
-    let wrong = state is .Wrong
+    let loading = u.loading(c.src)
+    let wrong = state is .Wrong && !loading
     let on = u.pick == c.id
     v.stack_bytes(std.bytes.of_str(c.id), ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left, top } }) { mut v =>
         v.stack("b", ui.Box { w: .Fixed { pt: wide }, h: .Fixed { pt: tall }, style: v.style(ui.Style { clip_children: true, radius: 7.0 }) }) { mut v =>
@@ -322,6 +331,7 @@ priv fn block(mut v: ui.View<Msg>, u: Ui, c: Clip) {
             })
             let what = match kind_of(c.src) { .Script => "script", .Film => "3D film", .Video => "video", .Picture => "picture", .Sound => "sound", .Unknown => "file" }
             let label: str = "${c.id}, $what on ${c.track}, from ${short(c.start)} to ${short(c.start + c.length)} seconds"
+            if loading { label.push(", loading") }
             if wrong { label.push(", $said") }
             v.button_box("go", label, .Fill, .Fill, st, .Choose { id: c.id.clone() })
             v.describe(if on { ui.SELECTED } else { 0u8 }, "")
@@ -329,11 +339,12 @@ priv fn block(mut v: ui.View<Msg>, u: Ui, c: Clip) {
             if wide > 26.0 {
                 v.row("name", ui.Box { w: .Fill, h: .Fixed { pt: 20.0 }, align: .Center, gap: 5.0, pad: ui.Insets { left: 7.0, right: 6.0, top: 1.0 } }) { mut v =>
                     v.decorative()
-                    v.system_symbol("s", if wrong { "exclamationmark.triangle.fill" } else { symbol(c.src) }, 13.0, 10.0, ui.FACE_BOLD, ui.IconTint.Color { color: hue(if wrong { 0xffffff } else { tint(c.src) }) })
+                    v.system_symbol("s", if loading { "hourglass" } else if wrong { "exclamationmark.triangle.fill" } else { symbol(c.src) }, 13.0, 10.0, ui.FACE_BOLD, ui.IconTint.Color { color: hue(if wrong { 0xffffff } else { tint(c.src) }) })
+                    if loading { say(mut v, "loading", "Loading…", 11.5, 0xffd23e, ui.FACE_MEDIUM) }
                     say(mut v, "id", c.id, 11.5, 0xffffff, ui.FACE_MEDIUM)
                     let note = note_of(u, c.src)
                     if note.len() > 0 { say(mut v, "w", note, 10.5, 0xffd23e, ui.FACE_REGULAR) }
-                    else if state is .Building | .Waiting { say(mut v, "w", "compiling", 10.5, 0xffd23e, ui.FACE_REGULAR) }
+                    else if !loading && (state is .Building | .Waiting) { say(mut v, "w", "compiling", 10.5, 0xffd23e, ui.FACE_REGULAR) }
                     else if u.flashes.lookup(c.id) is .Some(f) {
                         if f.code && !wrong && u.now - f.ns < 2500000000 { say(mut v, "ms", if is_script(c.src) { "reloaded in ${ms_of(u, c.src)} ms" } else { "new version" }, 10.5, 0xffffff, ui.FACE_MEDIUM) }
                     }
@@ -361,3 +372,95 @@ pub const FLASH: f64 = 0.9
 /// How far a film is: `draft 40%`.
 priv fn note_of(u: Ui, src: str) -> str { for s in u.scripts { if s.src == src { return s.note.clone() } }; "" }
 priv fn ms_of(u: Ui, src: str) -> u64 { for s in u.scripts { if s.src == src { return s.took_ms } }; 0 }
+
+/// Each row addresses one particular version, even when a newer one arrives.
+priv fn asset_list(mut v: ui.View<Msg>, u: Ui) {
+    let st = v.style(ui.Style { bg: .Some(hue(SURFACE)), pad: ui.Insets.xy(12.0, 8.0) })
+    v.col("assets", ui.Box { w: .Fixed { pt: 300.0 }, h: .Fill, gap: 6.0, style: st }) { mut v =>
+        v.row("heading", ui.Box { w: .Fill, h: .Fixed { pt: 32.0 }, align: .Center }) { mut v =>
+            say(mut v, "name", "Project library", 14.0, TEXT, ui.FACE_BOLD)
+            v.spacer("gap", .Fill, .Fill)
+            press(mut v, "finder", "Open library folder", "folder", "Finder", false, .Folder)
+        }
+        if u.assets.len() == 0 {
+            say(mut v, "empty", "Add files in Finder or start a task.", 12.5, QUIET, ui.FACE_REGULAR)
+        }
+        v.scroll("versions", ui.Box { w: .Fill, h: .Fill, gap: 5.0 }) { mut v =>
+            for i in 0..u.assets.len() {
+                let a = u.assets[i]
+                let loading = a.status == "loading"
+                let ready = a.status == "ready"
+                let row = v.style(ui.Style { radius: 7.0, bg: .Some(hue(RAISED)), pad: ui.Insets.xy(9.0, 6.0), clip_children: true })
+                v.col_ix(i, ui.Box { w: .Fill, h: .Fixed { pt: 58.0 }, gap: 4.0, style: row }) { mut v =>
+                    v.stack("title", ui.Box { w: .Fill, h: .Fixed { pt: 18.0 } }) { mut v =>
+                        if ready {
+                            let clear = v.style(ui.Style { font: ui.Font.sized(0.0, 0u8), hover_bg: .Some(faint(0xffffff, 0.08)) })
+                            v.button_box("show", "Show ${a.src} in Finder", .Fill, .Fill, clear, .Reveal { src: a.src.clone() })
+                        }
+                        v.row("file", ui.Box { w: .Fill, h: .Fill, align: .Center, gap: 6.0 }) { mut v =>
+                            v.decorative()
+                            v.system_symbol("icon", if loading { "hourglass" } else { symbol(a.src) }, 15.0, 11.0, ui.FACE_MEDIUM, ui.IconTint.Color { color: hue(tint(a.src)) })
+                            if a.version > 0 && a.id.len() >= 6 { say(mut v, "version", "${a.id[0..6]} · v${a.version}", 11.5, QUIET, ui.FACE_MONO) }
+                            say(mut v, "file", file_name(a.src), 12.5, TEXT, ui.FACE_MEDIUM)
+                        }
+                    }
+                    v.row("actions", ui.Box { w: .Fill, h: .Fixed { pt: 24.0 }, align: .Center, gap: 6.0 }) { mut v =>
+                        say(mut v, "status", if loading { "Loading…" } else if ready { "Ready" } else { a.status }, 11.5, if loading { 0xffd23e } else if ready { FRESH } else { ALARM }, ui.FACE_MEDIUM)
+                        v.spacer("gap", .Fill, .Fill)
+                        if (ready || loading) && !(kind_of(a.src) is .Unknown) {
+                            let button = v.style(ui.Style { radius: 5.0, bg: .Some(faint(0xffffff, 0.07)), hover_bg: .Some(faint(0xffffff, 0.15)), font: ui.Font.sized(11.5, ui.FACE_MEDIUM), color: .Some(hue(TEXT)) })
+                            if u.e.p.clip(u.pick) is .Some(k) {
+                                let src = u.e.p.clips[k].src
+                                if a.id.len() > 0 && src.starts_with("library/${a.id}/") && src != a.src && file_name(src) == file_name(a.src) {
+                                    v.button_box("swap", "Replace", .Fixed { pt: 62.0 }, .Fill, button, .AssetAction { src: a.src.clone(), replace: true })
+                                }
+                            }
+                            v.button_box("add", "Add at playhead", .Fixed { pt: 106.0 }, .Fill, button, .AssetAction { src: a.src.clone(), replace: false })
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// ── The terminal ─────────────────────────────────────────────────────────────────────────────
+
+priv fn terminal(mut v: ui.View<Msg>, u: Ui) {
+    let t = u.term
+    v.col("terminal", ui.Box { w: .Fill, h: .Fixed { pt: u.panel_h() } }) { mut v =>
+        v.stack("header", ui.Box { w: .Fill, h: .Fixed { pt: TERM_BAR }, style: v.style(ui.Style { bg: .Some(hue(SURFACE)) }) }) { mut v =>
+            v.rect("grip", ui.Box { w: .Fill, h: .Fill })
+            v.on_drag { ev => .Some(.Panel { ev }) }
+            v.row("row", ui.Box { w: .Fill, h: .Fill, align: .Center, gap: 9.0, pad: ui.Insets.xy(12.0, 0.0) }) { mut v =>
+                v.system_symbol("icon", "terminal", 16.0, 13.0, ui.FACE_MEDIUM, ui.IconTint.Color { color: hue(if t.active { FRESH } else { QUIET }) })
+                say(mut v, "name", "zsh", 12.5, TEXT, ui.FACE_MEDIUM)
+                say(mut v, "status", if t.ended { "Shell exited. Press Return to restart." } else if t.info[2] > 0u32 { "${t.info[2]} lines back" } else { "⌃C  Interrupt" }, 12.0, QUIET, ui.FACE_REGULAR)
+                v.spacer("gap", .Fill, .Fill)
+                say(mut v, "shortcut", "⌘J", 12.0, QUIET, ui.FACE_MEDIUM)
+                press(mut v, "hide", "Hide terminal", "chevron.down", "", false, .Terminal)
+            }
+        }
+        v.stack("screen", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { clip_children: true, bg: .Some(hue(GROUND)) }) }) { mut v =>
+            if t.active && !t.ended && t.info[2] == 0u32 && t.info[3] == 0u32 {
+                let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(14.0 + t.info[0].to_f32() * CELL, 7.0 + t.info[1].to_f32() * LINE, 2.0, LINE - 2.0), fill: hue(FRESH) })
+            }
+            for i in 0..t.lines.len() {
+                let _ = v.paint_text(t.lines[i], ui.PaintText { at: ui.Rect.new(14.0, 6.0 + i.to_f32() * LINE, u.w - 20.0, LINE), color: hue(TEXT), font: ui.Font.sized(13.0, ui.FACE_MONO) })
+            }
+            let clear = faint(0xffffff, 0.0)
+            let st = v.style(ui.Style { font: ui.Font.sized(0.0, 0u8), bg: .Some(clear), hover_bg: .Some(clear), pressed_bg: .Some(clear) })
+            v.button_box("input", "Terminal input", .Fill, .Fill, st, .Shell { kind: .Focus, mods: ui.Mods {} })
+            v.on_input { move ev =>
+                match ev.kind {
+                    .Key { key, .. } => {
+                        if ev.mods.cmd && key == letter("j") { .Send(.Do { what: .Terminal }) }
+                        else { .Send(.Shell { kind: ev.kind.clone(), mods: ev.mods }) }
+                    }
+                    .Text { .. } | .Wheel { .. } | .Focus | .Blur | .Down { .. } => .Send(.Shell { kind: ev.kind.clone(), mods: ev.mods })
+                    _ => .Pass
+                }
+            }
+        }
+    }
+}

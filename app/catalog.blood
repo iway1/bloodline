@@ -1,0 +1,92 @@
+/// The project library is independent of the undoable timeline. A version has
+/// its final path even while the controller is still making it.
+namespace bloodline
+
+@derive(std.Json, Eq)
+pub struct Asset {
+    src: str
+    status: str
+    id: str = ""
+    version: u64 = 0
+    controller: str = ""
+    threadId: str = ""
+}
+
+@derive(std.Json)
+priv struct Request {
+    action: str
+    id: str = ""
+    prompt: str = ""
+    output: str = ""
+    title: str = ""
+    provider: str = ""
+    model: str = ""
+    json: bool = false
+}
+
+pub fn catalog_command(dir: str, here: str, w: Words) -> str needs { Mac } fails { Oops } {
+    if Mac.stamp("$dir/project.json") == 0i64 { fail oops("There's no project.json in $dir.") }
+    let op = w.at(1)
+    let q = Request { action: op.clone(), json: w.named.contains("json") }
+    if w.at(0) == "library" {
+        if (op == "" || op == "list") && w.all.len() <= 2 { q.action = "assets" }
+        else if op == "import" && w.all.len() == 3 { q.id = if w.at(2).starts_with("/") { w.at(2) } else { "$here/${w.at(2)}" } }
+        else { fail oops("Use bloodline library [list] or bloodline library import <file>.") }
+    } else {
+        for key in ["output", "provider", "model"] {
+            if !w.named.contains(key) { continue }
+            if op != "start" { fail oops("Only task start takes --$key.") }
+            if w.option(key).trim().len() == 0 { fail oops("Give --$key a value.") }
+        }
+        if (op == "" || op == "list") && w.all.len() <= 2 { q.action = "tasks" }
+        else if op == "show" && w.all.len() == 3 { q.id = w.at(2) }
+        else if op == "start" && w.all.len() == 3 {
+            q.prompt = w.at(2)
+            q.output = w.option("output")
+            q.title = if q.output.len() > 0 { "Bloodline · ${q.output}" } else { "Bloodline · ${file_name(dir)}" }
+            q.provider = w.option("provider")
+            q.model = w.option("model")
+            if (q.provider.len() == 0) != (q.model.len() == 0) { fail oops("Give both --provider and --model.") }
+        } else if op == "iterate" && w.all.len() == 4 { q.id = w.at(2); q.prompt = w.at(3) }
+        else { fail oops("Use bloodline task start \"instructions\" [--output file], task list, task show <id> or task iterate <id> \"changes\".") }
+    }
+    if (op == "start" || op == "iterate") && q.prompt.trim().len() == 0 { fail oops("Give the task instructions.") }
+    let buf = Vec.filled<u8>(4194304, 0u8)
+    let n = Mac.catalog(dir, std.json.encode<Request>(q), mut buf)
+    if n == 0i64 { fail oops("The library reply is too large.") }
+    if n < 0i64 { fail oops(std.text.from_utf8_slice(buf[0..(0i64 - n).to_u64()]) ?? "Can't read the library.") }
+    std.text.from_utf8_slice(buf[0..n.to_u64()]) ?? ""
+}
+
+pub fn Ui.refresh_assets(mut u: Ui, mut buf: [u8]) -> bool needs { Mac } {
+    let n = Mac.catalog_poll(u.dir, mut buf)
+    if n <= 0i64 { return false }
+    let next = std.json.decode<Vec<Asset>>(std.text.from_utf8_slice(buf[0..n.to_u64()]) ?? "") catch { _ => return false }
+    if next == u.assets { return false }
+    u.assets = move next
+    true
+}
+
+/// A closed project has no window doing the polling. Collect completed runs
+/// before opening their media for state, check, still or export.
+pub fn Ui.collect_assets(mut u: Ui) needs { Mac } {
+    if u.refresh_pending() && u.pending.len() > 0 {
+        let buf = Vec.filled<u8>(1048576, 0u8)
+        let _ = Mac.catalog(u.dir, std.json.encode<Request>(Request { action: "assets", json: true }), mut buf)
+    }
+}
+
+pub fn Ui.loading(u: Ui, src: str) -> bool {
+    for path in u.pending { if path == src { return true } }
+    false
+}
+
+pub fn Ui.refresh_pending(mut u: Ui) -> bool needs { Mac } {
+    let next: Vec<str> = []
+    for c in u.e.p.clips {
+        if c.src.starts_with("library/") && Mac.stamp("${u.dir}/${c.src}") == 0i64 && Mac.pending(u.dir, c.src) == 1i32 { next.push(c.src.clone()) }
+    }
+    if next == u.pending { return false }
+    u.pending = move next
+    true
+}

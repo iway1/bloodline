@@ -18,6 +18,7 @@ priv fn create(path: str) -> str needs { Mac, std.sys.Fs } fails { Oops } {
     if Mac.stamp("$path/project.json") != 0i64 { fail oops("There's a project in $path already.") }
     std.sys.Fs.make_dir_all(path) catch { _ => fail oops("Can't make the folder $path.") }
     let dir = real_of(path) ?? path.clone()
+    std.sys.Fs.make_dir_all("$dir/library") catch { _ => fail oops("Can't make $dir/library.") }
     let u = Ui { dir: dir.clone(), name: file_name(dir), now: 1 }
     let src = u.write_script("title", "", false)?
     let _ = u.e.add(src, "", 0.0, 4.0, 0.0, "title", 1)?
@@ -33,6 +34,7 @@ priv const FOR_AGENTS: str = r##"# A Bloodline video
 This folder is a video. `project.json` is its timeline, `clips/` has the blocks that are Blood scripts, and `media/` the footage and sound.
 
 - Edit a script in `clips/` and save it. An open editor shows the new version at once.
+- `bloodline library --json` lists this video's assets. `bloodline task start "instructions" --output name.png` starts a T3 task. Use `task iterate <id> "changes"` for another version. Add the exact version path only if wanted, even while loading. For a background task, use the output folder you were given.
 - Change the timeline with the `bloodline` command, for example `bloodline move title --at 3`. `bloodline help` lists everything.
 - `bloodline help script` says what a script can draw with. Read it before you write one: Blood is new, so don't guess.
 - After every change to a script run `bloodline check`. It says what's wrong, and where.
@@ -85,6 +87,7 @@ priv fn run(args: [str], here: str) -> (bool, str) needs { std.sys.Fs, std.sys.C
         return (true, "")
     }
     let home = home_of(find_project(w.option("project"), here)?)
+    if verb == "task" || verb == "library" { return (true, catalog_command(home.dir, here, w)?) }
     if verb == "export" { return (true, export(home, w)?) }
     if verb == "levels" {
         let answer: Vec<u8> = Vec.filled<u8>(4096, 0u8)
@@ -96,7 +99,7 @@ priv fn run(args: [str], here: str) -> (bool, str) needs { std.sys.Fs, std.sys.C
     let sent: Vec<str> = args.to_vec()
     if (verb == "add" || verb == "still" || verb == "shot") && w.all.len() > 1 && !w.at(1).starts_with("/") {
         let whole = "$here/${w.at(1)}"
-        for i in 1..sent.len() { if sent[i] == w.at(1) { if verb != "add" || Mac.stamp(whole) != 0i64 { sent[i] = whole.clone() }; break } }
+        for i in 1..sent.len() { if sent[i] == w.at(1) { if verb != "add" || (!w.at(1).starts_with("library/") && Mac.stamp(whole) != 0i64) { sent[i] = whole.clone() }; break } }
     }
     let answer: Vec<u8> = Vec.filled<u8>(1000000, 0u8)
     let n = Mac.send(home.door, std.text.join(sent, "\u{1f}"), mut answer)
@@ -109,6 +112,7 @@ priv fn run(args: [str], here: str) -> (bool, str) needs { std.sys.Fs, std.sys.C
     let u = load(home, std.sys.Clock.now())?
     let w2 = words_of(sent)
     if verb == "check" || verb == "still" || verb == "state" {
+        u.collect_assets()
         let d = Desk.open(home.dir, u.e.p, "${home.work}/side", "${home.work}/films", home.root)?
         defer d.close()
         d.meet(mut u.e)
