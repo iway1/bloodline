@@ -28,7 +28,7 @@ What can be made again lies in `~/Library/Caches/Bloodline`, never in the projec
 
 ## Sound
 
-The same mixer makes the sound for playback and for the export, so what you hear is what you get. Effects run in blocks of a few milliseconds, clip by clip, then track by track, then for the whole video. Only pitch and loudness need a whole clip before they can start. During playback the sound is the clock, and pictures that come too late are skipped.
+The same mixer makes the sound for playback and for the export, so what you hear is what you get. Effects run in blocks of a few milliseconds, clip by clip, then track by track, then for the whole video. A track that ducks is mixed after all others, so it doesn't matter where it lies. Only pitch and loudness need a whole clip before they can start. During playback the sound is the clock, and pictures that come too late are skipped.
 
 ## What scripts may do
 
@@ -36,19 +36,18 @@ A script's package has no capabilities, so the compiler refuses files, the netwo
 
 ## Measured
 
-On a MacBook with an M4 Pro, macOS 15.4, the optimised build, a hidden window and other programs open:
+On a MacBook with an M4 Pro, macOS 15.4, with other programs open:
 
 | | |
 |---|---|
-| Script saved, until it's on screen | 154 to 180 ms (middle of several edits, development build) |
+| Script saved, until it's on screen | 154 to 180 ms (middle of several edits) |
 | A mistake, until the message | about 200 ms |
-| 1080p, 60 frames a second, video with a title and effects | 175 shown, 5 missed in 3 s |
-| 4K, the same | 180 shown, 0 missed |
-| The example, which has more layers | 0 to 6% missed |
+| The example in a real window, 1080p at 60 frames a second | 721 frames shown in 12 s, none missed |
 | Processor while nothing happens | about 1.5% |
 | 3D film of 3 s at 1080p | draft after 13 s, all of it after about 3 minutes |
+| Install from nothing | 38 s |
 
-A hidden window waits for the graphics card after every frame, which a real one doesn't. So a real window has a little more room.
+The tests run in a hidden window. That one waits for the graphics card after every frame, which a real one doesn't, so it misses up to 5% where a real one misses none.
 
 ## Building
 

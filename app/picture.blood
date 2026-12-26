@@ -179,7 +179,7 @@ priv fn draw_script(mut stage: bloodshot.Stage, mut v: ui.View<bloodshot.Preview
             let words = std.text.from_utf8_slice(l.words[s.at.to_u64()..(s.at + s.len).to_u64()]) ?? ""
             let face: u8 = match s.flags >> 4 { 0 => ui.FACE_REGULAR, 1 => ui.FACE_MEDIUM, 2 => ui.FACE_BOLD, _ => ui.FACE_MONO }
             let style = bloodshot.TypeStyle.new(s.h, face, color).tracking(s.e)
-            let wide = style.width(words)
+            let wide = bl.wide_of(words, s.h, s.flags >> 4, s.e)
             let x = match s.flags & 15u32 { 1 => s.x - wide * 0.5, 2 => s.x - wide, _ => s.x }
             let tall = bloodshot.line_height(s.h)
             let (x0, y0, x1, y1) = (x, s.y - tall * 0.5, x + wide, s.y + tall * 0.5)

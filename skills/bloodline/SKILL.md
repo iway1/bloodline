@@ -14,7 +14,7 @@ If `bloodline` isn't a command here, use `target/bloodline` in the folder that B
 1. `bloodline state` shows tracks, clips, times and mistakes. Do this first, and again before you move things, because somebody may be editing too. `--json` gives the same for programs.
 2. Change something: a script, or the timeline with a command.
 3. `bloodline check` waits until every script is compiled, runs a few moments of each and says what's wrong and where. It ends with 1 if anything is. A script usually takes 0.2 seconds.
-4. **Look at it.** `bloodline still look.png --at 2.5` writes that frame. Open the picture. If it says MISTAKE too, that's the version before yours. Take several times across a clip: its beginning, its middle, and just before it ends. A script that compiles can still look wrong.
+4. **Look at it.** `bloodline still look.png --at 2.5` waits for your last save and writes that frame. `--at 0.2,1.5,2.9` puts several frames into one picture, which shows how something moves: take a clip's beginning, its middle, and just before it ends. Open the picture. A script that compiles can still look wrong. If the answer says MISTAKE, the picture shows the version before yours.
 
 Times are seconds on the timeline, or `0:02.15` for minutes, seconds and frames. `+0.5` and `-0.5` are relative.
 
@@ -39,9 +39,10 @@ pub fn draw(mut p: bl.Pen) {
 ```
 
 - `bloodline new lower_third --at 4 --length 3 --track front` makes `clips/lower_third.blood` and puts it on the timeline.
-- Make the first words, colors, sizes and speeds **controls** (`p.words`, `p.color`, `p.number`, `p.toggle`). People can then turn them in the panel, and `bloodline set lower_third "Name=Grace Hopper"` works without touching the code. One script can stand on the timeline many times with other words.
+- Make the first words, colors, sizes and speeds **controls** (`p.words`, `p.color`, `p.number`, `p.toggle`). People can then turn them in the panel, and `bloodline set lower_third "Name=Grace Hopper"` works without touching the code. One script can stand on the timeline many times with other words: `bloodline add clips/lower_third.blood --at 9 --id guest`, then `set guest "Name=…"`.
 - Let everything come and go with `p.ramp` and `p.leave`, so that the block still works when somebody makes it longer or shorter.
 - Nothing remembers anything from frame to frame. Work out where things are from `p.t` alone.
+- `p.wide(name, size: 72.0, weight: .Bold)` is how wide those words will be. Use it for a line under them or a box behind them, because people change the words.
 - Nothing is behind a script unless it draws it, so tracks below show through.
 - Save as often as you like. Until a new version compiles, and if it has a mistake or crashes, the last good one goes on.
 
@@ -58,6 +59,7 @@ Scripts draw flat pictures, and those reload at once. For real 3D with light and
 
 ```sh
 bloodline add ~/Desktop/walk.mov --at 0                 # copies it into media/
+bloodline add media/walk.mov --at 8 --from 12 --length 3   # three seconds of it, from second 12
 bloodline split walk --at 3.2
 bloodline trim walk --end 2.8                           # or --start, or --length
 bloodline move walk-2 --at 2.8 --track T1
@@ -78,14 +80,17 @@ Every clip, every track and the whole video has a list of effects, from first to
 ```sh
 bloodline fx voice add highpass                         # rumble
 bloodline fx voice add compressor threshold=-22 ratio=3
-bloodline fx music add duck                             # quieter while somebody speaks
+bloodline fx music add duck                             # quieter while anything else can be heard
 bloodline fx video add loudness                         # as loud as others on the web
 bloodline fx video add limiter
 bloodline fx voice                                      # lists them with their numbers
 bloodline fx voice set compressor ratio=4
 ```
 
-Clean a voice in this order: highpass, gate if the room is noisy, compressor, then eq. You can't hear it, so say so, and change little at a time.
+- `duck` goes quiet for every track that doesn't duck itself. If there's music on two tracks, give both of them `duck`, or one holds down the other. Footage with a sound of its own counts too: `set walk muted=true` if nobody needs that.
+- Clean a voice in this order: highpass, gate if the room is noisy, compressor, then eq.
+- You can't hear it, so measure. `bloodline levels` says how loud each track and the whole video are. A voice at about -18 LUFS, music 10 to 15 below that while somebody speaks, and the whole video at about -16 with its loudest moment at -1 dB suit most things on the web.
+- Tell the person that you measured it and haven't heard it.
 
 ## In the window
 
@@ -98,6 +103,6 @@ For agents who see the screen and use the mouse. Files and commands are faster a
 
 ## Before you say that it's done
 
-1. `bloodline check` ends with "All is well".
+1. `bloodline check` says "All is well", and `bloodline state` shows nothing that surprises you.
 2. You've looked at stills from every clip that you touched, and at the moments where one goes over into the next.
-3. `bloodline export` writes the movie next to the project. It refuses if a script has a mistake, and waits for films. Only export when somebody asked for the file.
+3. `bloodline export` writes the movie next to the project. It refuses if `check` would find a mistake, waits for films, and says how loud it came out. Only export when somebody asked for the file.

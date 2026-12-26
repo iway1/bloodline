@@ -65,6 +65,7 @@ pub fn Scripts.open(dir: str, work: str, home: str) -> Scripts needs { std.sys.F
         std.sys.Fs.make_dir_all("$work/out")?
         std.sys.write_text("$work/scripts/bl/package.blood", "Package { name: \"bl\", caps: [] }\n")?
         std.sys.write_text("$work/scripts/bl/bl.blood", std.sys.Fs.read_text("$home/bl/bl.blood")?)?
+        std.sys.write_text("$work/scripts/bl/wide.blood", std.sys.Fs.read_text("$home/bl/wide.blood")?)?
     } catch { _ => s.trouble = "Can't write to $work." }
     Mac.setenv("BLOOD_DAEMON", "1")
     Mac.setenv("BLOOD_CACHE_DIR", "$work/blood")

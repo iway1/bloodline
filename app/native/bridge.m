@@ -182,6 +182,39 @@ uint64_t bl_surface(Bytes px, size_t n, uint32_t w, uint32_t h) { @autoreleasepo
     return (uint64_t)(uintptr_t)all[k];
 } }
 
+// A picture for a file: an empty one, frames that are put on it, and a PNG in the end.
+static CGContextRef sheet; static uint32_t sheet_h;
+int32_t bl_sheet(uint32_t w, uint32_t h) {
+    if (sheet) CGContextRelease(sheet);
+    CGColorSpaceRef rgb = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+    sheet = CGBitmapContextCreate(NULL, w, h, 8, 0, rgb, kCGBitmapByteOrder32Little | (CGBitmapInfo)kCGImageAlphaNoneSkipFirst); sheet_h = h;
+    CGColorSpaceRelease(rgb);
+    if (sheet) { CGContextSetInterpolationQuality(sheet, kCGInterpolationHigh); CGContextSetRGBFillColor(sheet, 0, 0, 0, 1); CGContextFillRect(sheet, CGRectMake(0, 0, w, h)); }
+    return sheet != NULL;
+}
+/// Puts a BGRA frame at x, y from the top left, `tw` wide and `th` high.
+void bl_sheet_add(Bytes px, size_t n, uint32_t w, uint32_t h, uint32_t x, uint32_t y, uint32_t tw, uint32_t th) {
+    if (!sheet || n < (size_t)w * h * 4) return;
+    CGColorSpaceRef rgb = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+    CGDataProviderRef from = CGDataProviderCreateWithData(NULL, px, (size_t)w * h * 4, NULL);
+    CGImageRef one = CGImageCreate(w, h, 8, 32, (size_t)w * 4, rgb, kCGBitmapByteOrder32Little | (CGBitmapInfo)kCGImageAlphaNoneSkipFirst, from, NULL, true, kCGRenderingIntentDefault);
+    if (one) { CGContextDrawImage(sheet, CGRectMake(x, (double)sheet_h - y - th, tw, th), one); CGImageRelease(one); }
+    CGDataProviderRelease(from); CGColorSpaceRelease(rgb);
+}
+int32_t bl_sheet_write(Bytes path, size_t n) { @autoreleasepool {
+    if (!sheet) return 0;
+    // Under another name first, so that nobody ever opens half of it.
+    NSString *to = text(path, n), *part = [to stringByAppendingFormat:@".%d.part", getpid()];
+    CGImageRef all = CGBitmapContextCreateImage(sheet); CGContextRelease(sheet); sheet = NULL;
+    CGImageDestinationRef out = all ? CGImageDestinationCreateWithURL((__bridge CFURLRef)[NSURL fileURLWithPath:part], CFSTR("public.png"), 1, NULL) : NULL;
+    bool ok = false;
+    if (out) { CGImageDestinationAddImage(out, all, NULL); ok = CGImageDestinationFinalize(out); CFRelease(out); }
+    if (all) CGImageRelease(all);
+    if (ok) ok = rename(part.fileSystemRepresentation, to.fileSystemRepresentation) == 0;
+    if (!ok) unlink(part.fileSystemRepresentation);
+    return ok;
+} }
+
 // ── Sound that plays ─────────────────────────────────────────────────────────────────────────
 
 enum { RATE = 48000, RING = 1 << 15 }; // frames, two thirds of a second

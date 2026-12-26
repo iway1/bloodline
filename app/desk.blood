@@ -78,8 +78,14 @@ pub fn Desk.tick(mut d: Desk, mut e: Edit) -> bool needs { std.sys.Fs, std.sys.C
     news
 }
 
-/// Scripts and films together: how each of them is doing.
-pub fn Desk.states(d: Desk) -> Vec<Script> { let all = d.s.all.clone(); for x in d.f.all { all.push(x.clone()) }; all }
+/// The scripts and films on the timeline: how each of them is doing. Those that were taken off it don't count any more.
+pub fn Desk.states(d: Desk, p: Project) -> Vec<Script> {
+    let all: Vec<Script> = []
+    for x in d.s.all { if uses(p, x.src) { all.push(x.clone()) } }
+    for x in d.f.all { if uses(p, x.src) { all.push(x.clone()) } }
+    all
+}
+pub fn uses(p: Project, src: str) -> bool { for c in p.clips { if c.src == src { return true } }; false }
 /// Goes up whenever one of them changes.
 pub fn Desk.turn(d: Desk) -> u64 { d.s.turn + d.f.turn }
 pub fn Desk.settled(d: Desk) -> bool { d.s.settled() && d.f.settled() }

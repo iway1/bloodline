@@ -118,6 +118,12 @@ priv fn Unit.run(mut u: Unit, e: Effect, mut b: Vec<f32>, key: Vec<f32>, frames:
         let duck = e.kind == "duck"
         let (over, most) = (e.at("threshold"), e.at("down"))
         let (fast, slow) = (pace(if duck { 25.0 } else { 2.0 }), pace(e.at("release")))
+        if duck && u.at == 0 {
+            // It begins quiet if somebody is speaking already.
+            u.at = 1
+            for x in key { if x.abs().to_f64() > u.one.l1 { u.one.l1 = x.abs().to_f64() } }
+            if db(u.one.l1) > over { u.env = most }
+        }
         for i in 0..frames {
             let near = if duck { std.num.max<f32>(key[i * 2].abs(), key[i * 2 + 1].abs()) } else { std.num.max<f32>(b[i * 2].abs(), b[i * 2 + 1].abs()) }
             // `hold` is how loud it was lately, so that a gap between two waves doesn't count as silence.
@@ -208,8 +214,8 @@ priv fn Unit.run(mut u: Unit, e: Effect, mut b: Vec<f32>, key: Vec<f32>, frames:
 priv struct Prepared { id: str, src: str, heard: u64, from: f64, span: f64, pitch: f64, samples: Vec<f32> = [], first: u64 = 0, lufs: f64 = -120.0, measured: bool = false }
 
 pub struct Mixer {
-    /// The next frame to mix.
-    at: u64 = 0
+    /// The next frame to mix. It's below 0 for a moment before the video begins.
+    at: i64 = 0i64
     clips: Map<str, Rack> = Map.new<str, Rack>()
     tracks: Map<str, Rack> = Map.new<str, Rack>()
     all: Rack = Rack {}
@@ -221,6 +227,11 @@ pub struct Mixer {
     none: Vec<f32> = []
     /// How loud each track is right now, for the window.
     levels: Map<str, f32> = Map.new<str, f32>()
+    /// The loudest moment since `seek`, before it's cut off at 1.
+    top: f32 = 0.0
+    /// Keeps what each track sounds like, for `bloodline levels`.
+    tap: bool = false
+    taps: Map<str, Vec<f32>> = Map.new<str, Vec<f32>>()
 }
 
 priv const TAIL: f64 = 4.0
@@ -233,11 +244,23 @@ priv fn setting(effects: Vec<Effect>, kind: str, name: str) -> Option<f64> {
 /// Playback goes on from here. Effects start fresh, and hear a little of what came before.
 pub fn Mixer.seek(mut m: Mixer, p: Project, l: Library, frame: u64) {
     m.clips.clear(); m.tracks.clear(); m.all = Rack {}
-    let early = std.num.min<u64>(frame, 24 * BLOCK)
-    m.at = frame - early
+    let to = frame.to_i64()
+    // It begins a little before the video does, for what a limiter holds back.
+    m.at = to - std.num.min<u64>(frame + 2 * BLOCK, 24 * BLOCK).to_i64()
     let spare: Vec<f32> = Vec.filled<f32>(BLOCK * 2, 0.0)
-    while m.at < frame { m.block(p, l, mut spare) }
-    m.at = frame
+    while m.at < to { m.block(p, l, mut spare) }
+    m.at = to
+    m.top = 0.0; m.taps.clear()
+}
+
+/// How many seconds late something comes out of these effects. A limiter looks ahead, so it holds everything back.
+priv fn late(effects: [Effect]) -> f64 { let n = 0.0f64; for e in effects { if e.on && e.kind == "limiter" { n += 240.0 / RATE } }; n }
+
+/// Does anything on this track go quiet for others?
+priv fn ducks(p: Project, t: Track) -> bool {
+    for e in t.effects { if e.on && e.kind == "duck" { return true } }
+    for c in p.clips { if c.track == t.id { for e in c.effects { if e.on && e.kind == "duck" { return true } } } }
+    false
 }
 
 /// Mixes the next block into `out`, which has room for `BLOCK` frames, left and right in turn.
@@ -248,21 +271,26 @@ pub fn Mixer.block(mut m: Mixer, p: Project, l: Library, mut out: Vec<f32>) {
     }
     for i in 0..BLOCK * 2 { out[i] = 0.0; m.front[i] = 0.0 }
     let t0 = m.at.to_f64() / RATE
-    let t1 = (m.at + BLOCK).to_f64() / RATE
-    for t in p.tracks {
+    let all_late = late(p.effects)
+    // First whatever stays as it is. Then the tracks that go quiet for those.
+    for turn in 0..2 { for t in p.tracks {
+        if ducks(p, t) != (turn == 1) { continue }
+        let track_late = all_late + late(t.effects)
         for i in 0..BLOCK * 2 { m.track[i] = 0.0 }
         let any = false
         for c in p.clips {
-            if c.track != t.id || c.muted || c.start >= t1 { continue }
+            if c.track != t.id || c.muted { continue }
+            let from = t0 + track_late + late(c.effects)
+            if c.start >= from + BLOCK.to_f64() / RATE { continue }
             let rings = c.start + c.length + (if setting(c.effects, "reverb", "amount").is_some() || setting(c.effects, "delay", "amount").is_some() { TAIL } else { 0.0 })
             if rings <= t0 { continue }
             let .Some(f) = l.get(c.src) else { continue }
             if l.files[f].samples.len() == 0 { continue }
-            m.read(c, l.files[f], t0)
+            m.read(c, l.files[f], from)
             any = true
             let rack = m.clips.remove(c.id) ?? Rack {}
             rack.fit(c.effects)
-            rack.run(c.effects, mut m.clip, m.none, BLOCK)
+            rack.run(c.effects, mut m.clip, m.front, BLOCK)
             m.clips.insert(c.id.clone(), move rack)
             for i in 0..BLOCK * 2 { m.track[i] = m.track[i] + m.clip[i] }
         }
@@ -275,15 +303,18 @@ pub fn Mixer.block(mut m: Mixer, p: Project, l: Library, mut out: Vec<f32>) {
         for i in 0..BLOCK * 2 {
             let x = m.track[i] * g
             out[i] = out[i] + x
-            m.front[i] = m.front[i] + x
+            if turn == 0 { m.front[i] = m.front[i] + x }
+            m.track[i] = x
             if x.abs() > peak { peak = x.abs() }
         }
         m.levels.insert(t.id.clone(), std.num.max<f32>(peak, (m.levels.lookup(t.id) ?? 0.0) * 0.86))
-    }
+        if m.tap { let all = m.taps.remove(t.id) ?? []; for x in m.track { all.push(x) }; m.taps.insert(t.id.clone(), move all) }
+    } }
     m.all.fit(p.effects)
     m.all.run(p.effects, mut out, m.none, BLOCK)
+    for i in 0..BLOCK * 2 { if out[i].abs() > m.top { m.top = out[i].abs() } }
     for i in 0..BLOCK * 2 { out[i] = std.num.clamp<f32>(if std.f32.is_finite(out[i]) { out[i] } else { 0.0 }, -1.0, 1.0) }
-    m.at += BLOCK
+    m.at += BLOCK.to_i64()
 }
 
 /// Puts a clip's own sound into `m.clip`, with its volume and its fades.

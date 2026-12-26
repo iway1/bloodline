@@ -421,6 +421,62 @@ def slow_film(e):
     r, g, b = middle(); assert b > 60 and b > 2 * r, f"opened again: {(r, g, b)}"
 
 
+def test_centered(e):
+    """Words in the middle are in the middle, and `p.wide` knows how wide they are."""
+    for words, weight in (("Harbour Swim", "Bold"), ("Café Ünique", "Regular"), ("illicit", "Medium"), ("MONO wide", "Mono")):
+        e.write("clips/title.blood", f"""namespace title
+pub fn draw(mut p: bl.Pen) {{
+    p.text("{words}", x: 320.0, y: 100.0, size: 60.0, align: .Center, weight: .{weight}, color: bl.rgb(0xff0000))
+    p.text("{words}", x: 640.0, y: 180.0, size: 60.0, align: .Right, weight: .{weight}, color: bl.rgb(0xff0000))
+    p.box(x: 0.0, y: 260.0, w: p.wide("{words}", size: 60.0, weight: .{weight}), h: 40.0, color: bl.rgb(0xff0000))
+}}
+"""); path = e.still(1)
+        def span(y, h):
+            raw = subprocess.run(["ffmpeg", "-v", "error", "-i", path, "-vf", f"format=rgb24,crop=640:{h}:0:{y}", "-f", "rawvideo", "-pix_fmt", "rgb24", "-"], capture_output=True).stdout
+            on = [x for x in range(640) if any(raw[(k * 640 + x) * 3] > 120 for k in range(h))]; return on[0], on[-1]
+        a, b = span(60, 80); is_near(f"the middle of {words}", (a + b) / 2, 320, 4); is_near(f"the width of {words}", span(260, 40)[1], b - a, 9)
+        is_near(f"the right end of {words}", span(140, 80)[1], 636, 5)
+
+def test_newcomer(e):
+    """What somebody ran into who had only read the skill."""
+    e.sound("media/tone.wav", 3)
+    assert "no option --form" in e.refuse("add", "media/tone.wav", "--form", 1); assert "Values of a clip" in e.do("export", "--help"); assert not [f for f in os.listdir(e.dir) if f.endswith(".mp4")], "asking for help exports"
+    e.do("add", "media/tone.wav", "--from", 1, "--at", 4); c = e.clip("tone"); is_near("from", c["from"], 1); is_near("what's left of it", c["length"], 2); assert "from=1" in e.do("state")
+    e.refuse("add", "media/tone.wav", "--from", 3)
+    # A picture asked for right after saving shows what was saved.
+    e.write("clips/title.blood", SCRIPT.replace("0xff0000", "0x00ff00")); assert alike(pixel(e.still(1), 300, 200), (0, 255, 0)), "a still shows the script as it was before"
+    assert "the video goes from 0 to 6" in e.refuse("still", "x.png", "--at", 9)
+    said = e.do("still", "sheet.png", "--at", "0,1,5"); assert "0 1 5" in said, said; v = probe(e.dir + "/sheet.png")["streams"][0]; assert v["width"] == 1920, v
+    assert alike(pixel(e.dir + "/sheet.png", 1400, 200), (0, 255, 0)) and alike(pixel(e.dir + "/sheet.png", 400, 900), (0, 0, 0)), "the wrong frames are on the sheet"
+    # A script that's off the timeline doesn't matter any more, whatever happens to it.
+    e.do("new", "probe", "--at", 6); e.write("clips/probe.blood", "namespace probe\npub fn"); assert "probe" in e.refuse("check")
+    e.do("remove", "probe"); assert "All is well: 1 script" in e.do("check"); os.remove(e.dir + "/clips/probe.blood"); time.sleep(0.1); assert "probe" not in e.do("check") + e.do("still", "x.png")
+    # A script that crashes later on stops an export too, before there's half a movie.
+    e.write("clips/title.blood", SCRIPT.replace("    let color", "    let v: Vec<f32> = [1.0]; let bad = v[if p.t > 3.0 { 7 } else { 0 }]\n    let color")); assert "title" in e.refuse("export", "out.mp4"); assert not os.path.exists(e.dir + "/out.mp4")
+
+def test_levels(e):
+    """Ducking works wherever the voice is, a limiter keeps the time, and the numbers say how loud it is."""
+    def level(who): return float(next(l for l in e.do("levels").split("\n") if l.startswith(who + ":")).split("loudest moment ")[1].split(" dB")[0])
+    e.sound("media/music.wav", 4, 440, 0.5); e.sound("media/voice.wav", 4, 900, 0.5); e.do("remove", "title")
+    e.do("add", "media/music.wav", "--id", "music", "--at", 0); e.do("add", "media/voice.wav", "--id", "voice", "--at", 0)
+    music, voice = e.clip("music")["track"], e.clip("voice")["track"]; quiet = 20 * math.log10(0.5); is_near("the music", level(music), quiet, 0.3)
+    def later():
+        """How loud the music is once the voice has been there for a while."""
+        e.do("trim", "music", "--start", 1); x = level(music); e.do("undo"); return x
+    for who in ("music", music):
+        for place in (1, 2):
+            e.do("track", "move", voice, place); e.do("fx", who, "add", "duck", "down=20"); e.do("set", "voice", "fade_in=0")
+            assert later() < quiet - 10, f"{who} doesn't go quiet, voice in place {place}: {later()}"; e.do("fx", who, "remove", "duck")
+    is_near("the voice", level(voice), quiet, 0.3); assert "crackles" not in e.do("levels"); e.do("set", music, "volume=6"); assert "limiter" in e.do("levels")
+
+    def click():
+        e.do("export", "out.mp4"); raw = subprocess.run(["ffmpeg", "-v", "error", "-i", e.dir + "/out.mp4", "-ac", "1", "-ar", "48000", "-f", "s16le", "-"], capture_output=True).stdout
+        v = struct.unpack(f"<{len(raw) // 2}h", raw); top = max(map(abs, v)); return next(i for i, x in enumerate(v) if abs(x) > top * 0.6)
+    e.do("remove", "voice"); e.do("set", music, "volume=0"); e.do("move", "music", "--at", 1); plain = click()
+    for who in ("music", music, "video"): e.do("fx", who, "add", "limiter")
+    assert abs(click() - plain) < 60, f"limiters make it late: {click()}, not {plain}"
+
+
 def run(name, test):
     began = time.time(); e = None
     try:

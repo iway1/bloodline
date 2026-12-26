@@ -23,6 +23,31 @@ pub fn words_of(args: [str]) -> Words {
 pub fn Words.at(w: Words, i: u64) -> str { if i < w.all.len() { w.all[i].clone() } else { "" } }
 pub fn Words.option(w: Words, name: str) -> str { w.named.lookup(name) ?? "" }
 
+/// An option that a command doesn't know would be ignored, and nobody would notice.
+pub fn Words.check_options(w: Words) fails { Oops } {
+    let verb = w.at(0)
+    let own: str = match verb {
+        "add" | "new" | "script" => "at track length from id film"
+        "move" | "copy" | "duplicate" => "at track"
+        "trim" => "start end length"
+        "split" => "at"
+        "remove" | "delete" => "close"
+        "track" => "id"
+        "state" => "json"
+        "still" => "at width"
+        "export" => "progress"
+        "create" | "fx" | "effect" | "set" | "undo" | "redo" | "select" | "seek" | "play" | "pause" | "effects" | "check" | "shot" | "close" | "allow" | "levels" | "save" | "where" | "poke" => ""
+        _ => "hidden quiet"
+    }
+    for name in w.named.keys_view() {
+        if name == "project" { continue }
+        let known = false
+        for x in own.split(" ") { if x == name { known = true } }
+        if known { continue }
+        fail oops("$verb has no option --$name.${if own.len() > 0 { " It has --${own.replace(" ", ", --")}." } else { "" }} See: bloodline help")
+    }
+}
+
 priv fn Words.need(w: Words, i: u64, what: str) -> str fails { Oops } {
     if i >= w.all.len() { fail oops("This needs $what. See: bloodline help") }
     w.all[i].clone()
@@ -45,7 +70,9 @@ pub fn Ui.command(mut u: Ui, w: Words) -> str needs { Mac, std.sys.Fs } fails { 
         if !(k is .Script | .Film | .Picture) && !u.e.longs.contains(src) { let long = (Mac.media("${u.dir}/$src") & 0xffffffffffi64).to_f64() / 1000.0; if long > 0.0 { u.e.longs.insert(src.clone(), long) } }
         let start = if at.len() > 0 { read_time(at, u.at, fps)? } else { u.at }
         let length = if w.option("length").len() > 0 { read_time(w.option("length"), 0.0, fps)? } else { 0.0 }
-        let id = u.e.add(src, track, start, length, w.option("id"), u.now)?
+        // For a new script, `from` is the clip whose code it begins with.
+        let from = if verb == "add" && w.option("from").len() > 0 { read_time(w.option("from"), 0.0, fps)? } else { 0.0 }
+        let id = u.e.add(src, track, start, length, from, w.option("id"), u.now)?
         u.pick = id.clone()
         return u.where_is(id)
     }
@@ -93,6 +120,7 @@ pub fn Ui.command(mut u: Ui, w: Words) -> str needs { Mac, std.sys.Fs } fails { 
             } catch { Oops { said } => { if u.e.p != was { let _ = u.e.back(); u.e.redo.clear() }; fail oops(said) } }
         }
         if u.e.p.clip(who).is_some() { return u.where_is(who) }
+        if u.e.p.track(who) is .Some(i) { return "$who has now:${track_details(u.e.p.tracks[i])}." }
         return "Done."
     }
     if verb == "fx" || verb == "effect" { return u.effect_command(w)? }
@@ -148,8 +176,21 @@ pub fn Ui.names_a_control(u: Ui, w: Words) -> bool {
 priv fn Ui.where_is(u: Ui, id: str) -> str {
     let .Some(i) = u.e.p.clip(id) else { return "Done." }
     let c = u.e.p.clips[i]
-    "$id is on ${c.track} from ${short(c.start)} to ${short(c.start + c.length)} (${c.src})."
+    "$id is on ${c.track} from ${short(c.start)} to ${short(c.start + c.length)} (${c.src})${details(c)}."
 }
+
+/// What isn't as usual about a clip: `  from=1 opacity=0.5 "Title=Hello"  +compressor`.
+priv fn details(c: Clip) -> str {
+    let o: str = ""
+    for (name, now, usual) in [("from", c.from, 0.0f64), ("speed", c.speed, 1.0f64), ("x", c.x, 0.0f64), ("y", c.y, 0.0f64), ("scale", c.scale, 1.0f64), ("turn", c.turn, 0.0f64), ("opacity", c.opacity, 1.0f64), ("fade_in", c.fade_in, 0.0f64), ("fade_out", c.fade_out, 0.0f64), ("volume", c.volume, 0.0f64)] {
+        if now != usual { o.push(" $name=${short(now)}") }
+    }
+    if c.muted { o.push(" muted") }
+    for k in c.controls.keys_view() { o.push(" \"$k=${c.controls.lookup(k) ?? ""}\"") }
+    "${if o.len() > 0 { " " } else { "" }}$o${effect_names(c.effects.view_of())}"
+}
+priv fn track_details(t: Track) -> str { "${if t.volume != 0.0 { "  volume=${short(t.volume)}" } else { "" }}${if t.muted { "  muted" } else { "" }}${if t.hidden { "  hidden" } else { "" }}${effect_names(t.effects.view_of())}" }
+priv fn effect_names(all: [Effect]) -> str { let o: str = ""; for e in all { o.push("${if o.len() == 0 { "  " } else { " " }}+${e.kind}${if e.on { "" } else { "(off)" }}") }; o }
 
 priv fn Ui.effect_command(mut u: Ui, w: Words) -> str fails { Oops } {
     let who = w.need(1, "a clip, a track or video")?
@@ -330,7 +371,7 @@ pub fn Ui.state(u: Ui, json: bool) -> str {
     if u.open { o.push("The editor is open${if u.playing { " and playing" } else { "" }}. Playhead at ${short(u.at)}${if u.pick.len() > 0 { ", selected: ${u.pick}" } else { "" }}.\n") }
     else { o.push("The editor isn't open.\n") }
     for t in p.tracks {
-        o.push("\n${t.id}${if t.hidden { " (hidden)" } else { "" }}${if t.muted { " (muted)" } else { "" }}${if t.volume != 0.0 { " ${short(t.volume)} dB" } else { "" }}\n")
+        o.push("\n${t.id}${track_details(t)}\n")
         let list: Vec<u64> = []
         for i in 0..p.clips.len() { if p.clips[i].track == t.id { list.push(i) } }
         list.sort_by { (a: u64, b: u64) -> std.Ordering => p.clips[a].start.to_bits().cmp(p.clips[b].start.to_bits()) }
@@ -338,12 +379,13 @@ pub fn Ui.state(u: Ui, json: bool) -> str {
         for i in list {
             let c = p.clips[i]
             o.push("  ${c.id}  ${short(c.start)} to ${short(c.start + c.length)}  ${c.src}")
-            for e in c.effects { o.push("  +${e.kind}${if e.on { "" } else { " (off)" }}") }
+            o.push(details(c))
             for s in u.scripts { if s.src == c.src { if s.state is .Wrong { o.push("  MISTAKE: ${s.said}") } else if s.note.len() > 0 { o.push("  rendering: ${s.note}") } else if s.state is .Waiting | .Building { o.push("  compiling") } } }
             for f in u.files { if f.src == c.src && f.bad.len() > 0 { o.push("  MISTAKE: ${f.bad}") } }
             o.push("\n")
         }
     }
+    if p.effects.len() > 0 { o.push("\nWhole video${effect_names(p.effects.view_of())}\n") }
     if p.tracks.len() > 1 { o.push("\nThe first track is in front.\n") }
     o.trim().clone()
 }
@@ -391,13 +433,15 @@ These work with the editor open or closed. They find the project in this folder 
 
   state [--json]                tracks, clips, playhead, mistakes
   check                         wait until every script is compiled, then say what's wrong. Ends with 1 if anything is.
-  still [file.png] [--at 2.5]   a picture of the video at that time
-  export [file.mp4]             the finished movie, with sound
+  still [file.png] [--at 2.5]   a picture of the video at that time. --at 0.5,2,3.5 puts several into one, and --width 960 makes it smaller.
+  levels                        how loud each track and the whole video are, for whoever can't hear them
+  export [file.mp4]             the finished movie, with sound. It refuses if anything is wrong.
 
-  new <name>                    write clips/<name>.blood and put it on the timeline
+  new <name>                    write clips/<name>.blood and put it on the timeline. --from <clip> begins with that clip's code.
   new <name> --film             the same for 3D: films/<name>.blood, which renders in the background (bloodline help film)
   add <file>                    put a script, video, picture or sound on the timeline
-      --at 3.5 --track T1 --length 2 --id name    (all optional; track front or back makes a new one)
+      --at 3.5 --track T1 --length 2 --from 1 --id name    (all optional; --from leaves out the beginning of the file; track front or back
+      makes a new one)
   move <clip> --at 4            or --at +0.5, or --track T2, or both
   trim <clip> --start 1 --end 3 (times on the timeline), or --length 2
   split <clip> --at 2.5
@@ -406,13 +450,13 @@ These work with the editor open or closed. They find the project in this folder 
   set <clip> opacity=0.5 x=200 "Title=Hello"     values and script controls; also set T1 volume=-6, set video fps=60
   fx <clip|track|video> add compressor threshold=-24     and: set, on, off, remove, list
   effects                       every effect, with its knobs
-  track add [front|back], track remove T2, track move T2 1
+  track add [front|back], track remove T2, track move T2 1     (1 is in front of all others)
 
   seek 2.5, play [2.5], pause, select <clip>, undo [n], redo [n]     (with the editor open)
   shot [file.png]               a picture of the editor's window
 
-Values of a clip: start length from speed x y scale turn opacity fade_in fade_out volume muted id src track.
-x and y are pixels from the middle, opacity goes from 0 to 1, volume is in dB. Times are in seconds, or 0:02.15 (minutes, seconds, frames).
+Values of a clip: start length from (where in the file it begins) speed x y scale turn opacity fade_in fade_out volume muted id src track.
+At scale 1 footage is as large as it fits into the video. x and y are pixels from the middle, opacity goes from 0 to 1, volume is in dB. Times are in seconds, or 0:02.15 (minutes, seconds, frames).
 More: bloodline help script (what a script can draw with), bloodline help film (3D), bloodline help file (project.json)."#
 
 priv const HELP_FILM: str = r##"A film is a block with all of Bloodshot in it, for what a script can't draw: path-traced 3D, glass, metal, soft light, puppets, simulations.
@@ -464,9 +508,15 @@ Draw
   p.image("media/logo.png", x:, y:, w:, h:, opacity:)      p.video("media/cat.mp4", at, x:, y:, w:, h:, opacity:)
   p.group(bl.Group { x: 0.0, y: 0.0, scale: 1.0, turn: 0.0, opacity: 1.0, blur: 0.0 }) { mut p => ... }   moves, turns and fades all of it as one. Groups can be in groups
 
+  p.wide(words, size:, weight:, spacing:)      how wide these words will be, for a line under them or a box behind them
+
+An edge is so many pixels wide. A shadow goes from 0 to 1, how dark it is; under a see-through box it shows through.
+Colors mix like light does: something dark at 0.6 lets a bright background through more than you may expect. Look at a still.
+Shapes that should touch have to overlap by a pixel, or a thin line shows between them.
+
 At most 4096 shapes in a frame, 64 images, and about 60 groups that turn, fade, blur or have text in them.
 
-Color      bl.rgb(0xff4d2e)   bl.hsl(hue, much, light)   bl.WHITE   bl.BLACK   color.fade(0.5)   color.mix(other, 0.5)
+Color      bl.rgb(0xff4d2e)   bl.hsl(hue, much, light)   bl.WHITE   bl.BLACK   color.fade(0.5)   color.mix(other, 0.5)      The type is bl.Color.
 Movement   p.ramp(from, lasts): 0 before, 1 after.   p.leave(lasts): 1, and down to 0 at the block's end.
            bl.ease(u) both ends soft   bl.out(u) arrives   bl.into(u) leaves   bl.back(u) overshoots   bl.mix(a, b, u)
            bl.sin(x)   bl.cos(x)   bl.random(n) from 0 to 1, always the same for the whole number n   bl.wander(x, n) wanders smoothly from 0 to 1

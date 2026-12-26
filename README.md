@@ -69,7 +69,7 @@ Scripts can't read files, use the network or start programs: the compiler refuse
 
 ## Limits
 
-- Playback is meant for up to 4K at 60 frames a second. With many layers, or while a 3D film renders, some frames are skipped. The export has all of them.
+- 1080p plays at 60 frames a second without missing any. With many layers, in 4K, or while a 3D film renders, playback may skip some. The export has all of them.
 - A frame can have 4096 shapes and 64 pictures.
 - It pins one version of Bloodshot, which is young and changes a lot.
 

@@ -84,13 +84,15 @@ priv fn Ui.outside(mut u: Ui) {
 @derive(Copy, Eq)
 priv struct Seen { rev: u64 = 0, zoom: f64 = 0.0, left: f64 = 0.0, down: f32 = 0.0, tall: f32 = 0.0, w: f32 = 0.0, films: u64 = 0 }
 
-/// An agent that waits for scripts to be compiled.
-priv struct Waiting { who: u32, since: u64 }
+/// An agent that waits for scripts to be compiled: to hear whether all is well, or for a picture.
+priv struct Waiting { who: u32, still: Option<Words> }
 
 pub fn edit(home: Home, quiet: bool, hidden: bool) needs { std.sys.Fs, std.sys.Clock, std.sys.Env, std.sys.Stdio, Mac, ui.WindowHost, ui.MacUnsafeHost, bloodshot.Host } fails { Oops, bloodshot.Error } {
     let u = load(home, std.sys.Clock.now())?
     std.sys.Fs.make_dir_all(home.work) catch { _ => fail oops("Can't write to ${home.work}.") }
-    if Mac.listen(home.door) != 1i32 { fail oops("${home.name} is open already.") }
+    // One that was just closed needs a moment.
+    let tries = 0u32
+    while Mac.listen(home.door) != 1i32 { tries += 1u32; if tries < 100u32 { Mac.nap(10u32); continue }; fail oops("${home.name} is open already.") }
     u.open = true
     let d = Desk.open(home.dir, u.e.p, home.work, "${home.work}/films", home.root)?
     defer d.close()
@@ -133,10 +135,10 @@ pub fn edit(home: Home, quiet: bool, hidden: bool) needs { std.sys.Fs, std.sys.C
             let w = words_of(text.split("\u{1f}"))
             news = true
             let verb = w.at(0)
-            if verb == "check" { waiting.push(Waiting { who, since: u.now }); continue }
+            if verb == "check" { waiting.push(Waiting { who, still: .None }); continue }
+            if verb == "still" { waiting.push(Waiting { who, still: .Some(move w) }); continue }
             let answer: str = try {
                 if verb == "state" { "0${u.state(w.option("json").len() > 0)}" }
-                else if verb == "still" { "0${still(mut d, u, w, home)?}" }
                 else if verb == "shot" {
                     let to = if w.all.len() > 1 { w.at(1) } else { "${home.work}/shot.png" }
                     if !sh.screenshot(to) { fail oops("The window can't be written to $to.") }
@@ -151,7 +153,7 @@ pub fn edit(home: Home, quiet: bool, hidden: bool) needs { std.sys.Fs, std.sys.C
                     u.outside()
                     "0$said"
                 }
-            } catch { Oops { said } => "1$said", bloodshot.Error { detail, .. } => "1$detail" }
+            } catch { Oops { said } => "1$said" }
             Mac.reply(who, answer)
         }
 
@@ -166,6 +168,7 @@ pub fn edit(home: Home, quiet: bool, hidden: bool) needs { std.sys.Fs, std.sys.C
             last_change = u.now
             news = true
             d.meet(mut u.e)
+            u.scripts = d.states(u.e.p)
             if u.at > u.e.p.long() { u.at = std.num.max<f64>(u.e.p.long(), 0.0) }
             if u.pick.len() > 0 && !u.e.p.clip(u.pick).is_some() && !u.e.p.track(u.pick).is_some() { u.pick = "" }
         }
@@ -177,7 +180,7 @@ pub fn edit(home: Home, quiet: bool, hidden: bool) needs { std.sys.Fs, std.sys.C
         // Scripts that have a new version.
         if d.turn() != turn {
             turn = d.turn()
-            let states = d.states()
+            let states = d.states(u.e.p)
             news = true
             drawn = -1i64
             for i in 0..states.len() {
@@ -198,13 +201,25 @@ pub fn edit(home: Home, quiet: bool, hidden: bool) needs { std.sys.Fs, std.sys.C
         for f in d.lib.files { if f.bad.len() > 0 { bad.push(FileNote { src: f.src.clone(), bad: f.bad.clone() }) } }
         if bad.len() != u.files.len() { news = true }
         u.files = move bad
-        if waiting.len() > 0 && d.settled() && !d.stale() && !d.lib.busy() {
-            d.prove(u.e.p)
+        if waiting.len() > 0 {
+            // A picture needs the scripts as they were saved. A film may take minutes, so that shows what it has.
+            let drawn_ok = d.s.settled() && !d.stale()
+            let all_ok = drawn_ok && d.settled() && !d.lib.busy()
+            if all_ok { d.prove(u.e.p) }
             // If that found something, the window says so first.
-            if d.turn() == turn {
-                let (good, said) = u.mistakes()
-                for x in waiting { Mac.reply(x.who, if u.broken.len() > 0 { "1project.json: ${u.broken}" } else if good { "0$said" } else { "1$said" }) }
-                waiting.clear()
+            if drawn_ok && d.turn() == turn {
+                let rest: Vec<Waiting> = []
+                for x in move std.mem.take(mut waiting) {
+                    if x.still is .Some(w) {
+                        let answer: str = try { "0${still(mut d, u, w, home)?}" } catch { Oops { said } => "1$said", bloodshot.Error { detail, .. } => "1$detail" }
+                        Mac.reply(x.who, answer)
+                        drawn = -1i64
+                    } else if all_ok {
+                        let (good, said) = u.mistakes()
+                        Mac.reply(x.who, if u.broken.len() > 0 { "1project.json: ${u.broken}" } else if good { "0$said" } else { "1$said" })
+                    } else { rest.push(move x) }
+                }
+                waiting = move rest
             }
         }
 
@@ -238,8 +253,9 @@ pub fn edit(home: Home, quiet: bool, hidden: bool) needs { std.sys.Fs, std.sys.C
                 let said = (std.text.from_utf8_slice(ask[0..(std.num.max<i64>(r, 0i64) & 0xffffffffi64).to_u64()]) ?? "").trim().clone()
                 u.exporting = .None
                 news = true
-                u.tell(said, r >> 32 != 0i64)
-                if r >> 32 == 0i64 && !hidden { Mac.reveal(said.replace("Exported to ", "").replace(".mp4.", ".mp4"), 1u32) }
+                let first: str = said.lines().get(0) ?? said
+                u.tell(first, r >> 32 != 0i64)
+                if r >> 32 == 0i64 && !hidden { Mac.reveal(first.replace("Exported to ", "").replace(".mp4.", ".mp4"), 1u32) }
             }
         }
         if !hidden {
@@ -344,19 +360,41 @@ priv fn named_at(t: f64, track: str) -> Map<str, str> {
     m
 }
 
-/// Writes one frame as a picture and answers where it is.
+/// Writes a frame as a picture, or several side by side, and answers where it is.
 pub fn still(mut d: Desk, u: Ui, w: Words, home: Home) -> str needs { std.sys.Fs, Mac, ui.WindowHost, bloodshot.Host } fails { Oops, bloodshot.Error } {
-    let t = if w.option("at").len() > 0 { read_time(w.option("at"), u.at, u.e.p.fps)? } else { u.at }
+    let p = u.e.p
+    let long = p.long()
+    let times: Vec<f64> = []
+    if w.option("at").len() == 0 { times.push(u.at) }
+    else { for x in w.option("at").split(",") {
+        let t = read_time(x.trim(), u.at, p.fps)?
+        if t > long + 0.0005 || t < 0.0 { fail oops("There's nothing at ${short(t)}: the video goes from 0 to ${short(long)}.") }
+        // The end of the video is its last frame.
+        times.push(std.num.max<f64>(std.num.min<f64>(p.frame_at(t), long - 1.0 / p.fps.to_f64()), 0.0))
+    } }
     let to = if w.all.len() > 1 { w.at(1) } else { "${home.work}/still.png" }
     if !to.ends_with(".png") { fail oops("A still is a .png, not $to.") }
     let path = if to.starts_with("/") { to.clone() } else { "${u.dir}/$to" }
-    d.draw(u.e.p, u.e.p.frame_at(t))?
-    let rgb: Vec<u8> = Vec.filled<u8>(d.px.len() / 4 * 3, 0u8)
-    for i in 0..d.px.len() / 4 { rgb[i * 3] = d.px[i * 4 + 2]; rgb[i * 3 + 1] = d.px[i * 4 + 1]; rgb[i * 3 + 2] = d.px[i * 4] }
-    std.sys.Fs.write_atomic(path, bloodshot.measure.encode_png_rgb(u.e.p.width, u.e.p.height, rgb)) catch { std.sys.IoError { .. } => fail oops("Can't write $path.") }
-    // Whoever looks at the picture should know if it isn't what the code says.
+    // One frame keeps its size. Several share a picture that isn't too large to look at.
+    let across: u64 = 1
+    while across * across < times.len() { across += 1 }
+    let down = (times.len() + across - 1) / across
+    let wide = if times.len() == 1 { p.width.to_u64() } else { 1920 }
+    if w.option("width").len() > 0 { wide = std.num.parse_u64(w.option("width")) catch { _ => fail oops("The width is a number of pixels, not ${w.option("width")}.") } }
+    let gap: u64 = if times.len() == 1 { 0 } else { 8 }
+    wide = std.num.clamp<u64>(wide, 64, 8192)
+    let tw = (wide - gap * (across - 1)) / across
+    let th = std.num.max<u64>(tw * p.height.to_u64() / p.width.to_u64(), 1)
+    if Mac.sheet(wide.to_u32(), (th * down + gap * (down - 1)).to_u32()) != 1i32 { fail oops("There's no room for that picture.") }
+    for i in 0..times.len() {
+        d.draw(p, times[i])?
+        Mac.sheet_add(d.px, p.width, p.height, ((tw + gap) * (i % across)).to_u32(), ((th + gap) * (i / across)).to_u32(), tw.to_u32(), th.to_u32())
+    }
+    if Mac.sheet_write(path) != 1i32 { fail oops("Can't write $path.") }
     let o = path.clone()
-    for s in d.states() { if s.state is .Wrong { o.push("\nMISTAKE in ${s.src}: ${s.said}${if s.runs { " The picture shows the version before." } else { "" }}") } }
+    if times.len() > 1 { o.push(": from left to right and then down, the video at"); for t in times { o.push(" ${short(t)}") } }
+    // Whoever looks at the picture should know if it isn't what the code says.
+    for s in d.states(p) { if s.state is .Wrong { o.push("\nMISTAKE in ${s.src}: ${s.said}${if s.said.ends_with(".") { "" } else { "." }}${if s.runs { " The picture shows the version before." } else { "" }}") } }
     o
 }
 
@@ -403,6 +441,8 @@ pub fn export(home: Home, w: Words) -> str needs { std.sys.Fs, std.sys.Clock, st
     defer d.close()
     d.meet(mut u.e)
     settle(mut d, mut u, true)
+    d.prove(u.e.p)
+    u.scripts = d.states(u.e.p)
     let (good, said) = u.mistakes()
     if !good { fail oops(said) }
     let fps = u.e.p.fps.to_f64()
@@ -417,6 +457,7 @@ pub fn export(home: Home, w: Words) -> str needs { std.sys.Fs, std.sys.Clock, st
     while samples.len() < total * 2 { m.block(u.e.p, d.lib, mut block); for x in block { samples.push(x) } }
     while samples.len() > total * 2 { let _ = samples.pop() catch { _ => 0.0f32 } }
     let wav = "${home.work}/side/sound.wav"
+    let heard = "${loudness(samples.view_of(), m.top)}${if m.top > 1.0 { ", which is too loud and crackles" } else { "" }}"
     bloodshot.write_wav_i16(wav, audio.Buffer { sample_rate: 48000u32, samples: move samples })?
 
     let enc = bloodshot.Encoder.open(path, d.scene.spec, [bloodshot.AudioClip.single(wav)], bloodshot.RenderOptions { check_lufs: false, video_dur_ns: (frames.to_f64() / fps * 1000000000.0).to_u64() })?
@@ -428,8 +469,42 @@ pub fn export(home: Home, w: Words) -> str needs { std.sys.Fs, std.sys.Clock, st
     }
     enc.close()?
     if bad.len() > 0 { fail oops("The export stopped: $bad") }
-    for s in d.states() { if s.state is .Wrong { fail oops("${s.src}: ${s.said} The movie is there, but without that part: $path") } }
-    "Exported to $path."
+    for s in d.states(u.e.p) { if s.state is .Wrong { fail oops("${s.src}: ${s.said} The movie is there, but without that part: $path") } }
+    "Exported to $path.\nIts sound: $heard."
+}
+
+/// `-16.2 LUFS, loudest moment -1 dB`. Whoever can't hear it can read it.
+priv fn loudness(samples: [f32], top: f32) -> str {
+    if top < 0.00002 { return "silent" }
+    let peak = 20.0 * std.f64.log10(top.to_f64())
+    let o: str = "${one(audio.measure_lufs(samples, 48000u32).integrated_lufs.to_f64())} LUFS, loudest moment ${one(peak)} dB"
+    o
+}
+priv fn one(x: f64) -> str { short(std.f64.round(x * 10.0) / 10.0) }
+
+/// How loud each track and the whole video are.
+pub fn levels(home: Home) -> str needs { std.sys.Fs, std.sys.Clock, Mac, ui.WindowHost, bloodshot.Host } fails { Oops, bloodshot.Error } {
+    let u = load(home, std.sys.Clock.now())?
+    let lib = Library.open(home.dir)
+    defer lib.close()
+    for c in u.e.p.clips { if !is_script(c.src) && !(kind_of(c.src) is .Film) { let _ = lib.find(c.src) } }
+    while lib.busy() { let _ = lib.tick(); Mac.nap(1u32) }
+    let m = Mixer {}
+    m.seek(u.e.p, lib, 0)
+    m.tap = true
+    let block: Vec<f32> = Vec.filled<f32>(BLOCK * 2, 0.0)
+    let all: Vec<f32> = []
+    while all.len().to_f64() < u.e.p.long() * RATE * 2.0 { m.block(u.e.p, lib, mut block); for x in block { all.push(x) } }
+    let o: str = ""
+    for t in u.e.p.tracks {
+        let heard: Vec<f32> = m.taps.lookup(t.id) ?? []
+        let top: f32 = 0.0
+        for x in heard { if x.abs() > top { top = x.abs() } }
+        if top > 0.0 { o.push("${t.id}: ${loudness(heard.view_of(), top)}\n") }
+    }
+    o.push("Whole video: ${loudness(all.view_of(), m.top)}")
+    if m.top > 1.0 { o.push(", which is too loud and crackles\nTurn something down, or keep it below 0 dB with: bloodline fx video add limiter") }
+    o
 }
 
 /// Waits until every script and every sound is there. `whole`: every film as well, and not just a draft of it.
@@ -445,7 +520,7 @@ pub fn settle(mut d: Desk, mut u: Ui, whole: bool) needs { std.sys.Fs, std.sys.C
         if d.settled() && (!whole || d.f.done()) && !d.lib.busy() || std.sys.Clock.now() > until { break }
         Mac.nap(1u32)
     }
-    u.scripts = d.states()
+    u.scripts = d.states(u.e.p)
     u.files = []
     for f in d.lib.files { if f.bad.len() > 0 { u.files.push(FileNote { src: f.src.clone(), bad: f.bad.clone() }) } }
     if d.s.trouble.len() > 0 { u.files.push(FileNote { src: "", bad: d.s.trouble.clone() }) }

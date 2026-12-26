@@ -132,12 +132,12 @@ priv fn Edit.most(e: Edit, c: Clip) -> f64 {
     86000.0
 }
 
-pub fn Edit.add(mut e: Edit, src: str, track: str, at: f64, length: f64, id: str, now: u64) -> str fails { Oops } {
+pub fn Edit.add(mut e: Edit, src: str, track: str, at: f64, length: f64, from: f64, id: str, now: u64) -> str fails { Oops } {
     let p = e.p.clone()
     let name = if id.len() > 0 { id.clone() } else { p.free_id(stem(src)) }
     let start = p.frame_at(at)
-    let c = Clip { id: name.clone(), track: "", src: src.clone(), start }
-    let usual = if e.longs.lookup(src) is .Some(x) { x } else { 4.0 }
+    let c = Clip { id: name.clone(), track: "", src: src.clone(), start, from }
+    let usual = if e.longs.lookup(src) is .Some(x) { if from > x - SHORTEST { fail oops("$src is only ${short(x)} seconds long.") }; x - from } else { 4.0 }
     c.length = std.num.clamp<f64>(if length > 0.0 { length } else { usual }, SHORTEST, e.most(c))
     c.track = if track.len() > 0 { e.place(mut p, track)? } else { find_track(mut p, src, start, c.length) }
     need_room(p, c.track, start, c.length, "")?

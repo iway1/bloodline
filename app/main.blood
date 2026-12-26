@@ -20,7 +20,7 @@ priv fn create(path: str) -> str needs { Mac, std.sys.Fs } fails { Oops } {
     let dir = real_of(path) ?? path.clone()
     let u = Ui { dir: dir.clone(), name: file_name(dir), now: 1 }
     let src = u.write_script("title", "", false)?
-    let _ = u.e.add(src, "", 0.0, 4.0, "title", 1)?
+    let _ = u.e.add(src, "", 0.0, 4.0, 0.0, "title", 1)?
     u.save()?
     // So that agents who are asked to work in this folder know what it is.
     std.sys.write_text("$dir/AGENTS.md", FOR_AGENTS) catch { _ => () }
@@ -63,7 +63,9 @@ priv fn last_or_picked() -> str needs { Mac, std.sys.Fs, std.sys.Env } fails { O
 priv fn run(args: [str], here: str) -> (bool, str) needs { std.sys.Fs, std.sys.Clock, std.sys.Env, std.sys.Stdio, std.sys.Process, Mac, ui.WindowHost, ui.MacUnsafeHost, bloodshot.Host } fails { Oops, bloodshot.Error } {
     let w = words_of(args)
     let verb = w.at(0)
-    if verb == "help" || verb == "--help" || verb == "-h" { return (true, help(w.at(1))) }
+    if verb == "help" || verb == "-h" { return (true, help(w.at(1))) }
+    if w.named.contains("help") || w.at(1) == "-h" { return (true, help(w.option("help"))) }
+    w.check_options()?
     if verb == "effects" { let u = Ui {}; return (true, u.command(w)?) }
     if verb == "create" {
         let name = w.at(1)
@@ -84,6 +86,11 @@ priv fn run(args: [str], here: str) -> (bool, str) needs { std.sys.Fs, std.sys.C
     }
     let home = home_of(find_project(w.option("project"), here)?)
     if verb == "export" { return (true, export(home, w)?) }
+    if verb == "levels" {
+        let answer: Vec<u8> = Vec.filled<u8>(4096, 0u8)
+        let _ = Mac.send(home.door, "save", mut answer)
+        return (true, levels(home)?)
+    }
 
     // Files are named from where the command was called, not from where the editor was opened.
     let sent: Vec<str> = args.to_vec()
@@ -109,7 +116,7 @@ priv fn run(args: [str], here: str) -> (bool, str) needs { std.sys.Fs, std.sys.C
         if verb == "state" { return (true, u.state(w2.option("json").len() > 0)) }
         if verb == "still" { return (true, still(mut d, u, w2, home)?) }
         d.prove(u.e.p)
-        u.scripts = d.states()
+        u.scripts = d.states(u.e.p)
         return u.mistakes()
     }
     for x in ["seek", "play", "pause", "select", "shot", "close", "undo", "redo"] { if verb == x { fail oops("${home.name} isn't open in the editor. Open it with: bloodline open ${home.dir}") } }
@@ -132,7 +139,7 @@ pub fn main() -> u8 {
         let here = real_of(".") ?? std.sys.Env.var("PWD") ?? "/"
         try {
             let (good, said) = run(args, here)?
-            if said.len() > 0 { if good { std.sys.Stdio.write_out(std.bytes.of_str("$said\n")) catch { _ => () } } else { std.sys.Stdio.eprintln(said) } }
+            if said.len() > 0 { if good || words_of(args).at(0) == "check" { std.sys.Stdio.write_out(std.bytes.of_str("$said\n")) catch { _ => () } } else { std.sys.Stdio.eprintln(said) } }
             if good { 0u8 } else { 1u8 }
         } catch {
             Oops { said } => { std.sys.Stdio.eprintln(said); if in_app() { Mac.tell(said) }; 1u8 }

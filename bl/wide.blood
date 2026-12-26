@@ -1,0 +1,84 @@
+/// How wide words are. The widths of the letters are Bloodshot's (src/stage/text/metrics.blood, MIT License, Copyright (c)
+/// 2026 Anomaly): SF Pro in thousandths of the size, for small and for large text, from a space to `~`, and then `—·→…`.
+namespace bl
+
+priv const REGULAR_SMALL: [u16; 99] = [
+    287, 317, 483, 636, 636, 931, 717, 303, 388, 388, 478, 636, 303, 478, 303, 311, 636, 470, 609, 633, 649,
+    624, 643, 575, 645, 643, 303, 303, 636, 636, 636, 519, 924, 680, 663, 722, 732, 602, 578, 752, 748, 273,
+    544, 665, 574, 880, 748, 777, 641, 777, 659, 643, 640, 743, 680, 974, 685, 661, 667, 388, 311, 388, 636,
+    589, 506, 558, 620, 565, 620, 577, 368, 615, 594, 253, 252, 549, 259, 876, 589, 597, 616, 615, 387, 529,
+    369, 589, 548, 780, 530, 549, 545, 388, 265, 388, 636, 880, 303, 912, 811
+]
+priv const REGULAR_LARGE: [u16; 99] = [
+    219, 280, 417, 618, 618, 822, 683, 268, 336, 336, 414, 618, 229, 442, 229, 293, 620, 457, 580, 605, 618,
+    599, 631, 561, 613, 631, 229, 229, 618, 618, 618, 503, 888, 649, 618, 700, 692, 566, 542, 720, 713, 238,
+    509, 614, 538, 845, 713, 745, 591, 745, 613, 607, 595, 710, 645, 938, 648, 626, 630, 336, 293, 336, 618,
+    541, 514, 516, 567, 515, 567, 526, 317, 562, 553, 220, 219, 499, 218, 817, 541, 544, 563, 562, 322, 479,
+    315, 541, 497, 729, 482, 500, 481, 336, 229, 336, 618, 845, 229, 919, 605
+]
+priv const MEDIUM_SMALL: [u16; 99] = [
+    279, 333, 517, 651, 651, 972, 729, 321, 405, 405, 482, 651, 321, 482, 321, 321, 656, 487, 624, 648, 665,
+    641, 660, 588, 665, 660, 321, 321, 651, 651, 651, 535, 927, 701, 676, 731, 740, 611, 587, 757, 763, 292,
+    567, 683, 584, 892, 758, 783, 655, 783, 674, 657, 649, 752, 697, 989, 703, 680, 673, 405, 321, 405, 651,
+    605, 506, 571, 634, 576, 634, 588, 385, 628, 610, 268, 267, 570, 274, 899, 605, 607, 630, 629, 407, 545,
+    387, 605, 563, 807, 551, 569, 555, 405, 280, 405, 651, 892, 321, 925, 865
+]
+priv const MEDIUM_LARGE: [u16; 99] = [
+    216, 298, 436, 631, 634, 852, 695, 273, 358, 358, 432, 634, 238, 447, 238, 302, 638, 470, 593, 619, 634,
+    613, 644, 570, 631, 644, 238, 238, 634, 634, 634, 519, 893, 670, 631, 709, 700, 574, 549, 728, 724, 253,
+    532, 634, 545, 856, 718, 753, 606, 753, 628, 621, 602, 714, 662, 953, 667, 645, 636, 358, 302, 358, 634,
+    559, 514, 532, 583, 531, 583, 542, 336, 579, 569, 232, 232, 518, 232, 839, 559, 560, 579, 579, 342, 497,
+    335, 559, 513, 756, 504, 519, 495, 358, 239, 358, 634, 856, 238, 933, 638
+]
+priv const BOLD_SMALL: [u16; 99] = [
+    264, 362, 575, 677, 677, 1042, 750, 354, 435, 435, 490, 677, 354, 490, 354, 340, 690, 518, 649, 675,
+    693, 669, 689, 610, 700, 689, 354, 354, 677, 677, 677, 563, 933, 738, 699, 747, 753, 628, 603, 766, 789,
+    324, 607, 715, 601, 912, 774, 792, 679, 792, 700, 681, 666, 766, 727, 1015, 735, 714, 681, 435, 340,
+    435, 677, 633, 506, 595, 657, 593, 657, 607, 414, 651, 638, 293, 293, 607, 301, 938, 633, 625, 653, 653,
+    441, 572, 418, 633, 589, 853, 586, 603, 572, 435, 305, 435, 677, 912, 354, 949, 960
+]
+priv const BOLD_LARGE: [u16; 99] = [
+    211, 330, 469, 652, 661, 904, 715, 284, 396, 396, 463, 661, 254, 455, 254, 316, 669, 494, 617, 643, 661,
+    639, 666, 586, 663, 666, 254, 254, 661, 661, 661, 547, 901, 706, 653, 726, 714, 587, 562, 740, 743, 278,
+    572, 667, 557, 875, 728, 766, 631, 766, 654, 645, 615, 721, 692, 979, 699, 679, 645, 396, 316, 396, 661,
+    590, 514, 561, 610, 558, 609, 569, 369, 607, 598, 254, 254, 552, 256, 877, 590, 586, 607, 606, 377, 528,
+    369, 590, 542, 804, 541, 552, 519, 396, 255, 396, 661, 875, 254, 957, 694
+]
+/// The letters from À to ſ without what's above or below them. They're as wide as these.
+priv const PLAIN: str = "AAAAAAMCEEEEIIIIDNOOOOO+OUUUUYPbaaaaaamceeeeiiiionooooo+ouuuuypyAaAaAaCcCcCcCcDdDdEeEeEeEeEeGgGgGgGgHhHhIiIiIiIiIiMnJjKkkLlLlLlLnLlNnNnNnnNnOoOoOoMmRrRrRrSsSsSsSsTtTtTtUuUuUuUuUuUuWwYyYZzZzZzf"
+
+/// `weight` as a shape has it: 0 regular, 1 medium, 2 bold, 3 mono.
+pub fn wide_of(words: str, size: f32, weight: u32, spacing: f32) -> f32 {
+    // The font changes its shapes a little between 12 and 28.
+    let large = std.num.clamp<f32>((size - 12.0) / 16.0, 0.0, 1.0)
+    // From 28 to 80 the letters move closer together, all of them alike.
+    let closer = std.num.clamp<f32>((size - 28.0) / 52.0, 0.0, 1.0) * 13.7
+    let all: f32 = 0.0
+    let n: u32 = 0u32
+    let i: u64 = 0
+    while i < words.len() {
+        let b = words.byte(i).to_u32()
+        let (long, first) = if b < 128u32 { (1u64, b) } else if b < 224u32 { (2u64, b & 31u32) } else if b < 240u32 { (3u64, b & 15u32) } else { (4u64, b & 7u32) }
+        let c = first
+        for k in 1..long { if i + k < words.len() { c = (c << 6) | (words.byte(i + k).to_u32() & 63u32) } }
+        i += long
+        // Accents of their own, and what only joins or picks a look, take no room.
+        if (c >= 0x300u32 && c <= 0x36fu32) || (c >= 0x200bu32 && c <= 0x200du32) || (c >= 0xfe00u32 && c <= 0xfe0fu32) { continue }
+        n += 1u32
+        if weight == 3u32 { all += 618.0; continue }
+        if c >= 0xc0u32 && c < 0x180u32 { c = PLAIN.byte((c - 0xc0u32).to_u64()).to_u32() }
+        if c == 0xa0u32 { c = 32u32 }
+        if c == 0x2018u32 || c == 0x2019u32 { c = 39u32 }
+        if c == 0x2013u32 { c = 43u32 }
+        let at: u64 = if c >= 32u32 && c < 127u32 { (c - 32u32).to_u64() } else if c == 0x2014u32 { 95 } else if c == 0xb7u32 { 96 } else if c == 0x2192u32 { 97 } else if c == 0x2026u32 { 98 }
+            else { all += if c >= 0x2e80u32 { 1000.0 } else { 620.0 - closer }; continue }
+        let (a, z) = match weight { 0 => (REGULAR_SMALL[at], REGULAR_LARGE[at]), 1 => (MEDIUM_SMALL[at], MEDIUM_LARGE[at]), _ => (BOLD_SMALL[at], BOLD_LARGE[at]) }
+        all += a.to_f32() + (z.to_f32() - a.to_f32()) * large - closer
+    }
+    all * size / 1000.0 + (if n > 1u32 { (n - 1u32).to_f32() * spacing * size } else { 0.0 })
+}
+
+/// How wide `words` are when `p.text` draws them like this: for a line under them, or a box behind them.
+pub fn Pen.wide(_p: Pen, words: str, t: Text) -> f32 {
+    wide_of(words, t.size, match t.weight { .Regular => 0, .Medium => 1, .Bold => 2, .Mono => 3 }, t.spacing)
+}
