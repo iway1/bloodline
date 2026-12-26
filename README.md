@@ -15,7 +15,7 @@ A small video editor for the Mac where any block on the timeline can be a script
 You need a Mac with Apple silicon, macOS 15 and Xcode's command line tools (`xcode-select --install`).
 
 ```sh
-git clone <this repo> bloodline
+git clone https://github.com/iway1/bloodline.git
 cd bloodline
 ./setup
 bloodline example
@@ -75,4 +75,4 @@ Scripts can't read files, use the network or start programs: the compiler refuse
 
 [How it works](docs/how-it-works.md) says why it's built this way, and what was measured. `tests/editor.py` tests the real editor, hidden and silent.
 
-MIT licensed.
+MIT licensed. The widths of the letters in `bl/wide.blood` are from Bloodshot, which is [MIT licensed](licenses/bloodshot.txt) too.

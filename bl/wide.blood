@@ -1,5 +1,5 @@
 /// How wide words are. The widths of the letters are Bloodshot's (src/stage/text/metrics.blood, MIT License, Copyright (c)
-/// 2026 Anomaly): SF Pro in thousandths of the size, for small and for large text, from a space to `~`, and then `—·→…`.
+/// 2026 Anomaly, see licenses/bloodshot.txt): SF Pro in thousandths of the size, for small and for large text, from a space to `~`, and then `—·→…`.
 namespace bl
 
 priv const REGULAR_SMALL: [u16; 99] = [
