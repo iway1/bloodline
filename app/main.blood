@@ -21,7 +21,7 @@ priv fn create(path: str) -> str needs { Mac, std.sys.Fs } fails { Oops } {
     std.sys.Fs.make_dir_all("$dir/library") catch { _ => fail oops("Can't make $dir/library.") }
     let u = Ui { dir: dir.clone(), name: file_name(dir), now: 1 }
     let src = u.write_script("title", "", false)?
-    let _ = u.e.add(src, "", 0.0, 4.0, 0.0, "title", 1)?
+    let _ = u.e.add(src, "", "", 0.0, 4.0, 0.0, "title", 1)?
     u.save()?
     // So that agents who are asked to work in this folder know what it is.
     std.sys.write_text("$dir/AGENTS.md", FOR_AGENTS) catch { _ => () }
@@ -87,6 +87,20 @@ priv fn run(args: [str], here: str) -> (bool, str) needs { std.sys.Fs, std.sys.C
         return (true, "")
     }
     let home = home_of(find_project(w.option("project"), here)?)
+    if verb == "library" && w.at(1) == "check" {
+        if w.all.len() != 3 { fail oops("Give a Blood asset path to check.") }
+        let src = asset_file(home.dir, w.at(2), 0u32)?
+        let u = load(home, std.sys.Clock.now())?
+        u.e.p.clips = []
+        let _ = u.e.add(src, src, "", 0.0, 4.0, 0.0, "preview", u.now)?
+        let d = Desk.open(home.dir, u.e.p, "${home.work}/asset-check", "${home.work}/films", home.root)?
+        defer d.close()
+        settle(mut d, mut u, false)
+        d.prove(u.e.p)
+        u.scripts = d.states(u.e.p)
+        if w.named.contains("json") { let (good, _) = u.mistakes(); return (good, u.state(true)) }
+        return u.mistakes()
+    }
     if verb == "task" || verb == "library" { return (true, catalog_command(home.dir, here, w)?) }
     if verb == "export" { return (true, export(home, w)?) }
     if verb == "levels" {

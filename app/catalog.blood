@@ -6,6 +6,7 @@ namespace bloodline
 pub struct Asset {
     src: str
     status: str
+    source: str = ""
     id: str = ""
     version: u64 = 0
     controller: str = ""
@@ -29,6 +30,10 @@ pub fn catalog_command(dir: str, here: str, w: Words) -> str needs { Mac } fails
     let op = w.at(1)
     let q = Request { action: op.clone(), json: w.named.contains("json") }
     if w.at(0) == "library" {
+        if op == "source" && w.all.len() == 3 {
+            let src = asset_file(dir, w.at(2), 0u32)?
+            return if q.json { "{\"source\":${std.json.encode<str>(src)}}" } else { src }
+        }
         if (op == "" || op == "list") && w.all.len() <= 2 { q.action = "assets" }
         else if op == "import" && w.all.len() == 3 { q.id = if w.at(2).starts_with("/") { w.at(2) } else { "$here/${w.at(2)}" } }
         else { fail oops("Use bloodline library [list] or bloodline library import <file>.") }
@@ -89,4 +94,47 @@ pub fn Ui.refresh_pending(mut u: Ui) -> bool needs { Mac } {
     if next == u.pending { return false }
     u.pending = move next
     true
+}
+
+/// Resolve a canonical source (0), freeze a snapshot (1) or fork a local copy (2).
+pub fn asset_file(dir: str, src: str, mode: u32) -> str needs { Mac } fails { Oops } {
+    let buf = Vec.filled<u8>(4096, 0u8)
+    let n = Mac.asset_file(dir, src, mode, mut buf)
+    if n == 0 { fail oops(if mode == 0u32 { "$src has no editable Blood asset." } else { "Can't copy $src. Wait for its source to be ready." }) }
+    std.text.from_utf8_slice(buf[0..n]) ?? ""
+}
+
+/// Task versions are already snapshots. Loose scripts and working copies
+/// need a snapshot of their own unless the block explicitly follows edits.
+pub fn placement(dir: str, src: str, live: bool) -> (str, str) needs { Mac } fails { Oops } {
+    if !src.starts_with("library/") || !is_script(src) {
+        if live { fail oops("Only a Blood asset in library/ can be linked live.") }
+        return (src.clone(), "")
+    }
+    let shared = asset_file(dir, src, 0u32)?
+    let path = if live { shared.clone() } else if src == shared { asset_file(dir, src, 1u32)? } else { src.clone() }
+    (path, shared)
+}
+
+pub fn Clip.binding(c: Clip) -> str {
+    if c.asset.len() == 0 { return "" }
+    if c.asset == c.src { "live" } else if c.src.starts_with("clips/overrides/") { "local" } else { "pinned" }
+}
+
+pub fn Ui.asset_edit(mut u: Ui, verb: str, id: str) -> str needs { Mac } fails { Oops } {
+    let .Some(i) = u.e.p.clip(id) else { fail oops("There's no block $id.") }
+    let c = u.e.p.clips[i].clone()
+    let shared = asset_file(u.dir, if c.asset.len() > 0 { c.asset } else { c.src }, 0u32)?
+    let path = shared.clone()
+    if verb == "override" {
+        let alone = true
+        for other in u.e.p.clips { if other.id != id && other.src == c.src { alone = false } }
+        if alone && c.binding() == "local" { return c.src.clone() }
+        path = asset_file(u.dir, c.src, 2u32)?
+    } else if verb == "pin" {
+        if c.binding() == "pinned" { return c.src.clone() }
+        path = asset_file(u.dir, c.src, 1u32)?
+    }
+    u.e.set(id, "src", path, shared, "", u.now)?
+    path
 }

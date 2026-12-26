@@ -12,7 +12,7 @@ pub fn words_of(args: [str]) -> Words {
         if args[i].starts_with("--") && args[i].len() > 2 {
             let name = args[i][2..args[i].len()].clone()
             if seek(name, "=", 0) is .Some(k) { w.named.insert(name[0..k].clone(), name[k + 1..name.len()].clone()) }
-            else if name == "json" || name == "close" || name == "film" { w.named.insert(move name, "yes") }
+            else if name == "live" || name == "json" || name == "close" || name == "film" { w.named.insert(move name, "yes") }
             else if i + 1 < args.len() { w.named.insert(move name, args[i + 1].clone()); i += 1 }
             else { w.named.insert(move name, "") }
         } else { w.all.push(args[i].clone()) }
@@ -27,7 +27,9 @@ pub fn Words.option(w: Words, name: str) -> str { w.named.lookup(name) ?? "" }
 pub fn Words.check_options(w: Words) fails { Oops } {
     let verb = w.at(0)
     let own: str = match verb {
-        "add" | "new" | "script" => "at track length from id film"
+        "add" => "at track length from id live"
+        "link" | "pin" | "override" => ""
+        "new" | "script" => "at track length from id film"
         "move" | "copy" | "duplicate" => "at track"
         "trim" => "start end length"
         "split" => "at"
@@ -60,6 +62,7 @@ pub fn Ui.command(mut u: Ui, w: Words) -> str needs { Mac, std.sys.Fs } fails { 
     let fps = u.e.p.fps
     let at = w.option("at")
     let track = w.option("track")
+    if verb == "link" || verb == "pin" || verb == "override" { return u.asset_edit(verb, w.need(1, "a block")?)? }
     if verb == "add" || verb == "new" || verb == "script" {
         let src: str = ""
         if verb == "add" { src = u.bring(w.need(1, "a file")?)? }
@@ -73,7 +76,8 @@ pub fn Ui.command(mut u: Ui, w: Words) -> str needs { Mac, std.sys.Fs } fails { 
         let length = if w.option("length").len() > 0 { read_time(w.option("length"), 0.0, fps)? } else { 0.0 }
         // For a new script, `from` is the clip whose code it begins with.
         let from = if verb == "add" && w.option("from").len() > 0 { read_time(w.option("from"), 0.0, fps)? } else { 0.0 }
-        let id = u.e.add(src, track, start, length, from, w.option("id"), u.now)?
+        let (path, asset) = placement(u.dir, src, w.named.contains("live"))?
+        let id = u.e.add(path, asset, track, start, length, from, w.option("id"), u.now)?
         u.pick = id.clone()
         return u.where_is(id)
     }
@@ -116,7 +120,8 @@ pub fn Ui.command(mut u: Ui, w: Words) -> str needs { Mac, std.sys.Fs } fails { 
         for i in 2..w.all.len() {
             try {
                 let (name, value) = pair(w.all[i])?
-                u.e.set(who, name, value, "set ${u.now}", u.now)?
+                let (path, asset) = if name == "src" { placement(u.dir, value, false)? } else { (value.clone(), "") }
+                u.e.set(who, name, path, asset, "set ${u.now}", u.now)?
                 if name == "id" { who = value.clone() }
             } catch { Oops { said } => { if u.e.p != was { let _ = u.e.back(); u.e.redo.clear() }; fail oops(said) } }
         }
@@ -186,6 +191,7 @@ priv fn details(c: Clip) -> str {
     for (name, now, usual) in [("from", c.from, 0.0f64), ("speed", c.speed, 1.0f64), ("x", c.x, 0.0f64), ("y", c.y, 0.0f64), ("scale", c.scale, 1.0f64), ("turn", c.turn, 0.0f64), ("opacity", c.opacity, 1.0f64), ("fade_in", c.fade_in, 0.0f64), ("fade_out", c.fade_out, 0.0f64), ("volume", c.volume, 0.0f64)] {
         if now != usual { o.push(" $name=${short(now)}") }
     }
+    if c.asset.len() > 0 { o.push(" ${c.binding()}") }
     if c.muted { o.push(" muted") }
     for k in c.controls.keys_view() { o.push(" \"$k=${c.controls.lookup(k) ?? ""}\"") }
     "${if o.len() > 0 { " " } else { "" }}$o${effect_names(c.effects.view_of())}"

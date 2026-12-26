@@ -342,6 +342,7 @@ priv fn block(mut v: ui.View<Msg>, u: Ui, c: Clip) {
                     v.system_symbol("s", if loading { "hourglass" } else if wrong { "exclamationmark.triangle.fill" } else { symbol(c.src) }, 13.0, 10.0, ui.FACE_BOLD, ui.IconTint.Color { color: hue(if wrong { 0xffffff } else { tint(c.src) }) })
                     if loading { say(mut v, "loading", "Loading…", 11.5, 0xffd23e, ui.FACE_MEDIUM) }
                     say(mut v, "id", c.id, 11.5, 0xffffff, ui.FACE_MEDIUM)
+                    if c.asset.len() > 0 { say(mut v, "binding", c.binding(), 10.5, QUIET, ui.FACE_MEDIUM) }
                     let note = note_of(u, c.src)
                     if note.len() > 0 { say(mut v, "w", note, 10.5, 0xffd23e, ui.FACE_REGULAR) }
                     else if !loading && (state is .Building | .Waiting) { say(mut v, "w", "compiling", 10.5, 0xffd23e, ui.FACE_REGULAR) }
@@ -382,6 +383,18 @@ priv fn asset_list(mut v: ui.View<Msg>, u: Ui) {
             v.spacer("gap", .Fill, .Fill)
             press(mut v, "finder", "Open library folder", "folder", "Finder", false, .Folder)
         }
+        let small = v.style(ui.Style { radius: 5.0, bg: .Some(faint(0xffffff, 0.07)), hover_bg: .Some(faint(0xffffff, 0.15)), font: ui.Font.sized(11.5, ui.FACE_MEDIUM), color: .Some(hue(TEXT)) })
+        if u.e.p.clip(u.pick) is .Some(i) {
+            let c = u.e.p.clips[i]
+            if c.asset.len() > 0 && !u.loading(c.src) {
+                v.row("selected", ui.Box { w: .Fill, h: .Fixed { pt: 26.0 }, gap: 6.0, align: .Center }) { mut v =>
+                    say(mut v, "mode", "Block · ${c.binding()}", 12.0, QUIET, ui.FACE_MEDIUM)
+                    v.spacer("gap", .Fill, .Fill)
+                    v.button_box("local", "Edit block", .Fixed { pt: 78.0 }, .Fill, small, .BloodAction { src: "", what: "override" })
+                    v.button_box("switch", if c.binding() == "live" { "Pin" } else { "Link live" }, .Fixed { pt: 72.0 }, .Fill, small, .BloodAction { src: "", what: if c.binding() == "live" { "pin" } else { "link" } })
+                }
+            }
+        }
         if u.assets.len() == 0 {
             say(mut v, "empty", "Add files in Finder or start a task.", 12.5, QUIET, ui.FACE_REGULAR)
         }
@@ -391,7 +404,8 @@ priv fn asset_list(mut v: ui.View<Msg>, u: Ui) {
                 let loading = a.status == "loading"
                 let ready = a.status == "ready"
                 let row = v.style(ui.Style { radius: 7.0, bg: .Some(hue(RAISED)), pad: ui.Insets.xy(9.0, 6.0), clip_children: true })
-                v.col_ix(i, ui.Box { w: .Fill, h: .Fixed { pt: 58.0 }, gap: 4.0, style: row }) { mut v =>
+                let editable = a.source.len() > 0 && ready
+                v.col_ix(i, ui.Box { w: .Fill, h: .Fixed { pt: if editable { 86.0 } else { 58.0 } }, gap: 4.0, style: row }) { mut v =>
                     v.stack("title", ui.Box { w: .Fill, h: .Fixed { pt: 18.0 } }) { mut v =>
                         if ready {
                             let clear = v.style(ui.Style { font: ui.Font.sized(0.0, 0u8), hover_bg: .Some(faint(0xffffff, 0.08)) })
@@ -408,14 +422,22 @@ priv fn asset_list(mut v: ui.View<Msg>, u: Ui) {
                         say(mut v, "status", if loading { "Loading…" } else if ready { "Ready" } else { a.status }, 11.5, if loading { 0xffd23e } else if ready { FRESH } else { ALARM }, ui.FACE_MEDIUM)
                         v.spacer("gap", .Fill, .Fill)
                         if (ready || loading) && !(kind_of(a.src) is .Unknown) {
-                            let button = v.style(ui.Style { radius: 5.0, bg: .Some(faint(0xffffff, 0.07)), hover_bg: .Some(faint(0xffffff, 0.15)), font: ui.Font.sized(11.5, ui.FACE_MEDIUM), color: .Some(hue(TEXT)) })
+                            let button = small
                             if u.e.p.clip(u.pick) is .Some(k) {
                                 let src = u.e.p.clips[k].src
-                                if a.id.len() > 0 && src.starts_with("library/${a.id}/") && src != a.src && file_name(src) == file_name(a.src) {
+                                if src != a.src && ((a.id.len() > 0 && src.starts_with("library/${a.id}/") && file_name(src) == file_name(a.src)) || (editable && u.e.p.clips[k].asset == a.source)) {
                                     v.button_box("swap", "Replace", .Fixed { pt: 62.0 }, .Fill, button, .AssetAction { src: a.src.clone(), replace: true })
                                 }
                             }
                             v.button_box("add", "Add at playhead", .Fixed { pt: 106.0 }, .Fill, button, .AssetAction { src: a.src.clone(), replace: false })
+                        }
+                    }
+                    if editable {
+                        v.row("shared", ui.Box { w: .Fill, h: .Fixed { pt: 24.0 }, gap: 6.0, align: .Center }) { mut v =>
+                            if u.is_wrong(a.source) { say(mut v, "bad", "Source error", 11.5, ALARM, ui.FACE_MEDIUM) }
+                            v.spacer("gap", .Fill, .Fill)
+                            v.button_box("source", "Edit asset", .Fixed { pt: 80.0 }, .Fill, small, .BloodAction { src: a.src.clone(), what: "source" })
+                            v.button_box("live", "Add live", .Fixed { pt: 80.0 }, .Fill, small, .BloodAction { src: a.src.clone(), what: "live" })
                         }
                     }
                 }
