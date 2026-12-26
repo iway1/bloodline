@@ -245,6 +245,19 @@ pub fn edit(home: Home, quiet: bool, hidden: bool) needs { std.sys.Fs, std.sys.C
                     std.sys.Fs.make_dir_all(folder) catch { _ => { u.tell("Unable to open the library.", true); continue } }
                     if !hidden { Mac.reveal(folder, 0u32) }
                 }
+                .CopyBlock { id, split } => {
+                    try { u.pick = u.copy_block(id, if split { u.at } else { -1.0 }, "", split)? } catch { Oops { said } => u.tell(said, true) }
+                }
+                .BloodAction { src, what } => {
+                    try {
+                        if what == "live" { let _ = u.command(words_of(["add", src.clone(), "--live"]))? }
+                        else {
+                            let path = if what == "source" { asset_file(u.dir, src, 0u32)? } else { u.asset_edit(what, u.pick)? }
+                            if !hidden && (what == "source" || what == "override") { Mac.edit_source("${u.dir}/$path") }
+                            u.tell(path, false)
+                        }
+                    } catch { Oops { said } => u.tell(said, true) }
+                }
                 .UseAsset { src, replace } => {
                     let cmd = if replace { Words { all: ["set", u.pick.clone(), "src=$src"] } } else { Words { all: ["add", src.clone()] } }
                     try { let _ = u.command(cmd)? } catch { Oops { said } => u.tell(said, true) }
