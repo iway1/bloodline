@@ -133,6 +133,30 @@ def test_reload_twice(e):
     e.do("check")
     assert alike(pixel(e.still(1), 300, 200), (255, 255, 255)), "an old version is on the screen"
 
+def test_reload_each(e):
+    """Whoever goes from block to block doesn't wait any longer, and a mistake in one block doesn't hold up the others."""
+    names = ["one", "two", "three", "four"]; one = SCRIPT.replace("w: p.w * wide", "w: 160.0 * wide")
+    for k, n in enumerate(names):
+        e.write(f"clips/{n}.blood", one.replace("x: 0.0", f"x: {k * 160}.0")); e.do("add", f"clips/{n}.blood", "--at", 0, "--length", 4, "--track", "front")
+    def shows(k): return pixel(e.dir + "/still.png", k * 160 + 80, 200)
+    def save(k, color, bad=False): e.write(f"clips/{names[k]}.blood", one.replace("x: 0.0", f"x: {k * 160}.0").replace("0xff0000", f"0x{color:06x}") + ("fn (" if bad else ""))
+    e.do("check"); took = []
+    for turn in range(2):
+        for k, color in enumerate((0x00FF00, 0x0000FF, 0xFFFF00, 0xFF00FF)):
+            color ^= 0xFFFFFF * turn; save(k, color); t = time.time(); e.do("check"); took.append(round((time.time() - t) * 1000))
+            e.still(1); assert alike(shows(k), (color >> 16, color >> 8 & 255, color & 255)), f"{names[k]} doesn't show what was saved"
+    e.reload = sorted(took)[len(took) // 2]
+    save(0, 0xFFFFFF, bad=True); assert "clips/one.blood" in e.refuse("check")
+    save(1, 0x808080); said = e.refuse("check"); assert "two" not in said, said
+    e.still(1); assert alike(shows(1), (128, 128, 128)), "a mistake in one script keeps another from changing"
+    # All at once, twice, the second time while the first still compiles.
+    for color in (0x202020, 0x00FFFF):
+        for k in range(4): save(k, color)
+        time.sleep(0.04)
+    e.do("check"); e.still(1)
+    for k in range(4): assert alike(shows(k), (0, 255, 255)), f"{names[k]} is an old version"
+    assert max(took) < 450, f"a reload took {took}"
+
 def test_bad_scripts(e):
     """Whatever a script does wrong, the last version that worked goes on, and somebody says what's wrong and where."""
     begin = "    let color"
@@ -492,8 +516,8 @@ def run(name, test):
 if __name__ == "__main__":
     tests = [(n, f) for n, f in globals().items() if n.startswith("test_") and (len(sys.argv) < 2 or any(w in n for w in sys.argv[1:]))]
     if "slow_film" in sys.argv[1:]: tests = [("slow_film", slow_film)]
-    # The one with a stopwatch goes first and alone, so that nothing else is in its way.
-    first = [t for t in tests if t[0] == "test_reload"]
+    # Those with a stopwatch go first and alone, so that nothing else is in their way.
+    first = [t for t in tests if t[0] in ("test_reload", "test_reload_each")]
     bad = 0; began = time.time()
     def tell(r):
         global bad

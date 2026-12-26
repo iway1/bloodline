@@ -4,7 +4,7 @@
 
 Compiled together with Bloodshot, a change to a script took 2 to 4 seconds. So a script never sees Bloodshot. It compiles alone, against a small package of our own (`bl/`), and only says what to draw: a list of shapes and words. The editor has Bloodshot loaded all the time, and draws the list.
 
-1. The editor notices the saved file and compiles it (`app/scripts.blood`). The compiler stays in memory between runs.
+1. The editor notices the saved file and compiles it (`app/scripts.blood`). Up to three compilers stay in memory while the editor is open, about 130 MB each. Blood is only this quick if it compiles nearly the same thing again, so each compiler has a small workspace that never changes, and only the script in it is swapped. That way it's just as quick to go from block to block, and a mistake in one script doesn't hold up the others.
 2. A small process beside the editor (`native/clip_host.c`) loads the new version while it runs, straight into memory (`native/load_mac.h`), and answers with shapes from then on.
 3. The block flashes. If the script doesn't compile, crashes, or never finishes, the version before goes on, and the block says why.
 
@@ -40,7 +40,7 @@ On a MacBook with an M4 Pro, macOS 15.4, with other programs open:
 
 | | |
 |---|---|
-| Script saved, until it's on screen | 154 to 180 ms (middle of several edits) |
+| Script saved, until it's on screen | 95 to 200 ms, also when going from block to block. The first one after opening took 240 ms |
 | A mistake, until the message | about 200 ms |
 | The example in a real window, 1080p at 60 frames a second | 721 frames shown in 12 s, none missed |
 | Processor while nothing happens | about 1.5% |

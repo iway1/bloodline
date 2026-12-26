@@ -2,6 +2,10 @@
 ///
 /// Each script is compiled alone against the small package `bl`, which is why it takes about a tenth of a second.
 /// Until the new version is here, and if it has a mistake, the old one goes on.
+///
+/// Blood remembers what it compiled last, and is only that quick if it's nearly the same again. So every compiler here
+/// has a workspace of its own that always looks the same, and only the script in it is swapped. A mistake in one script
+/// then can't stop the others either, because Blood refuses a whole workspace for it.
 namespace bloodline
 
 @derive(Copy, Eq)
@@ -13,7 +17,7 @@ pub struct Control { kind: u32, name: str, value: f64 = 0.0, words: str = "", fr
 pub struct Script {
     /// `clips/title.blood`
     src: str
-    /// What its package is called while it's compiled.
+    /// What its compiled versions are called.
     pkg: str
     slot: u32
     stamp: i64 = 0i64
@@ -38,6 +42,10 @@ pub struct Script {
     note: str = ""
 }
 
+/// A compiler that stays in memory, and the script that it compiles or has compiled last.
+@derive(Copy)
+priv struct Compiler { script: Option<u64> = .None, busy: bool = false, out: u64 = 0 }
+
 pub struct Scripts {
     dir: str
     /// Where they're compiled. Outside the project's folder, because Blood wants that.
@@ -45,7 +53,7 @@ pub struct Scripts {
     home: str
     blood: str
     all: Vec<Script> = []
-    building: Option<u64> = .None
+    desks: Vec<Compiler> = []
     built: u64 = 0
     running: bool = false
     buf: Vec<u8> = []
@@ -56,18 +64,22 @@ pub struct Scripts {
 }
 
 priv const ANSWER: u64 = 400000
+/// How many compilers there are at most. Each takes about 130 MB while the editor is open.
+priv const COMPILERS: u64 = 3
+/// Their first job. 0 to 2 are for others.
+priv const JOB: u32 = 3
+/// The package that every script is in while it's compiled. Whoever calls something in a script so gets odd messages.
+priv const PKG: str = "the_script"
 
 pub fn Scripts.open(dir: str, work: str, home: str) -> Scripts needs { std.sys.Fs, std.sys.Env, Mac } {
     let s = Scripts { dir: dir.clone(), work: work.clone(), home: home.clone(), blood: find_blood(home), buf: Vec.filled<u8>(ANSWER, 0u8) }
     if s.blood.len() == 0 { s.trouble = "Blood isn't here. Run ./setup in $home." }
     try {
-        std.sys.Fs.make_dir_all("$work/scripts/bl")?
         std.sys.Fs.make_dir_all("$work/out")?
-        std.sys.write_text("$work/scripts/bl/package.blood", "Package { name: \"bl\", caps: [] }\n")?
-        std.sys.write_text("$work/scripts/bl/bl.blood", std.sys.Fs.read_text("$home/bl/bl.blood")?)?
-        std.sys.write_text("$work/scripts/bl/wide.blood", std.sys.Fs.read_text("$home/bl/wide.blood")?)?
     } catch { _ => s.trouble = "Can't write to $work." }
     Mac.setenv("BLOOD_DAEMON", "1")
+    // They're told to stop when the editor closes. This is for when it can't tell them.
+    Mac.setenv("BLOOD_DAEMON_IDLE_MS", "1800000")
     // All projects share it. Most of what lies there is the same for each of them.
     Mac.setenv("BLOOD_CACHE_DIR", "${caches_dir()}/blood")
     s.start()
@@ -93,10 +105,13 @@ priv fn Scripts.start(mut s: Scripts) needs { Mac } {
 
 pub fn Scripts.stop(mut s: Scripts) needs { Mac } {
     Mac.clips_stop()
-    Mac.job_stop(0u32)
-    // The compiler stays in memory between builds. Nobody needs it any more.
-    if s.blood.len() > 0 && Mac.job_start(0u32, "${s.work}/scripts", "${s.blood}\ndaemon\nstop") == 1i32 {
-        for _ in 0..100 { if Mac.job_poll(0u32, mut s.buf) != -1i64 { break }; Mac.nap(20u32) }
+    // The compilers stay in memory between builds. Nobody needs them any more.
+    for k in 0..s.desks.len() { Mac.job_stop(JOB + k.to_u32()); s.desks[k].busy = Mac.job_start(JOB + k.to_u32(), s.workspace(k), "${s.blood}\ndaemon\nstop") == 1i32 }
+    for _ in 0..100 {
+        let left = false
+        for k in 0..s.desks.len() { if s.desks[k].busy { if Mac.job_poll(JOB + k.to_u32(), mut s.buf) == -1i64 { left = true } else { s.desks[k].busy = false } } }
+        if !left { break }
+        Mac.nap(20u32)
     }
 }
 
@@ -141,79 +156,84 @@ pub fn Scripts.tick(mut s: Scripts) -> bool needs { std.sys.Fs, std.sys.Clock, M
         if now == 0i64 { s.all[i].state = .Wrong; s.all[i].said = "There's no file ${s.all[i].src}."; s.all[i].full = s.all[i].said.clone(); continue }
         s.all[i].state = .Waiting
     }
-    if s.building is .Some(i) {
-        let r = Mac.job_poll(0u32, mut s.buf)
-        if r == -1i64 { return news }
-        s.building = .None
+    for k in 0..s.desks.len() {
+        if !s.desks[k].busy { continue }
+        let r = Mac.job_poll(JOB + k.to_u32(), mut s.buf)
+        if r == -1i64 { continue }
+        s.desks[k].busy = false
         s.turn += 1
         news = true
-        let said = std.text.from_utf8_slice(s.buf[0..(std.num.max<i64>(r, 0i64) & 0xffffffffi64).to_u64()]) ?? ""
-        // It was saved again meanwhile. That version counts.
-        if s.all[i].state == .Building {
-            if r >> 32 == 0i64 {
-                let old = s.all[i].library.clone()
-                s.all[i].library = "${s.work}/out/${s.all[i].pkg}-${s.built}.dylib"
-                let bad = s.load(i)
-                if bad is .Some(why) {
-                    s.all[i].state = .Wrong; s.all[i].said = why.clone(); s.all[i].full = why.clone(); s.all[i].library = move old
-                    if !s.alive() { s.start() }
-                } else {
-                    s.all[i].state = .Ready; s.all[i].runs = true; s.all[i].said = ""; s.all[i].full = ""
-                    s.all[i].version += 1
-                    s.all[i].done_ns = std.sys.Clock.now()
-                    s.all[i].took_ms = (s.all[i].done_ns - s.all[i].seen_ns) / 1000000
-                    if s.all[i].older.len() > 0 { std.sys.Fs.remove(s.all[i].older) catch { _ => () } }
-                    s.all[i].older = move old
-                }
-            } else {
-                s.all[i].state = .Wrong
-                let (line, full) = plain_words(said, "${s.all[i].pkg}/clip.blood", s.all[i].pkg, s.all[i].src)
-                s.all[i].said = move line; s.all[i].full = move full
-            }
+        let .Some(i) = s.desks[k].script else { continue }
+        // If it was saved again meanwhile, that version counts, and this one is dropped.
+        if s.all[i].state != .Building { continue }
+        if r >> 32 == 0i64 { s.takes(i, "${s.work}/out/${s.all[i].pkg}-${s.desks[k].out}.dylib") } else {
+            let said = std.text.from_utf8_slice(s.buf[0..(std.num.max<i64>(r, 0i64) & 0xffffffffi64).to_u64()]) ?? ""
+            let (line, full) = plain_words(said, "$PKG/clip.blood", PKG, s.all[i].src)
+            s.all[i].state = .Wrong; s.all[i].said = move line; s.all[i].full = move full
         }
     }
     for i in 0..s.all.len() {
         if s.all[i].state != .Waiting || s.trouble.len() > 0 { continue }
+        let .Some(k) = s.free_for(i) else { continue }
         s.turn += 1
-        try { s.build(i)? } catch { _ => { s.all[i].state = .Wrong; s.all[i].said = "Can't write to ${s.work}." } }
+        try { s.build(i, k)? } catch { _ => { s.all[i].state = .Wrong; s.all[i].said = "Can't write to ${s.work}." } }
         news = true
-        break
     }
     news
 }
 
+/// The new version of a script goes on from here, if it can be loaded.
+priv fn Scripts.takes(mut s: Scripts, i: u64, library: str) needs { std.sys.Fs, std.sys.Clock, Mac } {
+    let old = s.all[i].library.clone()
+    s.all[i].library = library.clone()
+    if s.load(i) is .Some(why) {
+        s.all[i].state = .Wrong; s.all[i].said = why.clone(); s.all[i].full = why.clone(); s.all[i].library = move old
+        if !s.alive() { s.start() }
+        return
+    }
+    s.all[i].state = .Ready; s.all[i].runs = true; s.all[i].said = ""; s.all[i].full = ""
+    s.all[i].version += 1
+    s.all[i].done_ns = std.sys.Clock.now()
+    s.all[i].took_ms = (s.all[i].done_ns - s.all[i].seen_ns) / 1000000
+    if s.all[i].older.len() > 0 { std.sys.Fs.remove(s.all[i].older) catch { _ => () } }
+    s.all[i].older = move old
+}
+
+/// The compiler that should take this script: the one that had it last, else the one that has been idle for the longest.
+/// None if it has to wait.
+priv fn Scripts.free_for(s: Scripts, i: u64) -> Option<u64> {
+    let best: Option<u64> = .None
+    for k in 0..s.desks.len() {
+        if s.desks[k].script == .Some(i) { return if s.desks[k].busy { .None } else { .Some(k) } }
+        if s.desks[k].busy { continue }
+        if best is .Some(b) { if s.desks[k].out < s.desks[b].out { best = .Some(k) } } else { best = .Some(k) }
+    }
+    if s.desks.len() < COMPILERS { .Some(s.desks.len()) } else { best }
+}
+
+priv fn Scripts.workspace(s: Scripts, k: u64) -> str { "${s.work}/scripts/$k" }
+
 priv fn Scripts.alive(s: Scripts) -> bool needs { Mac } { Mac.clips_alive() == 1i32 }
 
-priv fn Scripts.build(mut s: Scripts, i: u64) needs { std.sys.Fs, Mac } fails { std.sys.IoError, std.Malformed } {
-    let pkg = s.all[i].pkg.clone()
-    let dir = "${s.work}/scripts"
+/// Gives a script to a compiler. The one after the last doesn't exist yet, so it's made.
+priv fn Scripts.build(mut s: Scripts, i: u64, k: u64) needs { std.sys.Fs, Mac } fails { std.sys.IoError, std.Malformed } {
+    let dir = s.workspace(k)
     let code = std.sys.Fs.read_text("${s.dir}/${s.all[i].src}")?
-    if s.all[i].library.len() == 0 {
-        std.sys.Fs.make_dir_all("$dir/$pkg")?
-        std.sys.Fs.make_dir_all("$dir/run_$pkg")?
-        std.sys.write_text("$dir/$pkg/package.blood", "Package { name: \"$pkg\", deps: [Dep { name: \"bl\", caps: [] }], caps: [] }\n")?
-        std.sys.write_text("$dir/run_$pkg/package.blood", "Package { name: \"run_$pkg\", deps: [Dep { name: \"bl\", caps: [] }, Dep { name: \"$pkg\", caps: [] }], caps: [], ffi: Ffi { symbols: [\"clip_draw\"] } }\n")?
-        std.sys.write_text("$dir/run_$pkg/run.blood", "namespace run_$pkg\n\n@export(\"clip_draw\")\npub fn clip_draw(head: [f32], given: [u8], mut shapes: [bl.Shape], mut words: [u8], mut controls: [bl.Control], mut counts: [u32]) {\n    let p = bl.pen(head, given)\n    $pkg.draw(mut p)\n    bl.answer(p, mut shapes, mut words, mut controls, mut counts)\n}\n")?
-        let members: str = "\"bl\""
-        for o in s.all { members.push(", \"${o.pkg}\", \"run_${o.pkg}\"") }
-        for o in s.all {
-            if !(std.sys.Fs.exists("$dir/${o.pkg}/package.blood") ?? false) {
-                // The workspace names all of them, so all have to be there.
-                std.sys.Fs.make_dir_all("$dir/${o.pkg}")?
-                std.sys.Fs.make_dir_all("$dir/run_${o.pkg}")?
-                std.sys.write_text("$dir/${o.pkg}/package.blood", "Package { name: \"${o.pkg}\", caps: [] }\n")?
-                std.sys.write_text("$dir/${o.pkg}/clip.blood", "namespace ${o.pkg}\n")?
-                std.sys.write_text("$dir/run_${o.pkg}/package.blood", "Package { name: \"run_${o.pkg}\", caps: [] }\n")?
-                std.sys.write_text("$dir/run_${o.pkg}/run.blood", "namespace run_${o.pkg}\n")?
-            }
-        }
-        std.sys.write_text("$dir/workspace.blood", "Workspace { members: [$members] }\n")?
+    if k == s.desks.len() {
+        for name in ["bl", PKG, "run"] { std.sys.Fs.make_dir_all("$dir/$name")? }
+        for name in ["bl", "wide"] { std.sys.write_text("$dir/bl/$name.blood", std.sys.Fs.read_text("${s.home}/bl/$name.blood")?)? }
+        std.sys.write_text("$dir/bl/package.blood", "Package { name: \"bl\", caps: [] }\n")?
+        std.sys.write_text("$dir/$PKG/package.blood", "Package { name: \"$PKG\", deps: [Dep { name: \"bl\", caps: [] }], caps: [] }\n")?
+        std.sys.write_text("$dir/run/package.blood", "Package { name: \"run\", deps: [Dep { name: \"bl\", caps: [] }, Dep { name: \"$PKG\", caps: [] }], caps: [], ffi: Ffi { symbols: [\"clip_draw\"] } }\n")?
+        std.sys.write_text("$dir/run/run.blood", "namespace run\n\n@export(\"clip_draw\")\npub fn clip_draw(head: [f32], given: [u8], mut shapes: [bl.Shape], mut words: [u8], mut controls: [bl.Control], mut counts: [u32]) {\n    let p = bl.pen(head, given)\n    $PKG.draw(mut p)\n    bl.answer(p, mut shapes, mut words, mut controls, mut counts)\n}\n")?
+        std.sys.write_text("$dir/workspace.blood", "Workspace { members: [\"bl\", \"$PKG\", \"run\"] }\n")?
+        s.desks.push(Compiler {})
     }
-    std.sys.write_text("$dir/$pkg/clip.blood", renamed(code, pkg))?
+    std.sys.write_text("$dir/$PKG/clip.blood", renamed(code, PKG))?
     s.built += 1
-    let out = "${s.work}/out/$pkg-${s.built}.dylib"
-    if Mac.job_start(0u32, dir, "${s.blood}\nbuild\nrun_$pkg\n--dev\n--emit\ncdylib\n-o\n$out") == 1i32 { s.all[i].state = .Building; s.building = .Some(i) }
-    else { s.trouble = "${s.blood} doesn't start." }
+    s.desks[k] = Compiler { script: .Some(i), busy: true, out: s.built }
+    if Mac.job_start(JOB + k.to_u32(), dir, "${s.blood}\nbuild\nrun\n--dev\n--emit\ncdylib\n-o\n${s.work}/out/${s.all[i].pkg}-${s.built}.dylib") == 1i32 { s.all[i].state = .Building }
+    else { s.desks[k].busy = false; s.trouble = "${s.blood} doesn't start." }
 }
 
 /// The code with the package's name in its `namespace` line. So a script can be copied or renamed without
@@ -236,7 +256,7 @@ pub fn seek(s: str, what: str, from: u64) -> Option<u64> { try { .Some(s.find_fr
 pub fn plain_words(said: str, file: str, pkg: str, src: str) -> (str, str) {
     let full = said.replace(file, src).replace("$pkg.", "").trim().clone()
     let first: str = full.lines().get(0) ?? "It can't be compiled."
-    if full.contains("run_$pkg") && first.contains("unbound_name") { let need: str = "It needs a function that begins with: pub fn draw(mut p: bl.Pen)"; return (need.clone(), need) }
+    if full.contains("run/run.blood") && first.contains("unbound_name") { let need: str = "It needs a function that begins with: pub fn draw(mut p: bl.Pen)"; return (need.clone(), need) }
     let line: str = ""
     if seek(first, "$src:", 0) is .Some(k) {
         let i = k + src.len() + 1
@@ -288,7 +308,7 @@ pub fn Scripts.draw(mut s: Scripts, i: u64, t: f64, long: f64, w: f32, h: f32, g
         s.turn += 1
         s.all[i].state = .Wrong
         s.all[i].said = match r >> 32 {
-            1 => stopped(std.text.from_utf8_slice(s.buf[0..n]) ?? "", s.all[i].pkg, t)
+            1 => stopped(std.text.from_utf8_slice(s.buf[0..n]) ?? "", PKG, t)
             3 => "It took too long to draw one frame, at ${short(t)} s. Does a loop never end?"
             _ => "It crashed at ${short(t)} s."
         }
