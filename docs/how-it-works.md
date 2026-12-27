@@ -56,7 +56,7 @@ The CLI passes the install root so each thread gets the absolute path to `skills
 
 `app/native/library.m` makes the reserved path `library/<id>/vN/name` visible as loading. The agent writes to `.vN/`. A matching completion publishes the folder with a single rename. Missing expected output fails that version. Directory locks and atomic writes coordinate independent command processes and the open window. A new version never retargets a pinned block unless it was asked for with `--swap`. Each pinned clip's normal `src` identifies its version, so add, replace, undo and redo use existing timeline edits. The media and script watchers pick up a published file. Pending blocks keep the timing chosen when added. Check and export refuse an unresolved block. Unplaced work never holds up a video.
 
-The window reads snapshots from a background queue twice a second and checks active threads roughly every three seconds. The server keeps running after the window closes. Reopening or querying the library or tasks collects results. Headless rendering also refreshes pending sources. Task launch and library commands run in the calling process, outside the editor socket. A terminal should run this build's `bloodline` in the video folder and use `--json` for results. The editor socket still owns add, set and undo.
+The window reads snapshots from a background queue twice a second. Roughly every three seconds it also asks T3 about active threads. That has a turn of its own, because the CLI can take seconds, and rows shouldn't stand still or come late meanwhile. The server keeps running after the window closes. Reopening or querying the library or tasks collects results. Headless rendering also refreshes pending sources. Task launch and library commands run in the calling process, outside the editor socket. A terminal should run this build's `bloodline` in the video folder and use `--json` for results. The editor socket still owns add, set and undo.
 
 ### Placeholders
 
@@ -78,7 +78,7 @@ The usual script watcher compiles a shared path once for all live placements. Wh
 
 ## The window
 
-The library sits beside the picture. Command-L toggles it. Clicking a ready filename reveals that version in Finder. Add at playhead and Replace use the same commands as agents. Blocks can be dragged and keys still work. Letting a project's 3D films run is a person's decision.
+The library sits beside the picture. Command-L toggles it. **New asset** opens a form in it. What's sent goes through the same `start` as `task start`, in the window's own process, like Retry: the reservation is local and quick, and the detached launcher talks to T3. So the window has no code of its own for projects, models or threads. An agent has to know which file to write, which is why the form asks for a kind and makes the filename from the words. It adds a line to the request with what the words can't say: the size of the video, or where a script's rules are. The asset isn't placed, because nobody said where. The words are kept until a task has them, so neither Escape nor an error loses them. Clicking a ready filename reveals that version in Finder. Add at playhead and Replace use the same commands as agents. Blocks can be dragged and keys still work. Letting a project's 3D films run is a person's decision.
 
 ## The terminal
 
@@ -114,7 +114,7 @@ On a MacBook with an M4 Pro, macOS 15.4, with other programs open:
 | 3D film of 3 s at 1080p | draft after 13 s, all of it after about 3 minutes |
 | Install from nothing | 144 s, or 38 s if Blood has compiled it before |
 
-The tests run in a hidden window. That one waits for the graphics card after every frame, which a real one doesn't, so it misses up to 5% where a real one misses none.
+The tests run in a hidden window, in projects that `bloodline create` makes. That one waits for the graphics card after every frame, which a real one doesn't, so it misses up to 5% where a real one misses none.
 
 ## Building
 

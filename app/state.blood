@@ -17,6 +17,9 @@ pub enum Msg {
     Retry { task: str }
     /// Opens the terminal with the command that shows a task's question and asks for the answer.
     Answer { task: str }
+    /// What somebody writes under New asset, and what kind of file it should be.
+    OrderWords { words: str }
+    OrderKind { end: str }
     Do { what: Act }
     Tall { ev: ui.DragEvent }
     Panel { ev: ui.DragEvent }
@@ -27,10 +30,10 @@ pub enum Msg {
 }
 
 @derive(Copy, Eq)
-pub enum Act { Play, First, Last, Back, On, BackMore, OnMore, Split, Delete, CloseGap, Twice, Undo, Redo, In, Out, Fit, New, Export, Nothing, Snap, Allow, Catalog, Folder, Terminal, NewTab, CopyTab, EndTab, NextTab, TabBefore }
+pub enum Act { Play, First, Last, Back, On, BackMore, OnMore, Split, Delete, CloseGap, Twice, Undo, Redo, In, Out, Fit, New, Export, Nothing, Snap, Allow, Catalog, Folder, Terminal, NewTab, CopyTab, EndTab, NextTab, TabBefore, Order, SendOrder }
 
 /// What the window asks of the part that can reach files and other programs.
-pub enum Wish { Allow, New, Export, Seek, Folder, CopyBlock { id: str, split: bool }, BloodAction { src: str, what: str }, Reveal { src: str }, UseAsset { src: str, replace: bool }, Retry { task: str }, Tab { i: u64 }, CloseTab { i: u64 }, OpenTab, CopyTab }
+pub enum Wish { Allow, New, Export, Seek, Folder, CopyBlock { id: str, split: bool }, BloodAction { src: str, what: str }, Reveal { src: str }, UseAsset { src: str, replace: bool }, Retry { task: str }, Order { words: str, end: str }, Tab { i: u64 }, CloseTab { i: u64 }, OpenTab, CopyTab }
 
 @derive(Copy, Eq)
 pub enum Part { All, Start, End }
@@ -74,6 +77,7 @@ pub struct Ui {
     files: Vec<FileNote> = []
     catalog: bool = false
     assets: Vec<Asset> = []
+    order: Order = Order {}
     /// What tasks haven't delivered yet, for blocks that show it or wait for it.
     pending: Vec<Ghost> = []
     peak: f32 = 0.0
@@ -180,6 +184,8 @@ pub fn Ui.on(mut u: Ui, move m: Msg) {
             u.term.typed.push("bloodline task answer $task")
             u.tell("Press Return in the terminal to read the question and answer it.", false)
         }
+        .OrderWords { words } => u.order.words = words.clone()
+        .OrderKind { end } => u.order.end = end.clone()
         .BloodAction { src, what } => u.wishes.push(.BloodAction { src: src.clone(), what: what.clone() })
         .AssetAction { src, replace } => u.wishes.push(.UseAsset { src: src.clone(), replace })
         .Choose { id } => u.pick = id.clone()
@@ -252,6 +258,11 @@ pub fn Ui.act(mut u: Ui, what: Act) {
         .Snap => u.snap = !u.snap
         .Catalog => u.catalog = !u.catalog
         .Folder => u.wishes.push(.Folder)
+        .Order => { u.order.open = !u.order.open; u.order.want_focus = u.order.open }
+        .SendOrder => {
+            if u.order.words.trim().len() == 0 { u.tell("Say what the asset should be first.", true); u.order.want_focus = true; return }
+            u.wishes.push(.Order { words: u.order.words.clone(), end: u.order.end.clone() })
+        }
         .Terminal => {
             u.term.open = !u.term.open
             u.term.want_focus = u.term.open

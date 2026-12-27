@@ -540,7 +540,8 @@ These work with the editor open or closed. They find the project in this folder 
   task project [<folder>]       the folder that is the one T3 Code project for tasks of all videos (~/.bloodline/t3 unless chosen, or default)
   add library/<id>/v1/name.png --at 2 --length 3    place a version later, even while loading. Use the exact src returned by the task.
   set <clip> src=library/<id>/v2/name.png           switch a block to that version. Use the old path to revert.
-  In the editor, Command-L opens Library. Add at playhead places a version. Replace changes the selected block.
+  In the editor, Command-L opens Library. New asset asks what to make and starts a task for it. Its row shows the progress.
+  Add at playhead places a version. Replace changes the selected block.
 
   new <name>                    write clips/<name>.blood and put it on the timeline. --from <clip> begins with that clip's code.
   new <name> --film             the same for 3D: films/<name>.blood, which renders in the background (bloodline help film)
