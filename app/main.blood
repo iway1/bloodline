@@ -195,7 +195,7 @@ priv fn run(args: [str], here: str) -> (bool, str) needs { std.sys.Fs, std.sys.C
         let n = Mac.send(home.door, "save", mut answer)
         if n <= 0i64 && verb == "task-levels" { fail oops("Keep the project open for New Task.") }
         if n > 0i64 && answer[0] != '0' { fail oops(std.text.from_utf8_slice(answer[1..n.to_u64()]) ?? "Could not save project.") }
-        return (true, levels(home, verb == "levels")?)
+        return (true, levels(home, verb == "levels", if verb == "task-levels" && w.at(1) == "inspector" { "${home.work}/meter" } else { "" })?)
     }
 
     // Files are named from where the command was called, not from where the editor was opened.

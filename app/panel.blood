@@ -224,9 +224,13 @@ pub fn Tab.run_errands(mut t: Tab, mut buf: [u8]) -> bool needs { Mac, std.sys.F
     if t.u.errands.len() == 0 { return false }
     if !t.errand {
         let args = "${t.home.root}/target/bloodline\n--project\n${t.u.dir}\n${std.text.join(t.u.errands[0].args, "\n")}"
+        if t.u.errands[0].kind == "levels" {
+            t.u.look_at.stage = "Preparing audio"
+            meter_stage("${t.home.work}/meter", t.u.look_at.stage)
+        }
         if Mac.job_start(ERRAND, t.u.dir, args) == 1i32 {
             t.errand = true
-            if t.u.errands[0].kind == "levels" { t.u.look_at.started = t.u.now; t.u.look_at.elapsed = 0 }
+            if t.u.errands[0].kind == "levels" { t.u.look_at.started = t.u.now; t.u.look_at.elapsed = 0; t.u.look_at.advanced = 0 }
             return true
         }
         let x = t.u.errands.remove(0) catch { _ => return false }
@@ -239,6 +243,17 @@ pub fn Tab.run_errands(mut t: Tab, mut buf: [u8]) -> bool needs { Mac, std.sys.F
         let seconds = (t.u.now - t.u.look_at.started) / 1000000000
         if seconds == t.u.look_at.elapsed { return false }
         t.u.look_at.elapsed = seconds
+        let stage = read_text("${t.home.work}/meter") ?? ""
+        if stage.len() > 0 && stage != t.u.look_at.stage {
+            t.u.look_at.stage = stage.clone()
+            t.u.look_at.advanced = seconds
+        }
+        if seconds - t.u.look_at.advanced >= 120 {
+            Mac.job_stop(ERRAND)
+            t.errand = false
+            let x = t.u.errands.remove(0) catch { _ => return false }
+            t.u.returned(x, "No progress for two minutes (${t.u.look_at.stage}). Check the project and retry.", true)
+        }
         return true
     }
     t.errand = false

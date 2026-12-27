@@ -746,29 +746,56 @@ priv fn loudness(samples: [f32], top: f32) -> str {
 }
 priv fn one(x: f64) -> str { short(std.f64.round(x * 10.0) / 10.0) }
 
+/// Only the Inspector asks for progress. Its tab runs one meter at a time.
+pub fn meter_stage(path: str, stage: str) needs { std.sys.Fs } {
+    if path.len() > 0 { std.sys.Fs.write_atomic(path, std.bytes.of_str(stage)) catch { _ => () } }
+}
+
 /// How loud each track and the whole video are.
-pub fn levels(home: Home, collect: bool) -> str needs { std.sys.Fs, std.sys.Clock, Mac, ui.WindowHost, bloodshot.Host } fails { Oops, bloodshot.Error } {
+pub fn levels(home: Home, collect: bool, progress: str) -> str needs { std.sys.Fs, std.sys.Clock, Mac, ui.WindowHost, bloodshot.Host } fails { Oops, bloodshot.Error } {
     let u = load(home, std.sys.Clock.now())?
     // An open task measures exactly the cut the editor just saved.
     if collect { u.collect_assets() }
     let lib = Library.open(home.dir)
     defer lib.close()
+    meter_stage(progress, "Opening sources")
     for c in u.e.p.clips { if !c.muted { lib.load_sound(c.src)? } }
-    while lib.busy() { let _ = lib.tick(); Mac.nap(1u32) }
+    meter_stage(progress, "Decoding audio")
+    while lib.busy() {
+        if lib.tick() && progress.len() > 0 {
+            let done: u64 = 0
+            for f in lib.files { if f.task < 0i32 { done += 1 } }
+            meter_stage(progress, "Decoded $done of ${lib.files.len()} sources")
+        }
+        Mac.nap(1u32)
+    }
     for f in lib.files { if f.bad.len() > 0 { fail oops(f.bad.clone()) } }
     let m = Mixer {}
     m.seek(u.e.p, lib, 0)
     m.tap = true
     let block: Vec<f32> = Vec.filled<f32>(BLOCK * 2, 0.0)
     let all: Vec<f32> = []
-    while all.len().to_f64() < u.e.p.long() * RATE * 2.0 { m.block(u.e.p, lib, mut block); for x in block { all.push(x) } }
+    let total = u.e.p.long() * RATE * 2.0
+    let next: u64 = 0
+    while all.len().to_f64() < total {
+        if progress.len() > 0 && all.len() >= next {
+            meter_stage(progress, "Mixing ${(all.len().to_f64() / RATE / 2.0).to_u64()} of ${std.f64.ceil(total / RATE / 2.0).to_u64()} s")
+            next = all.len() + 96000
+        }
+        m.block(u.e.p, lib, mut block)
+        for x in block { all.push(x) }
+    }
     let o: str = ""
+    let track: u64 = 0
     for t in u.e.p.tracks {
+        track += 1
+        meter_stage(progress, "Measuring track $track of ${u.e.p.tracks.len()}")
         let heard: Vec<f32> = m.taps.lookup(t.id) ?? []
         let top: f32 = 0.0
         for x in heard { if x.abs() > top { top = x.abs() } }
         o.push("${t.id}: ${loudness(heard.view_of(), top)}\n")
     }
+    meter_stage(progress, "Measuring whole video")
     o.push("Whole video: ${loudness(all.view_of(), m.top)}")
     if m.top > 1.0 { o.push(", which is too loud and crackles\nTurn something down, or keep it below 0 dB with: bloodline fx video add limiter") }
     o

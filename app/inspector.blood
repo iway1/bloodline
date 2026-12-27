@@ -18,6 +18,8 @@ pub struct Inspector {
     measure_failed: bool = false
     started: u64 = 0
     elapsed: u64 = 0
+    stage: str = ""
+    advanced: u64 = 0
     checked: str = ""
     failed: bool = false
 }
@@ -260,6 +262,7 @@ priv fn of_video(mut v: ui.View<Msg>, u: Ui) {
         let seconds = u.look_at.elapsed
         let queued = u.look_at.started == 0
         say(mut v, "wait", if queued { "Measurement queued" } else { "Measuring… $seconds s" }, 12.0, 0xffd23e, ui.FACE_MEDIUM)
+        if !queued { say(mut v, "stage", u.look_at.stage, 12.0, TEXT, ui.FACE_REGULAR) }
         if !queued && seconds >= 10 { passage(mut v, "slow", "", "Long sources and effects can take time. You can keep editing or stop and retry.", QUIET) }
         v.button_box("stopMeasure", "Stop measuring", .Fill, .Fixed { pt: 24.0 }, chip(mut v), .Do { what: .StopMeasure })
     }

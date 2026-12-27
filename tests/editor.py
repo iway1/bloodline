@@ -4,6 +4,7 @@ people and agents do. They need a Mac, ffmpeg, and a finished ./build.
 
     tests/editor.py            all of them
     tests/editor.py drag undo  only those with that in their name
+    tests/editor.py slow_meter  two-minute Inspector inactivity timeout, only by name
     tests/editor.py slow_film  3D films: about a minute, and only by name
 """
 import atexit, concurrent.futures, json, math, os, shutil, signal, struct, subprocess, sys, tempfile, time, traceback, wave
@@ -901,8 +902,7 @@ def test_verify_video(e):
     assert "Whole video: silent" in e.do("levels")
 
 
-def test_measure_feedback(e):
-    """A stalled meter gives elapsed time, can be stopped and retries after a source error."""
+def pause_test_meter(e):
     subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "sine=440:duration=60", e.dir + "/tone.wav"], check=True)
     e.do("add", "tone.wav", "--at", 0)
     e.poke("key", "escape"); e.poke("key", "i", "cmd")
@@ -915,6 +915,33 @@ def test_measure_feedback(e):
     wait_for(meter)
     pid = int(meter())
     os.kill(pid, signal.SIGSTOP)
+    return meter
+
+
+def slow_meter(e):
+    """A frozen worker times out two minutes after its last progress, releasing queued work."""
+    from pathlib import Path
+    meter = pause_test_meter(e)
+    cache, = Path(CACHES).glob("*/meter")
+    time.sleep(5)
+    # Stand in for the suspended worker reporting a later phase.
+    cache.write_text("Measuring whole video")
+    wait_for(lambda: shows(e, "text:Measuring whole video"))
+    advanced = time.monotonic()
+    click_button(e, "Check project")
+    time.sleep(117)
+    assert meter() and shows(e, "Stop measuring")
+    wait_for(lambda: shows(e, "text:No progress for two minutes (Measuring whole video). Check the project and retry."), 10)
+    assert time.monotonic() - advanced >= 119 and not meter()
+    wait_for(lambda: shows(e, "text:LAST CHECK"))
+    click_button(e, "Measure loudness")
+    wait_for(lambda: shows(e, "text:LAST MEASUREMENT"))
+    assert not shows(e, "text:MEASUREMENT FAILED")
+
+
+def test_measure_feedback(e):
+    """A stalled meter gives elapsed time, can be stopped and retries after a source error."""
+    meter = pause_test_meter(e)
     wait_for(lambda: shows(e, "text:Measuring… 1 s"))
     wait_for(lambda: shows(e, "text:Long sources and effects can take time. You can keep editing or stop and retry."), 13)
     click_button(e, "Stop measuring")
@@ -2888,6 +2915,7 @@ def run(name, test):
 
 if __name__ == "__main__":
     tests = [(n, f) for n, f in globals().items() if n.startswith("test_") and (len(sys.argv) < 2 or any(w in n for w in sys.argv[1:]))]
+    if "slow_meter" in sys.argv[1:]: tests = [("slow_meter", slow_meter)]
     if "slow_film" in sys.argv[1:]: tests = [("slow_film", slow_film)]
     # Those with a stopwatch go first and alone, so that nothing else is in their way.
     first = [t for t in tests if t[0] in ("test_reload", "test_reload_each")]

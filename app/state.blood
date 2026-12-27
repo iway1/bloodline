@@ -365,7 +365,7 @@ pub fn Ui.act(mut u: Ui, what: Act) {
         .Effects => u.look_at.adding = !u.look_at.adding
         .CheckProject => { if !u.at_it("check") { u.errands.push(Errand { kind: "check", about: "check", args: ["task-check"] }) } }
         .StopMeasure => u.wishes.push(.StopMeasure)
-        .Measure => { if !u.at_it("levels") { u.look_at.started = 0; u.errands.push(Errand { kind: "levels", about: "levels", args: ["task-levels"] }) } }
+        .Measure => { if !u.at_it("levels") { u.look_at.started = 0; u.errands.push(Errand { kind: "levels", about: "levels", args: ["task-levels", "inspector"] }) } }
         .ChangeBlock => u.wishes.push(.ChangeBlock { id: u.pick.clone(), words: u.look_at.change.clone() })
         .Import => u.wishes.push(.Import)
         .StopExport => u.wishes.push(.StopExport)
