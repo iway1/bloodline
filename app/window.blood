@@ -444,7 +444,7 @@ priv fn block(mut v: ui.View<Msg>, u: Ui, c: Clip) {
             if wrong && tall > 40.0 && wide > 60.0 {
                 v.row("why", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: 8.0, right: 6.0, top: 22.0 } }) { mut v => v.decorative(); say(mut v, "t", said, 11.0, 0xffffff, ui.FACE_REGULAR) }
             }
-            let again = if ghost is .Some(g) { if g.failed() { g.task.clone() } else { "" } } else if update is .Some(g) { if g.failed() { g.task.clone() } else { "" } } else { "" }
+            let again = if ghost is .Some(g) { if g.failed() && !g.src.starts_with("library/.global/") { g.task.clone() } else { "" } } else if update is .Some(g) { if g.failed() && !g.src.starts_with("library/.global/") { g.task.clone() } else { "" } } else { "" }
             if again.len() > 0 && wide > 90.0 && tall > 40.0 {
                 v.col("again", ui.Box { w: .Fill, h: .Fill, align: .End, justify: .End, pad: ui.Insets.xy(6.0, 5.0) }) { mut v =>
                     let small = v.style(ui.Style { radius: 5.0, bg: .Some(hue(RAISED)), hover_bg: .Some(hue(LINES)), font: ui.Font.sized(11.0, ui.FACE_MEDIUM), color: .Some(hue(TEXT)) })
@@ -482,44 +482,56 @@ priv fn asset_list(mut v: ui.View<Msg>, u: Ui) {
         v.row("heading", ui.Box { w: .Fill, h: .Fixed { pt: 32.0 }, align: .Center }) { mut v =>
             say(mut v, "name", "Library", 14.0, TEXT, ui.FACE_BOLD)
             v.spacer("gap", .Fill, .Fill)
-            press(mut v, "make", "New asset", "plus", "New asset", u.order.open, .Order)
-            press(mut v, "finder", "Open library folder", "folder", "Finder", false, .Folder)
+            if !u.globals { press(mut v, "make", "New asset", "plus", "New asset", u.order.open, .Order) }
+            if !u.globals { press(mut v, "finder", "Open library folder", "folder", "Finder", false, .Folder) }
         }
         let small = v.style(ui.Style { radius: 5.0, bg: .Some(faint(0xffffff, 0.07)), hover_bg: .Some(faint(0xffffff, 0.15)), font: ui.Font.sized(11.5, ui.FACE_MEDIUM), color: .Some(hue(TEXT)) })
         v.row("scope", ui.Box { w: .Fill, h: .Fixed { pt: 28.0 }, gap: 6.0 }) { mut v =>
             press(mut v, "local", "This project", "folder", "This project", !u.globals, .LocalAssets)
             press(mut v, "global", "Global", "globe", "Global", u.globals, .GlobalAssets)
         }
-        if !u.globals {
-        v.row("path", ui.Box { w: .Fill, h: .Fixed { pt: 26.0 }, gap: 5.0, align: .Center }) { mut v =>
-            if u.folder.len() > 0 {
-                v.button_box("up", "Up", .Fixed { pt: 34.0 }, .Fill, small, .Browse { path: enclosing(u.folder) })
-                v.button_box("root", "Library / ${u.folder}", .Fill, .Fill, small, .Browse { path: "" })
-            } else { v.spacer("gap", .Fill, .Fill) }
-            v.button_box("new", if u.naming { "Cancel" } else { "New folder" }, .Fixed { pt: 78.0 }, .Fill, small, .Do { what: .NewFolder })
-        }
-        if u.naming {
-            v.row("naming", ui.Box { w: .Fill, h: .Fixed { pt: 28.0 }, gap: 6.0 }) { mut v =>
-                let field = v.style(ui.Style { radius: 5.0, bg: .Some(hue(GROUND)), pad: ui.Insets.xy(7.0, 0.0), font: ui.Font.sized(12.5, ui.FACE_REGULAR), color: .Some(hue(TEXT)) })
-                v.field("name", "Folder name", u.folder_name, ui.FieldSpec { h: .Fixed { pt: 28.0 }, style: field }, { move s => .FolderName { name: move s } })
-                v.on_key(.Enter, ui.Mods {}, .Do { what: .SaveFolder })
-                v.on_key(.Escape, ui.Mods {}, .Do { what: .NewFolder })
-                v.button_box("save", "Create", .Fixed { pt: 60.0 }, .Fill, small, .Do { what: .SaveFolder })
-            }
-        } else if u.moving.len() > 0 {
-            for a in u.assets {
-                if a.id == u.moving || (a.id.len() == 0 && file_name(a.src) == u.moving) {
-                    v.text_box("destination", "Moving ${file_name(a.src)}${if a.id.len() > 0 { " · all versions" } else { "" }}", .Fill, .Fixed { pt: 18.0 }, small)
-                    break
+        let media = false
+        if u.e.p.clip(u.pick) is .Some(k) { media = kind_of(u.e.p.clips[k].src) is .Video | .Picture | .Sound }
+        if media || u.shots > 0 {
+            v.row("shots", ui.Box { w: .Fill, h: .Fixed { pt: 26.0 }, gap: 5.0 }) { mut v =>
+                if media { v.button_box("queue", "Queue shot", .Fill, .Fill, small, .Do { what: .QueueShot }) }
+                if u.shots > 0 {
+                    v.button_box("paste", "Paste ${u.shots} in a row", .Fixed { pt: 112.0 }, .Fill, small, .Do { what: .PasteShots })
+                    v.button_box("clear", "Clear", .Fixed { pt: 44.0 }, .Fill, small, .Do { what: .ClearShots })
                 }
             }
-            v.row("moving", ui.Box { w: .Fill, h: .Fixed { pt: 26.0 }, gap: 5.0 }) { mut v =>
-                v.button_box("cancel", "Cancel", .Fill, .Fill, small, .MoveAsset { key: "" })
-                v.button_box("move", "Move here", .Fill, .Fill, small, .Do { what: .SaveFolder })
+        }
+        if !u.globals {
+            v.row("path", ui.Box { w: .Fill, h: .Fixed { pt: 26.0 }, gap: 5.0, align: .Center }) { mut v =>
+                if u.folder.len() > 0 {
+                    v.button_box("up", "Up", .Fixed { pt: 34.0 }, .Fill, small, .Browse { path: enclosing(u.folder) })
+                    v.button_box("root", "Library / ${u.folder}", .Fill, .Fill, small, .Browse { path: "" })
+                } else { v.spacer("gap", .Fill, .Fill) }
+                v.button_box("new", if u.naming { "Cancel" } else { "New folder" }, .Fixed { pt: 78.0 }, .Fill, small, .Do { what: .NewFolder })
+            }
+            if u.naming {
+                v.row("naming", ui.Box { w: .Fill, h: .Fixed { pt: 28.0 }, gap: 6.0 }) { mut v =>
+                    let field = v.style(ui.Style { radius: 5.0, bg: .Some(hue(GROUND)), pad: ui.Insets.xy(7.0, 0.0), font: ui.Font.sized(12.5, ui.FACE_REGULAR), color: .Some(hue(TEXT)) })
+                    v.field("name", "Folder name", u.folder_name, ui.FieldSpec { h: .Fixed { pt: 28.0 }, style: field }, { move s => .FolderName { name: move s } })
+                    v.on_key(.Enter, ui.Mods {}, .Do { what: .SaveFolder })
+                    v.on_key(.Escape, ui.Mods {}, .Do { what: .NewFolder })
+                    v.button_box("save", "Create", .Fixed { pt: 60.0 }, .Fill, small, .Do { what: .SaveFolder })
+                }
+            } else if u.moving.len() > 0 {
+                for a in u.assets {
+                    if a.original.len() > 0 { continue }
+                    if a.id == u.moving || (a.id.len() == 0 && file_name(a.src) == u.moving) {
+                        v.text_box("destination", "Moving ${file_name(a.src)}${if a.id.len() > 0 { " · all versions" } else { "" }}", .Fill, .Fixed { pt: 18.0 }, small)
+                        break
+                    }
+                }
+                v.row("moving", ui.Box { w: .Fill, h: .Fixed { pt: 26.0 }, gap: 5.0 }) { mut v =>
+                    v.button_box("cancel", "Cancel", .Fill, .Fill, small, .MoveAsset { key: "" })
+                    v.button_box("move", "Move here", .Fill, .Fill, small, .Do { what: .SaveFolder })
+                }
             }
         }
-        }
-        if u.order.open { order_form(mut v, u) }
+        if !u.globals && u.order.open { order_form(mut v, u) }
         if u.e.p.clip(u.pick) is .Some(i) {
             let c = u.e.p.clips[i]
             if c.asset.len() > 0 && !u.loading(c.src) {
@@ -539,8 +551,8 @@ priv fn asset_list(mut v: ui.View<Msg>, u: Ui) {
                 v.button_box("folder/$f", "▸  ${file_name(f)}", .Fill, .Fixed { pt: 30.0 }, small, .Browse { path: f.clone() })
             }
             for a in u.assets { if visible_asset(u, a) { empty = false; break } }
-            if empty && !u.order.open && !u.naming && u.moving.len() == 0 {
-                say(mut v, "empty", "No assets here yet.", 12.5, QUIET, ui.FACE_REGULAR)
+            if empty && (u.globals || (!u.order.open && !u.naming && u.moving.len() == 0)) {
+                say(mut v, "empty", if u.globals { "Choose Make global in This project." } else { "No assets here yet." }, 12.5, QUIET, ui.FACE_REGULAR)
                 if !u.globals && u.folder.len() > 0 {
                     v.button_box("remove", "Remove empty folder", .Fill, .Fixed { pt: 26.0 }, small, .Do { what: .RemoveFolder })
                 }

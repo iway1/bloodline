@@ -1597,6 +1597,62 @@ def test_tabs_terminal(w):
     wait_for(gone)
     a.poke("text", "pwd > still"); a.poke("key", "enter"); a.wait_for("still", a.dir)
 
+def test_tabs_shots(w):
+    """Edited media, in queue order, with one undo and no change in the source tab."""
+    a, b = w.project("cuts"), w.project("assembly")
+    w.open(a)
+    os.makedirs(a.dir + "/media", exist_ok=True)
+    subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "color=blue:s=640x360:d=4", "-f", "lavfi", "-i", "sine=d=4", "-c:v", "libx264", "-c:a", "aac", a.dir+"/media/game.mp4"], check=True)
+    a.do("add", "media/game.mp4", "--id", "game", "--at", 0, "--length", 1, "--from", 1, "--track", "front")
+    a.do("set", "game", "volume=-6", "scale=0.6", "x=12", "speed=1.2")
+    a.do("add", "media/game.mp4", "--id", "end", "--at", 2, "--length", 1, "--from", 2)
+    a.do("set", "end", "muted=yes")
+    before=a.state()["project"]
+    a.poke("key", "l", "cmd")
+    for name in ["end", "game"]:
+        a.do("select", name)
+        w.click(a, "Queue shot")
+    w.open(b); w.shows(b)
+    b.do("seek", 1)
+    b.poke("key", "l", "cmd")
+    w.click(b, "Paste 2 in a row")
+    wait_for(lambda: b.clip("game"))
+    for i, name in enumerate(["end", "game"]):
+        c=b.clip(name)
+        assert c["start"]==1+i and c["track"]==b.clip("end")["track"]
+        for key, value in a.clip(name).items():
+            if key not in ("src", "start", "track"): assert c[key]==value, (key, c)
+    assert b.clip("end")["src"]==b.clip("game")["src"]
+    b.do("check")
+    b.do("undo"); assert not b.clip("game") and not b.clip("end")
+    b.do("redo"); assert b.clip("game") and b.clip("end")
+    assert a.state()["project"]==before
+
+def test_tabs_global_ready(w):
+    """A loose script shares by explicit opt-in, pins locally and survives owner changes."""
+    w.env["BLOODLINE_CONFIG"] = w.caches
+    a, b = w.project("original"), w.project("another")
+    a.write("library/card.blood", SCRIPT.replace("0xff0000", "0x0000ff"))
+    b.write("library/card.blood", SCRIPT)
+    w.open(a)
+    a.poke("key", "l", "cmd")
+    wait_for(lambda: a.ask("where", "Make global")[0] == 0)
+    w.click(a, "Make global")
+    wait_for(lambda: a.ask("where", "Make global")[0] != 0)
+    w.open(b); w.shows(b)
+    a.do("close")
+    b.poke("key", "l", "cmd")
+    w.click(b, "Global")
+    wait_for(lambda: b.ask("where", "Add at playhead")[0] == 0)
+    assert b.ask("where", "Move")[0] and b.ask("where", "Edit asset")[0]
+    w.click(b, "Add at playhead")
+    wait_for(lambda: b.clip("card"))
+    assert b.clip("card")["src"].startswith("library/.global/")
+    assert b.read("library/card.blood") == SCRIPT
+    a.write("library/card.blood", SCRIPT)
+    b.do("check")
+    assert alike(pixel(b.still(1), 300, 200), (0, 0, 255))
+
 def test_tabs_global(w):
     """Share a running task, switch tabs, place, undo and resume after a restart."""
     w.env["BLOODLINE_CONFIG"] = w.caches
@@ -1618,9 +1674,15 @@ def test_tabs_global(w):
     assert src.startswith("library/.global/") and b.state()["loading"] == [src]
     b.do("undo"); assert not b.clip("reaction")
     b.do("redo"); assert b.clip("reaction")["src"] == src
-    paint(a,t,"blue","640x360",5)
+    b.do("save")
+    w.window.kill(); w.window.wait(); w.window.stdout.close()
+    w.open(b); w.shows(b)
+    assert b.state()["loading"] == [src]
+    b.poke("key", "l", "cmd")
+    w.click(b, "Global")
+    paint(a, t, "blue", "640x360", 5)
     wait_for(lambda: not b.state()["loading"], 12)
-    assert alike(pixel(b.still(1),300,200), (0,0,255))
+    assert alike(pixel(b.still(1), 300, 200), (0, 0, 255))
     assert a.state()["project"] == before and not tasks(b)
     assert tasks(a)[0]["id"] == t["id"]
     w.click(b, "Add at playhead")

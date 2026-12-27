@@ -38,6 +38,14 @@ The window has a socket too, `window` in the caches. `bloodline open` asks there
 
 A copy of a project is made of APFS clones, next to its destination, and renamed when it's complete. History and the exported movie stay behind. The copied task records keep their versions and lose their thread, so two projects never talk in the same one. If a version was still being made, the record gets `follow`, the folder of the original task. The copy then looks there and clones the file when it's done, or fails with the same reason. A retry in the copy drops `follow` and starts a thread. The binding receipts have the folder in their name, so both can be valid at once.
 
+## Global library and shot queue
+
+Promotion writes a bookmark under `~/.bloodline/global` (or `$BLOODLINE_CONFIG/global`). Its key derives from the owner path and local task ID or loose filename. The bookmark contains those two values. It leaves project files, controller receipts, staging directories and task history alone. The window combines project rows and promoted rows from other owners in the background. Only local rows participate in folder moves, retry and the tab's task count. A placed placeholder also counts in its receiving tab.
+
+For placement the native library verifies the requested path against the owner catalog. Each cross-project source lives under `library/.global/<key>/<version or file snapshot>/`. A ready file is copied via a temporary file and exclusive rename. For pending output a persistent waiting ticket identifies the exact file to copy after the owner publishes it. Background refresh can collect it with the owner closed. A ghost uses the original task state and the receiving clip's path. Neither undo nor closing a tab removes delivered files. Moving an owner folder breaks discovery and pending delivery until it returns. There is no automatic migration or cloud sync.
+
+The shot queue holds clip snapshots with absolute media paths in the window loop. Paste clones each distinct file into a fresh media subfolder and assigns unique clip IDs on a new front track. The timeline is committed once after every file is present. Undo keeps those files for redo. Unpasted queues are temporary.
+
 ## Library and background tasks
 
 The library is the project's `library/` folder. Files at its top level appear automatically. Import copies to a hidden file and renames it exclusively, so simultaneous imports with the same name get separate files. An agent task has its own UUID folder with a `.task.json` record. Its ID is also the asset ID. Each version records its prompt, run, status, reply and final source path. The controller and thread ID belong to the whole history. Copies carry the files and history. A local receipt in Application Support binds the thread to the original project path, so opening a project from someone else cannot poll or resume one of this Mac's threads.

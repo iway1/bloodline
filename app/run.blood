@@ -121,6 +121,7 @@ pub fn edit(home: Home, others: Session, shared: bool, quiet: bool, hidden: bool
     let b = Board {}
     // The seat of the tab that should come to the front, and of those that should close.
     let goal = 0u32
+    let shots: Vec<Clip> = []
     let closing: Vec<u32> = []
     let changed = true
     loop {
@@ -214,6 +215,23 @@ pub fn edit(home: Home, others: Session, shared: bool, quiet: bool, hidden: bool
                     if tabs[i].u.exporting.is_some() { tabs[front].u.tell("${tabs[i].home.name} is still exporting.", true); continue }
                     closing.push(tabs[i].seat)
                 }
+                .QueueShot => {
+                    let u = tabs[front].u
+                    if u.e.p.clip(u.pick) is .Some(k) {
+                        let c = u.e.p.clips[k].clone()
+                        if u.loading(c.src) || Mac.stamp("${u.dir}/${c.src}") == 0i64 {
+                            tabs[front].u.tell("For pending media, use Make global in the library.", true)
+                        } else {
+                            c.src = "${u.dir}/${c.src}"
+                            shots.push(move c)
+                        }
+                    }
+                }
+                .ClearShots => shots.clear()
+                .PasteShots => {
+                    try { tabs[front].u.paste_shots(shots)?; shots.clear() }
+                    catch { Oops { said } => tabs[front].u.tell(said, true) }
+                }
                 .OpenTab => { if !hidden { Mac.pick_open() } }
                 .CopyTab => {
                     try {
@@ -243,6 +261,7 @@ pub fn edit(home: Home, others: Session, shared: bool, quiet: bool, hidden: bool
             if n > 0 { tabs[front].u.drop_files(std.text.from_utf8_slice(ask[0..n]) ?? "", at[0], at[1]); news = true }
         }
 
+        for i in 0..tabs.len() { tabs[i].u.shots = shots.len() }
         // Another tab, unless something is in somebody's hand.
         if goal != 0u32 && !tabs[front].u.e.holding {
             if tab_at(tabs, goal) is .Some(to) {
@@ -350,6 +369,36 @@ priv fn open_tab(mut tabs: Vec<Tab>, dir: str, tries: u32) -> (u32, bool) needs 
 priv fn Ui.flashing(u: Ui) -> bool {
     for id in u.flashes.keys_view() { if u.flashes.lookup(id) is .Some(f) { if u.now - f.ns < 3000000000 { return true } } }
     false
+}
+
+/// A window-local queue. Clone each distinct file once and commit the entire row
+/// as one edit. A queued shot describes the current cut, never a future swap.
+priv fn Ui.paste_shots(mut u: Ui, shots: [Clip]) needs { Mac, std.sys.Fs } fails { Oops } {
+    if shots.len() == 0 { return }
+    let p = u.e.p.clone()
+    let track = p.add_track(true)
+    let at = p.frame_at(u.at)
+    let files: Map<str, str> = Map.new<str, str>()
+    for shot in shots {
+        let c = shot.clone()
+        if !files.contains(c.src) {
+            let folder: str = "media/shots-${u.now}-${p.clips.len()}"
+            let path: str = "$folder/${file_name(c.src)}"
+            try { std.sys.Fs.make_dir_all("${u.dir}/$folder")? } catch { _ => fail oops("Cannot make the shots folder.") }
+            if Mac.clone(c.src, "${u.dir}/$path") != 1i32 { fail oops("Can't copy ${file_name(c.src)}. The timeline is unchanged.") }
+            files.insert(c.src.clone(), path.clone())
+        }
+        c.src = files.lookup(shot.src) ?? ""
+        c.id = p.free_id(shot.id)
+        c.track = track.clone()
+        c.next = ""
+        c.start = at
+        at += c.length
+        p.clips.push(move c)
+    }
+    u.e.commit(move p, "", u.now)?
+    u.pick = u.e.p.clips[u.e.p.clips.len() - 1].id.clone()
+    u.tell("Pasted ${shots.len()} on a new track.", false)
 }
 
 /// What a press asks for that needs files or other programs.
