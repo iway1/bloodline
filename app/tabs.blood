@@ -20,6 +20,8 @@ pub struct TabInfo {
     /// How many assets tasks are making, and how many on the timeline couldn't be made.
     loading: u64 = 0
     failed: u64 = 0
+    /// How many of those that are loading have a question.
+    asking: u64 = 0
     /// Everything has arrived, and nobody has looked since.
     ready: bool = false
     exporting: bool = false
@@ -290,6 +292,9 @@ priv fn Tab.count(mut t: Tab) {
         for x in making { if x == a.src { known = true } }
         if !known { making.push(a.src.clone()) }
     }
+    let asking: u64 = 0
+    for a in t.u.assets { if a.question.len() > 0 { asking += 1 } }
+    t.info.asking = asking
     if making.len() > 0 || t.front { t.info.ready = false }
     else if t.info.loading > 0 && failed == 0 { t.info.ready = true }
     t.info.loading = making.len()
@@ -381,6 +386,7 @@ pub fn tab_list(tabs: Vec<Tab>, json: bool) -> str {
         o.push("${if o.len() > 0 { "\n" } else { "" }}${x.name}${if x.front { "  in front" } else { "" }}")
         if x.exporting { o.push("  exporting") }
         if x.loading > 0 { o.push("  ${x.loading} loading") }
+        if x.asking > 0 { o.push("  ${x.asking} with a question") }
         if x.failed > 0 { o.push("  ${x.failed} failed") }
         if x.ready { o.push("  ready") }
         o.push("  ${x.dir}")

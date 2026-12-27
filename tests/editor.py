@@ -32,11 +32,9 @@ class Editor:
         self.env = env or os.environ
         self.dir = os.path.realpath(tempfile.mkdtemp(prefix=f"bloodline-{name}-"))
         self.window = None
-        os.makedirs(self.dir + "/clips")
+        self.do("create", self.dir)
         self.write("clips/title.blood", SCRIPT)
-        self.write("project.json", json.dumps({
-            "version": 1, "width": size[0], "height": size[1], "fps": 30, "tracks": [{"id": "T1"}],
-            "clips": [{"id": "title", "track": "T1", "src": "clips/title.blood", "start": 0, "length": 4}]}))
+        self.do("set", "video", f"width={size[0]}", f"height={size[1]}")
         if opened: self.open()
 
     def open(self):
@@ -84,6 +82,9 @@ class Editor:
             w.setnchannels(1); w.setsampwidth(2); w.setframerate(48000)
             w.writeframes(b"".join(struct.pack("<h", int(32767 * loud * math.sin(2 * math.pi * hz * i / 48000))) for i in range(int(seconds * 48000))))
 
+    def sent(self, thread, what):
+        """What T3 got for a thread: its message, where the output goes, the model and the folder of its T3 project."""
+        return self.read(f"{thread}.{what}")
     def task(self, *words):
         """Starts a task and waits until T3 has it. The command itself answers before that."""
         t = json.loads(self.do("task", *words, "--json"))
@@ -909,7 +910,7 @@ def test_blood_task(e):
     e.refuse("override", "follow")
     def finish(t, code):
         assert t["threadId"] == task["threadId"]
-        with open(json.loads(e.read(t["threadId"]))["path"], "w") as f: f.write(code)
+        with open(e.sent(t["threadId"], "path"), "w") as f: f.write(code)
         e.write(t["versions"][-1]["runId"], "completed")
         assert "completed" in e.do("task", "show", t["id"])
         wait_for(lambda: not e.state()["loading"])
@@ -970,17 +971,17 @@ def test_asset_instructions(e):
     e.refuse("library", "import", "library/AGENTS.md")
     task = e.task("start", "One request")
     thread = task["threadId"]
-    message = json.loads(e.read(thread))["message"]
+    message = e.sent(thread, "message")
     assert message.index("Global test preference") < message.index("Local test preference") < message.index("One request")
     assert os.path.join(ROOT, "skills/bloodline/asset.py") in message
     e.write(task["versions"][0]["runId"], "completed")
     e.do("task", "show", task["id"])
     e.write("library/AGENTS.md", "New preference")
     e.task("iterate", task["id"], "Another request")
-    message = json.loads(e.read(thread))["message"]
+    message = e.sent(thread, "message")
     assert "New preference" in message and "Local test preference" not in message and message.endswith("Another request")
     os.unlink(e.dir + "/library/AGENTS.md")
-    os.symlink(e.dir + "/project.json", e.dir + "/library/AGENTS.md")
+    os.symlink(e.dir + "/clips/title.blood", e.dir + "/library/AGENTS.md")
     assert "regular UTF-8" in e.refuse("task", "start", "Do not send")
 
 
@@ -991,7 +992,7 @@ def test_task_versions(e):
     thread, key = task["threadId"], task["id"]
     v1 = task["versions"][0]
     assert task["controller"] == "t3" and v1["src"] == f"library/{key}/v1/card.png"
-    assert json.loads(e.read(thread))["message"].endswith(prompt)
+    assert e.sent(thread, "message").endswith(prompt)
     assert json.loads(e.do("library", "--json"))[0]["status"] == "loading"
     assert len(e.state()["project"]["clips"]) == 1
     e.refuse("add", v1["src"].replace("card.png", "other.png"))
@@ -1007,7 +1008,7 @@ def test_task_versions(e):
     assert e.state()["loading"] == [v1["src"]]
     e.refuse("task", "iterate", key, "not yet")
     def finish(v, color):
-        dest = json.loads(e.read(thread))["path"]
+        dest = e.sent(thread, "path")
         subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", f"color={color}:size=64x36", "-frames:v", "1", dest], check=True)
         assert not os.path.exists(e.dir + "/" + v["src"])
         e.write(v["runId"], "completed")
@@ -1054,7 +1055,7 @@ def test_task_pending(e):
     assert any(s["note"] == "loading" and not s["said"] for s in e.state()["scripts"])
     block = e.clip("blue")
     e.where(f'blue, script on {block["track"]}, from 1 to 5 seconds, loading')
-    with open(json.loads(e.read(task["threadId"]))["path"], "w") as f:
+    with open(e.sent(task["threadId"], "path"), "w") as f:
         f.write(SCRIPT.replace("0xff0000", "0x0000ff"))
     e.write(v["runId"], "completed")
     wait_for(lambda: not e.state()["loading"])
@@ -1071,7 +1072,7 @@ def test_task_movie(e):
     before = e.clip("shot")
     assert before["start"] == 1 and before["from"] == 0.5 and before["length"] == 1
     assert e.state()["loading"] == [v["src"]]
-    dest = json.loads(e.read(task["threadId"]))["path"]
+    dest = e.sent(task["threadId"], "path")
     subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "color=yellow:size=320x180:duration=2",
                     "-pix_fmt", "yuv420p", dest], check=True)
     with open(os.path.join(os.path.dirname(dest), "notes.txt"), "w") as f: f.write("Notes")
@@ -1086,7 +1087,7 @@ def test_task_movie(e):
 
 def paint(e, task, color="cyan", size="64x36", seconds=None):
     """What the agent of a task does: writes the file and says that it's done."""
-    dest = json.loads(e.read(task["threadId"]))["path"]
+    dest = e.sent(task["threadId"], "path")
     subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", f"color={color}:size={size}" + (f":duration={seconds}" if seconds else ""),
                     *(["-pix_fmt", "yuv420p"] if seconds else ["-frames:v", "1"]), dest], check=True)
     e.write(task["versions"][-1]["runId"], "completed")
@@ -1196,7 +1197,7 @@ def test_task_swap(e):
     e.do("close"); e.window.wait(10); e.window.stdout.close()
     paint(e, task, "blue")
     e.do("state")
-    assert e.file()["clips"][-1]["src"] == task["versions"][2]["src"]
+    assert e.clip("card")["src"] == task["versions"][2]["src"]
     e.open()
 
 
@@ -1213,12 +1214,139 @@ def test_short_file(e):
     """A file that ends before its block does is no mistake, but the block says so."""
     task = e.task("start", "Say it", "--output", "voice.wav", "--at", 1, "--length", 4)
     e.sound("voice.wav", 2.5)
-    shutil.copy(e.dir + "/voice.wav", json.loads(e.read(task["threadId"]))["path"])
+    shutil.copy(e.dir + "/voice.wav", e.sent(task["threadId"], "path"))
     e.write(task["versions"][0]["runId"], "completed")
     wait_for(lambda: not e.state()["placeholders"])
     e.do("check")
     assert "ends 1.5 s before" in e.do("state"), e.do("state")
     assert "4 s long and its file 2.5 s" in e.do("task", "wait", task["id"])
+
+
+def configured(e):
+    """Settings for the tasks of all videos, but only of this test."""
+    e.env = {**e.env, "BLOODLINE_CONFIG": tempfile.mkdtemp(prefix="bl-config-", dir=CACHES)}
+    return os.path.realpath(e.env["BLOODLINE_CONFIG"])
+
+
+def test_task_shared(e):
+    """Tasks of all videos are in one T3 project, and the files stay with their video."""
+    config = configured(e); other = Editor("other", opened=False, env=e.env); own = tempfile.mkdtemp(prefix="bl-home-", dir=CACHES)
+    try:
+        one, two = e.task("start", "Draw", "--output", "a.png"), other.task("start", "Draw", "--output", "a.png")
+        assert os.path.realpath(e.sent(one["threadId"], "home")) == os.path.realpath(other.sent(two["threadId"], "home")) == config + "/t3"
+        for x, t in ((e, one), (other, two)):
+            assert x.sent(t["threadId"], "path").startswith(f"{x.dir}/library/{t['id']}/")
+            paint(x, t); wait_for(lambda: "ready" in x.do("library"))
+            assert os.path.exists(f"{x.dir}/{t['versions'][0]['src']}") and os.path.basename(x.dir) in t["title"]
+        assert len(json.loads(e.do("library", "--json"))) == len(json.loads(other.do("library", "--json"))) == 1
+        # A folder of the person's own, for both. Threads that exist stay where they are.
+        assert own in other.do("task", "project", own) and json.loads(e.do("task", "project", "--json"))["folder"] == os.path.realpath(own)
+        t = e.task("start", "Draw", "--output", "b.png")
+        assert e.sent(t["threadId"], "home") == os.path.realpath(own)
+        assert e.task("iterate", one["id"], "Again")["threadId"] == one["threadId"]
+        e.refuse("task", "project", own + "/missing")
+        os.rmdir(own); t = e.task("start", "Draw", "--output", "c.png")
+        assert "task project" in t["versions"][0]["error"]
+        assert "/t3" in e.do("task", "project", "default")
+        e.do("task", "retry", t["id"])
+        wait_for(lambda: "running" in e.do("task", "show", t["id"]))
+    finally: other.close()
+
+
+def test_task_model(e):
+    """Without a model the block says what to do. One command chooses it for all videos, and a retry fills the block."""
+    configured(e); e.write("t3-no-model", ""); e.write("t3-used", "claudeAgent claude-sonnet-5-5\ncodex gpt-6-luna\nclaudeAgent claude-sonnet-5-5")
+    task = e.task("start", "Draw", "--output", "card.png", "--at", 1, "--length", 2, "--track", "front")
+    v = task["versions"][0]
+    assert v["status"] == "failed" and v["error"].startswith("No model is chosen. See: bloodline task model") and "threadId" not in task, v
+    wait_for(lambda: "bloodline task model" in e.refuse("check"))
+    said = json.loads(e.do("task", "model", "--json"))
+    assert said == {"used": [{"provider": "claudeAgent", "model": "claude-sonnet-5-5"}, {"provider": "codex", "model": "gpt-6-luna"}]}, said
+    assert "bloodline task model codex gpt-6-luna" in e.do("task", "model")
+    for wrong in (("codex",), ("a", "b", "c"), ("two words", "x"), ("codex", "--json")): e.refuse("task", "model", *wrong)
+    # A name that T3 doesn't know: the answer lists those that it does.
+    e.do("task", "model", "claudeAgent", "wrong"); e.do("task", "retry", task["id"])
+    wait_for(lambda: "Advertised models: claude-opus-5-5" in e.do("task", "show", task["id"]))
+    assert "claude-sonnet-5-5" in e.do("task", "model", "claudeAgent", "claude-sonnet-5-5")
+    e.do("task", "retry", task["id"])
+    wait_for(lambda: "running" in e.do("task", "show", task["id"]))
+    task = json.loads(e.do("task", "show", task["id"], "--json"))
+    assert e.sent(task["threadId"], "model") == task["versions"][0]["model"] == "claudeAgent claude-sonnet-5-5" and "model" not in task
+    # The agent fails. Another model needs another thread, and the version and the block stay the same.
+    e.write(task["versions"][0]["runId"], "failed")
+    wait_for(lambda: e.state()["placeholders"][0]["status"] == "failed")
+    e.refuse("task", "retry", task["id"], "--model", "gpt-6-luna"); e.refuse("task", "show", task["id"], "--provider", "codex", "--model", "gpt-6-luna")
+    again = e.task("retry", task["id"], "--provider", "codex", "--model", "gpt-6-luna")
+    assert again["threadId"] != task["threadId"] and len(again["versions"]) == 1 and again["versions"][0]["src"] == v["src"]
+    assert e.sent(again["threadId"], "model") == "codex gpt-6-luna" and "fresh" not in again
+    paint(e, again); wait_for(lambda: not e.state()["placeholders"]); e.do("check")
+    assert alike(pixel(e.still(2), 300, 200), (0, 255, 255))
+    # That model stays with the task. A revision in a new thread gets the first request along.
+    assert e.task("iterate", task["id"], "Brighter")["threadId"] == again["threadId"]
+    paint(e, json.loads(e.do("task", "show", task["id"], "--json"))); wait_for(lambda: "running" not in e.do("task", "show", task["id"]))
+    third = e.task("iterate", task["id"], "Darker", "--provider", "claudeAgent", "--model", "claude-opus-5-5")
+    assert third["threadId"] != again["threadId"] and "The first request was: Draw" in e.sent(third["threadId"], "message")
+    e.do("task", "model", "default"); assert "provider" not in json.loads(e.do("task", "model", "--json"))
+
+
+def test_task_question(e):
+    """An agent's question shows up here and is answered here, and the same version goes on."""
+    e.do("seek", 2)
+    task = e.task("start", "Draw", "--output", "card.png", "--at", 1, "--length", 3, "--track", "front")
+    key, thread, v = task["id"], task["threadId"], task["versions"][0]
+    assert "BLOODLINE QUESTION:" in e.sent(thread, "message") and e.sent(thread, "message").endswith("Draw")
+    assert "isn't asking" in e.refuse("task", "answer", key, "Blue")
+    e.write(v["runId"], "question")
+    done = json.loads(e.do("task", "wait", key, "--json"))["tasks"][0]["versions"][0]
+    assert done["status"] == "waiting" and done["question"] == "Red or blue?\nBlue fits \"the sea\".", done
+    wait_for(lambda: e.state()["placeholders"][0].get("question", "").startswith("Red or blue?"))
+    assert "Red or blue?" in e.do("state") and "task answer" in e.refuse("check") and "Red or blue?" in e.do("task", "show", key)
+    assert json.loads(e.do("library", "--json"))[0]["question"].startswith("Red")
+    assert "Answer it first" in e.refuse("task", "iterate", key, "Bigger")
+    assert "Give an answer" in e.refuse("task", "answer", key, " ")
+    # A failed connection keeps the question.
+    e.write("t3-down", ""); assert "isn't running" in e.refuse("task", "answer", key, "Blue"); os.unlink(e.dir + "/t3-down")
+    e.do("task", "answer", key, 'Blue, like "$HOME"')
+    assert 'Blue, like "$HOME"' in e.sent(thread, "message")
+    now = json.loads(e.do("task", "show", key, "--json"))
+    assert now["threadId"] == thread and len(now["versions"]) == 1 and now["versions"][0]["status"] == "running" and "question" not in now["versions"][0]
+    assert e.sent(thread, "path") == f"{e.dir}/library/{key}/.v1/card.png"
+    # The next one is answered with the button and the terminal.
+    e.write(now["versions"][0]["runId"], "question")
+    wait_for(lambda: e.ask("where", "Answer")[0] == 0)
+    click_button(e, "Answer")
+    # The command waits at the prompt until somebody presses Return, and then shows the question.
+    time.sleep(1.5); e.poke("key", "enter"); time.sleep(1.5); e.poke("text", "Red then"); e.poke("key", "enter")
+    wait_for(lambda: "Red then" in e.sent(thread, "message"), 8)
+    now = json.loads(e.do("task", "show", key, "--json"))
+    assert [a["answer"] for a in now["versions"][0]["answers"]] == ['Blue, like "$HOME"', "Red then"]
+    # Somebody answers the third one in T3 Code. That counts too.
+    e.write(now["versions"][0]["runId"], "question"); wait_for(lambda: "Red or" in e.do("task", "show", key))
+    e.write(now["versions"][0]["runId"], "answered"); wait_for(lambda: "running" in e.do("task", "show", key))
+    now = json.loads(e.do("task", "show", key, "--json"))
+    assert now["versions"][0]["runId"] == f"{thread}:4"
+    # A run that winds down is still running, and what only T3 Code can answer says so.
+    e.write(now["versions"][0]["runId"], "winding"); assert "running" in e.do("task", "show", key)
+    e.write(now["versions"][0]["runId"], "waiting"); assert "only its window" in e.do("task", "show", key)
+    assert "https://" in e.refuse("task", "answer", key, "Yes")
+    paint(e, now); wait_for(lambda: not e.state()["placeholders"]); e.do("check")
+    assert alike(pixel(e.still(2), 300, 200), (0, 255, 255))
+    # Words in the middle of a sentence are no question. Neither is one after the file is there.
+    text = e.task("start", "Write"); e.write(text["versions"][0]["runId"], "mentions")
+    wait_for(lambda: "completed" in e.do("task", "show", text["id"]))
+
+
+def test_task_question_copied(e):
+    """Only the project that asked for an asset can answer its question. A copy just waits for the file."""
+    task = e.task("start", "Draw", "--output", "card.png", "--at", 1, "--length", 2, "--track", "front"); key = task["id"]
+    e.write(task["versions"][0]["runId"], "question"); wait_for(lambda: "Red or blue?" in e.do("task", "show", key))
+    copy = e.dir + "-copy"
+    try:
+        e.do("create", copy, "--from", e.dir)
+        assert "running" in e.do("task", "show", key, "--project", copy) and "isn't asking" in e.refuse("task", "answer", key, "Blue", "--project", copy)
+        e.do("task", "answer", key, "Blue"); paint(e, json.loads(e.do("task", "show", key, "--json")))
+        wait_for(lambda: "completed" in e.do("task", "show", key, "--project", copy)); assert os.path.exists(f"{copy}/{task['versions'][0]['src']}")
+    finally: shutil.rmtree(copy, ignore_errors=True)
 
 
 def test_task_results(e):
@@ -1408,7 +1536,7 @@ def test_tabs_duplicate(w):
     # And for agents.
     c = a.dir + "-third"
     try:
-        assert "Copied" in a.do("create", c, "--from", a.dir); assert json.load(open(c + "/project.json"))["clips"]
+        assert "Copied" in a.do("create", c, "--from", a.dir); assert json.loads(a.do("state", "--json", "--project", c))["project"]["clips"]
         # The tasks know their folder by its real name, however it was given.
         shutil.rmtree(c); c = a.dir + "-fourth"; link = w.caches + "/link"; os.symlink(os.path.dirname(a.dir), link)
         a.do("create", f"{link}/{os.path.basename(c)}/", "--from", a.dir)

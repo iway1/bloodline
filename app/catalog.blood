@@ -13,6 +13,8 @@ pub struct Asset {
     threadId: str = ""
     label: str = ""
     error: str = ""
+    /// What its agent wants to know before it goes on.
+    question: str = ""
     retry: bool = false
 }
 
@@ -22,11 +24,13 @@ pub struct Ghost {
     src: str
     task: str
     label: str
-    /// `starting`, `running`, `waiting` (for an answer in T3 Code) or `failed`.
+    /// `starting`, `running`, `waiting` (for an answer) or `failed`.
     status: str
     /// Seconds since it began.
     age: u64 = 0
     error: str = ""
+    /// What its agent wants to know. `waiting` without a question is something that only T3 Code can answer.
+    question: str = ""
     /// How large it's going to be, if whoever asked for it said so.
     w: u32 = 0u32
     h: u32 = 0u32
@@ -35,9 +39,12 @@ pub fn Ghost.failed(g: Ghost) -> bool { g.status == "failed" }
 /// `Generating 0:42`
 pub fn Ghost.says(g: Ghost) -> str {
     if g.failed() { return "Failed" }
-    if g.status == "waiting" { return "Waiting for an answer in T3 Code" }
+    if g.question.len() > 0 { return "Has a question" }
+    if g.status == "waiting" { return "Waiting for you in T3 Code" }
     "Generating ${g.took()}"
 }
+/// The question itself and how to answer it, for commands. A block only has room to say that there is one.
+pub fn Ghost.asks(g: Ghost) -> str { if g.question.len() == 0 { "" } else { ": ${g.question} Answer: bloodline task answer ${g.task} \"...\"" } }
 pub fn Ghost.took(g: Ghost) -> str { "${g.age / 60}:${if g.age % 60 < 10 { "0" } else { "" }}${g.age % 60}" }
 
 /// What a command needs to know about the task that it started.
@@ -65,7 +72,7 @@ priv struct Request {
     json: bool = false
 }
 
-priv const ONLY_START: [str; 9] = ["output", "provider", "model", "label", "size", "at", "length", "track", "id"]
+priv const ONLY_START: [str; 7] = ["output", "label", "size", "at", "length", "track", "id"]
 
 pub fn catalog_command(dir: str, root: str, here: str, w: Words) -> str needs { Mac } fails { Oops } {
     if Mac.stamp("$dir/project.json") == 0i64 { fail oops("There's no project.json in $dir.") }
@@ -86,15 +93,16 @@ pub fn catalog_command(dir: str, root: str, here: str, w: Words) -> str needs { 
             if op != "start" { fail oops("Only task start takes --$key.") }
             if w.option(key).trim().len() == 0 { fail oops("Give --$key a value.") }
         }
+        for key in ["provider", "model"] { if w.named.contains(key) && op != "start" && op != "iterate" && op != "retry" { fail oops("Only task start, iterate and retry take --$key.") } }
+        q.provider = w.option("provider").trim().clone()
+        q.model = w.option("model").trim().clone()
+        if (q.provider.len() == 0) != (q.model.len() == 0) || (w.named.contains("model") && q.model.len() == 0) { fail oops("Give both --provider and --model.") }
         if (op == "" || op == "list") && w.all.len() <= 2 { q.action = "tasks" }
         else if op == "show" && w.all.len() == 3 { q.id = w.at(2) }
         else if op == "start" && w.all.len() == 3 {
             q.prompt = w.at(2)
             q.output = w.option("output")
-            q.title = if q.output.len() > 0 { "Bloodline · ${q.output}" } else { "Bloodline · ${file_name(dir)}" }
-            q.provider = w.option("provider")
-            q.model = w.option("model")
-            if (q.provider.len() == 0) != (q.model.len() == 0) { fail oops("Give both --provider and --model.") }
+            q.title = if q.output.len() > 0 { "${file_name(dir)} · ${q.output}" } else { file_name(dir) }
             q.label = w.option("label")
             if w.named.contains("size") {
                 let two = w.option("size").split("x")
@@ -106,13 +114,31 @@ pub fn catalog_command(dir: str, root: str, here: str, w: Words) -> str needs { 
             if !q.hold { for key in ["length", "track", "id"] { if w.named.contains(key) { fail oops("--$key goes with --at, which places the asset.") } } }
             if q.hold && q.output.len() == 0 { fail oops("Give --output a filename such as reaction.mp4 to place it.") }
         } else if op == "iterate" && w.all.len() == 4 { q.id = w.at(2); q.prompt = w.at(3); q.hold = w.named.contains("swap") }
+        else if op == "answer" && (w.all.len() == 3 || w.all.len() == 4) { q.id = w.at(2); q.prompt = w.at(3) }
         else if (op == "retry" || op == "launch") && w.all.len() == 3 { q.id = w.at(2) }
-        else { fail oops("Use bloodline task start \"instructions\" [--output file] [--at 3], task list, task show <id>, task wait <id>, task iterate <id> \"changes\" [--swap] or task retry <id>.") }
+        else { fail oops("Use bloodline task start \"instructions\" [--output file] [--at 3], task list, task show <id>, task wait <id>, task answer <id> \"answer\", task iterate <id> \"changes\" [--swap], task retry <id>, task model or task project.") }
     }
     if (op == "start" || op == "iterate") && q.prompt.trim().len() == 0 { fail oops("Give the task instructions.") }
     // A reservation is only for this program to read.
     if q.hold { q.json = true }
     ask_library(dir, q)?
+}
+
+/// `task model` and `task project` are the same for all videos, so they work anywhere.
+pub fn task_setting(dir: str, root: str, here: str, w: Words) -> str needs { Mac } fails { Oops } {
+    let op = w.at(1)
+    for name in w.named.keys_view() { if name != "json" && name != "project" { fail oops("task $op has no option --$name.") } }
+    let value: str = ""
+    if op == "model" {
+        if w.all.len() == 4 { value = "${w.at(2)} ${w.at(3)}" } else if w.all.len() == 3 && w.at(2) == "default" { value = "default" }
+        else if w.all.len() != 2 { fail oops("Use bloodline task model, task model <provider> <model> or task model default.") }
+        for i in 2..w.all.len() { if w.at(i).len() == 0 || w.at(i).starts_with("-") || w.at(i).contains(" ") || w.at(i).contains("\n") { fail oops("A provider and a model are one word each, such as claudeAgent claude-sonnet-5-5.") } }
+    } else {
+        if w.all.len() == 3 { value = if w.at(2) == "default" || w.at(2).starts_with("/") { w.at(2) } else { "$here/${w.at(2)}" } }
+        else if w.all.len() != 2 { fail oops("Use bloodline task project, task project <folder> or task project default.") }
+        if w.all.len() == 3 && w.at(2).len() == 0 { fail oops("Give a folder.") }
+    }
+    ask_library(dir, Request { root: root.clone(), action: op.clone(), id: move value, json: w.named.contains("json") })?
 }
 
 priv fn ask_library(dir: str, q: Request) -> str needs { Mac } fails { Oops } {

@@ -106,6 +106,43 @@ static BOOL remember(NSString *dir, NSDictionary *t) {
     [NSFileManager.defaultManager createDirectoryAtPath:binding(dir).stringByDeletingLastPathComponent withIntermediateDirectories:YES attributes:nil error:nil];
     return [json(identity(dir,t)) writeToFile:binding(dir) atomically:YES];
 }
+// What this person chose for the tasks of all videos: one line of text each, beside the global instructions.
+static NSString *configFolder(void) { return NSProcessInfo.processInfo.environment[@"BLOODLINE_CONFIG"] ?: join(NSHomeDirectory(), @".bloodline"); }
+static NSString *setting(NSString *name) {
+    NSString *s = [NSString stringWithContentsOfFile:join(configFolder(), name) encoding:NSUTF8StringEncoding error:nil];
+    return [s stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+}
+static BOOL choose(NSString *name, NSString *value) {
+    NSString *path = join(configFolder(), name);
+    if (!value.length) return !unlink(path.fileSystemRepresentation) || errno == ENOENT;
+    [NSFileManager.defaultManager createDirectoryAtPath:configFolder() withIntermediateDirectories:YES attributes:nil error:nil];
+    return [[value stringByAppendingString:@"\n"] writeToFile:path atomically:YES encoding:NSUTF8StringEncoding error:nil];
+}
+// `claudeAgent claude-sonnet-5-5`, or nothing.
+static NSArray *chosenModel(void) {
+    NSArray *two = [setting(@"task-model") componentsSeparatedByString:@" "];
+    return two.count == 2 ? two : nil;
+}
+// The folder that is one T3 project for the tasks of all videos. The assets stay with their video.
+static NSString *sharedHome(void) { return setting(@"task-project").length ? setting(@"task-project") : join(configFolder(), @"t3"); }
+
+// Agents ask by ending their reply with this. A question asked with a tool of T3's could only be answered there.
+static NSString *const ASKS = @"BLOODLINE QUESTION:";
+static NSString *questionIn(NSString *reply) {
+    if (![reply isKindOfClass:NSString.class]) return nil;
+    NSRange at = [reply rangeOfString:ASKS options:NSBackwardsSearch];
+    if (at.location == NSNotFound) return nil;
+    NSRange line = [reply lineRangeForRange:NSMakeRange(at.location, 0)];
+    NSString *before = [reply substringWithRange:NSMakeRange(line.location, at.location - line.location)];
+    // Bold or a heading is fine. The words in the middle of a sentence aren't a question.
+    if ([before stringByTrimmingCharactersInSet:[NSCharacterSet characterSetWithCharactersInString:@" \t*_#>`"]].length) return nil;
+    NSString *asked = [reply substringFromIndex:NSMaxRange(at)];
+    NSUInteger from = 0;
+    while (from < asked.length && [@" \t\r\n*_`" containsString:[asked substringWithRange:NSMakeRange(from, 1)]]) from++;
+    asked = [[asked substringFromIndex:from] stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+    return asked.length ? asked : nil;
+}
+
 static int lock(NSString *dir) {
     int fd = open(dir.fileSystemRepresentation, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
     if (fd >= 0 && flock(fd, LOCK_EX | LOCK_NB)) { close(fd); return -1; }
@@ -195,6 +232,14 @@ static void refresh(NSString *project, NSString *dir, NSMutableDictionary *t) {
     if ([current isEqual:t]) {
         NSString *status = update[@"status"];
         if ([update[@"link"] isKindOfClass:NSString.class]) t[@"link"] = update[@"link"];
+        if (update[@"model"]) v[@"model"] = update[@"model"];
+        NSString *asked = [status isEqual:@"completed"] && !file(join(inbox(dir, [t[@"versions"] count]), t[@"name"]), NO) ? questionIn(update[@"reply"]) : nil;
+        if (asked && update[@"latest"] && ![update[@"latest"] isEqual:v[@"runId"]]) {
+            // Somebody answered in the thread itself. That run goes on with this version.
+            v[@"runId"] = update[@"latest"];
+            status = @"running"; asked = nil;
+        }
+        if (asked) { status = @"waiting"; v[@"question"] = asked; } else [v removeObjectForKey:@"question"];
         if ([status isEqual:@"completed"]) {
             status = publish(dir, t, v, update[@"reply"]);
             if (!status) { t[@"notice"] = @"Couldn't publish the task output."; close(fd); return; }
@@ -208,7 +253,7 @@ static void refresh(NSString *project, NSString *dir, NSMutableDictionary *t) {
 
 // Only explicit launches read guidance. Never include a linked file in a thread.
 static NSString *guidance(NSString *root, NSString *projectLibrary, NSString **error) {
-    NSString *global = NSProcessInfo.processInfo.environment[@"BLOODLINE_CONFIG"] ?: join(NSHomeDirectory(), @".bloodline");
+    NSString *global = configFolder();
     NSMutableString *text = [NSMutableString stringWithFormat:
         @"Asset tool executable (quote this path and run each subcommand with --help for options): %@\n"
          "Commands: capture GAME TICK_OR_RANGE (60 ticks/sec, e.g. 300..600), reaction PROMPT, narrate TEXT.\n"
@@ -239,6 +284,8 @@ static NSString *guidance(NSString *root, NSString *projectLibrary, NSString **e
 // Reserving a version is quick and local, so its path can go on the timeline at once. The lock stays
 // with this process until `release` hands it to the one that talks to the controller, or `drop` gives up.
 static int held = -1;
+static NSString *const BUSY = @"This task is still running. See task show first.";
+static NSString *const ELSEWHERE = @"T3 Code itself is asking for a permission or an answer, and only its window can give that:";
 static NSMutableDictionary *reserve(NSString *project, NSDictionary *q, NSString **error) {
     NSString *root = join(project, @"library"), *action = q[@"action"];
     NSString *rules = guidance(q[@"root"], root, error);
@@ -252,7 +299,7 @@ static NSMutableDictionary *reserve(NSString *project, NSDictionary *q, NSString
     // The window checks on tasks now and then, and only for a moment.
     for (int i = 0; fd < 0 && i < 20 && !active([readTask(dir)[@"versions"] lastObject]); i++) { usleep(25000); fd = lock(dir); }
     if (fd < 0) {
-        *error = active([readTask(dir)[@"versions"] lastObject]) ? @"This task is still running. See task show first." : @"No such task or another request is updating it.";
+        *error = active([readTask(dir)[@"versions"] lastObject]) ? BUSY : @"No such task or another request is updating it.";
         return nil;
     }
     BOOL good = NO;
@@ -270,9 +317,11 @@ static NSMutableDictionary *reserve(NSString *project, NSDictionary *q, NSString
             [t removeObjectForKey:@"follow"];
             if (!t || !local(dir, t)) { *error = @"No local controller for this task."; return nil; }
             NSString *status = [t[@"versions"] lastObject][@"status"];
-            if (active([t[@"versions"] lastObject])) { *error = @"This task is still running. See task show first."; return nil; }
+            if (active([t[@"versions"] lastObject])) { *error = [t[@"versions"] lastObject][@"question"] ? @"This task has a question. Answer it first with task answer." : BUSY; return nil; }
             if (retry && ![status isEqual:@"failed"]) { *error = @"Only a failed task can be retried. Use task iterate for another version."; return nil; }
         }
+        // A thread keeps its model, so another one needs another thread. The old one stays until T3 has the new one.
+        if (!fresh && [q[@"model"] length]) { t[@"provider"] = q[@"provider"]; t[@"model"] = q[@"model"]; if (t[@"threadId"]) t[@"fresh"] = @YES; }
         if (blood(t[@"name"])) t[@"source"] = shared(key,t[@"name"]);
         if (!bl_controller(t[@"controller"], project)) { *error = @"This controller isn't installed."; return nil; }
         NSUInteger n = [t[@"versions"] count] + (retry ? 0 : 1);
@@ -285,17 +334,23 @@ static NSMutableDictionary *reserve(NSString *project, NSDictionary *q, NSString
         NSString *prompt = retry ? failed[@"prompt"] : q[@"prompt"];
         NSString *previous = n == 1 ? @"" : [NSString stringWithFormat:@"Previous published versions are in %@ (v1, v2, etc.). ",dir];
         if (retry) previous = [previous stringByAppendingString:@"The last attempt at this version failed, so do it again. "];
+        // A thread that hasn't seen the first request needs it to understand the changes.
+        if (again && (!t[@"threadId"] || t[@"fresh"])) previous = [previous stringByAppendingFormat:@"The first request was: %@\n", [t[@"versions"] firstObject][@"prompt"]];
+        for (NSDictionary *a in failed[@"answers"]) previous = [previous stringByAppendingFormat:@"You asked: %@\nThe answer was: %@\n", a[@"question"], a[@"answer"]];
         if (again && blood(t[@"name"])) previous = [previous stringByAppendingFormat:@"Use the editable asset at %@ as your starting point if present. ", join(project,t[@"source"])];
         NSString *message = [NSString stringWithFormat:
             @"Bloodline background task, version %lu. Video project (absolute path): %@\n%@"
-             "Even if your working directory differs, write the deliverables only in this video project. Leave project.json, other files and previous versions untouched. "
+             "Even if your working directory differs, write the deliverables only in this video project. The T3 project is shared by other videos, so leave nothing in its folder. Leave project.json, other files and previous versions untouched. "
              "Put all new outputs directly in this existing absolute folder: %@\n"
-             "Primary output: %@. %@\n\n%@",
+             "Primary output: %@. %@\n"
+             "Nobody watches this thread. If you can't go on without a decision, don't use a question tool. Leave out the primary output and end your reply with a line "
+             "that begins with %@ followed by the question and its choices. The answer comes as your next message, and then you go on with this version.\n\n%@",
              (unsigned long)n, project, previous, stage, join(stage, t[@"name"]),
-             [t[@"text"] boolValue] ? @"For a text answer simply reply in this thread." : @"Write the finished file there before replying.", [rules stringByAppendingString:prompt]];
-        NSDictionary *v = @{@"runId":@"", @"prompt":prompt, @"status":@"starting", @"started":@((long long)NSDate.date.timeIntervalSince1970), @"src":source(t,n), @"version":@(n)};
+             [t[@"text"] boolValue] ? @"For a text answer simply reply in this thread." : @"Write the finished file there before replying.", ASKS, [rules stringByAppendingString:prompt]];
+        NSMutableDictionary *v = [@{@"runId":@"", @"prompt":prompt, @"status":@"starting", @"started":@((long long)NSDate.date.timeIntervalSince1970), @"src":source(t,n), @"version":@(n)} mutableCopy];
+        if (failed[@"answers"]) v[@"answers"] = failed[@"answers"];
         if (retry) [t[@"versions"] removeLastObject];
-        [t[@"versions"] addObject:[v mutableCopy]];
+        [t[@"versions"] addObject:v];
         if (![message writeToFile:join(dir, @".message") atomically:YES encoding:NSUTF8StringEncoding error:nil] || !remember(dir, t) || !save(dir,t)) {
             rmdir(stage.fileSystemRepresentation);
             *error = @"Couldn't save the task."; return nil;
@@ -365,13 +420,27 @@ static NSDictionary *launch(NSString *project, NSString *key, NSString **error) 
         unlink(join(dir, @".message").fileSystemRepresentation);
         if (!message) return fail(dir, t, @"The message for this task is missing. Retry it.");
         id<BLController> agent = bl_controller(t[@"controller"], project);
-        NSString *thread = t[@"threadId"];
-        if (![t[@"title"] length]) t[@"title"] = [@"Bloodline · " stringByAppendingString:t[@"name"]];
-        NSDictionary *handle = thread ? [agent resume:thread message:message error:&why] : [agent start:message options:t error:&why];
+        NSString *thread = t[@"fresh"] ? nil : t[@"threadId"];
+        if (![t[@"title"] length]) t[@"title"] = [NSString stringWithFormat:@"%@ · %@", project.lastPathComponent, t[@"name"]];
+        NSDictionary *handle;
+        if (thread) handle = [agent resume:thread message:message error:&why];
+        else {
+            NSMutableDictionary *how = [@{@"title":t[@"title"], @"home":sharedHome()} mutableCopy];
+            NSArray *model = [t[@"model"] length] ? @[t[@"provider"] ?: @"", t[@"model"]] : chosenModel();
+            if (model) { how[@"provider"] = model[0]; how[@"model"] = model[1]; }
+            // Somebody else's folder keeps the name it has. Ours is made when it's needed.
+            if (!setting(@"task-project").length) {
+                how[@"homeTitle"] = @"Bloodline";
+                [NSFileManager.defaultManager createDirectoryAtPath:how[@"home"] withIntermediateDirectories:YES attributes:nil error:nil];
+            }
+            if (!file(how[@"home"], YES)) return fail(dir, t, [NSString stringWithFormat:@"The folder %@ for tasks isn't there. See: bloodline task project", how[@"home"]]);
+            handle = [agent start:message options:how error:&why];
+        }
         if (!handle) return fail(dir, t, why ?: @"T3 Code didn't start the task.");
         if (!component(handle[@"threadId"]) || ![handle[@"runId"] isKindOfClass:NSString.class] || ![handle[@"runId"] length] ||
             (thread && ![handle[@"threadId"] isEqual:thread])) return fail(dir, t, @"The controller didn't confirm the run. Check T3 Code before retrying.");
         t[@"threadId"] = handle[@"threadId"];
+        [t removeObjectForKey:@"fresh"];
         if ([handle[@"link"] isKindOfClass:NSString.class]) t[@"link"] = handle[@"link"];
         NSMutableDictionary *v = [t[@"versions"] lastObject];
         v[@"runId"] = handle[@"runId"];
@@ -379,6 +448,82 @@ static NSDictionary *launch(NSString *project, NSString *key, NSString **error) 
         if (!remember(dir, t) || !save(dir, t)) *error = [NSString stringWithFormat:@"Started %@ but couldn't save the task.", t[@"threadId"]];
         return t;
     } @finally { close(fd); }
+}
+
+// The answer goes to the thread that asked, and its next run goes on with the same version.
+static NSDictionary *reply(NSString *project, NSString *key, NSString *text, NSString **error) {
+    NSString *dir = component(key) ? join(join(project, @"library"), key) : nil;
+    NSMutableDictionary *t = dir ? readTask(dir) : nil;
+    if (!t) { *error = @"No such task in this project."; return nil; }
+    refresh(project, dir, t);
+    NSMutableDictionary *v = [t[@"versions"] lastObject];
+    NSString *asked = v[@"question"];
+    if (!asked) {
+        *error = t[@"notice"] ?: [v[@"status"] isEqual:@"waiting"] ? [NSString stringWithFormat:@"%@ %@", ELSEWHERE, t[@"link"] ?: @""] : @"This task isn't asking anything. See task show.";
+        return nil;
+    }
+    if (!text.length && isatty(STDIN_FILENO)) {
+        fprintf(stderr, "%s asks:\n%s\n\nYour answer: ", label(t).UTF8String, asked.UTF8String);
+        char *line = NULL; size_t cap = 0;
+        ssize_t n = getline(&line, &cap, stdin);
+        if (n > 0) text = [[NSString alloc] initWithBytes:line length:n encoding:NSUTF8StringEncoding];
+        free(line);
+    }
+    text = [text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+    if (!text.length) { *error = [NSString stringWithFormat:@"Give an answer: bloodline task answer %@ \"...\"\n%@", key, asked]; return nil; }
+    // The window checks on tasks now and then, and only for a moment.
+    int fd = lock(dir);
+    for (int i = 0; fd < 0 && i < 40; i++) { usleep(25000); fd = lock(dir); }
+    if (fd < 0) { *error = @"Another request is updating this task. Try again."; return nil; }
+    @try {
+        // Whoever was quicker has answered it.
+        [t removeObjectForKey:@"notice"];
+        if (![readTask(dir) isEqual:t]) { *error = @"This task has changed in the meantime. See task show."; return nil; }
+        NSUInteger n = [t[@"versions"] count];
+        NSString *message = [NSString stringWithFormat:
+            @"The answer to your question about version %lu: %@\n\nGo on with the request. Everything said before still holds. Primary output: %@. If you need another decision, ask again with %@",
+            (unsigned long)n, text, join(inbox(dir, n), t[@"name"]), ASKS];
+        NSDictionary *handle = [bl_controller(t[@"controller"], project) resume:t[@"threadId"] message:message error:error];
+        if (!handle) return nil;
+        if (![handle[@"threadId"] isEqual:t[@"threadId"]] || ![handle[@"runId"] isKindOfClass:NSString.class] || ![handle[@"runId"] length]) {
+            *error = @"T3 Code didn't confirm the answer. See task show before answering again."; return nil;
+        }
+        v[@"runId"] = handle[@"runId"];
+        v[@"status"] = @"running";
+        v[@"answers"] = [v[@"answers"] ?: @[] arrayByAddingObject:@{@"question":asked, @"answer":text}];
+        [v removeObjectForKey:@"question"];
+        if (!save(dir, t)) *error = @"Sent the answer but couldn't save the task.";
+        return t;
+    } @finally { close(fd); }
+}
+
+// `task model` and `task project`: what tasks of all videos use. Without a value they say what that is.
+static NSDictionary *settings(NSString *project, NSDictionary *q, NSString **error) {
+    BOOL model = [q[@"action"] isEqual:@"model"];
+    NSString *value = q[@"id"];
+    if (value.length) {
+        BOOL reset = [value isEqual:@"default"];
+        if (!model && !reset) {
+            char real[PATH_MAX];
+            if (!realpath(value.fileSystemRepresentation, real) || !file(@(real), YES)) { *error = [NSString stringWithFormat:@"%@ isn't a folder.", value]; return nil; }
+            value = @(real);
+        }
+        if (!choose(model ? @"task-model" : @"task-project", reset ? nil : value)) { *error = [NSString stringWithFormat:@"Can't write to %@.", configFolder()]; return nil; }
+    }
+    NSString *home = sharedHome();
+    if (!model) return @{@"folder":home, @"say":[NSString stringWithFormat:@"New tasks of all videos go to one T3 project, %@. Tasks that have a thread stay where they are, and assets stay with their video.", home]};
+    NSArray *now = chosenModel();
+    NSMutableString *say = now ? [NSMutableString stringWithFormat:@"New tasks of all videos use %@ %@.", now[0], now[1]] :
+        [@"No model is chosen, so new tasks use T3 Code's default, if it has one." mutableCopy];
+    if (value.length) [say appendString:@" Do a task again that failed: bloodline task retry <id>"];
+    NSArray *used = value.length ? @[] : [bl_controller(@"t3", project) modelsUsedIn:[NSOrderedSet orderedSetWithArray:@[project, home, q[@"root"]]].array];
+    if (!value.length) {
+        for (NSDictionary *m in used) [say appendFormat:@"%@\n  bloodline task model %@ %@", m == used.firstObject ? @"\nUsed in T3 Code lately:" : @"", m[@"provider"], m[@"model"]];
+        if (!used.count) [say appendString:@"\nChoose one with: bloodline task model <provider> <model>, for example claudeAgent claude-sonnet-5-5"];
+    }
+    NSMutableDictionary *all = [@{@"used":used, @"say":say} mutableCopy];
+    if (now) { all[@"provider"] = now[0]; all[@"model"] = now[1]; }
+    return all;
 }
 
 static NSArray *names(NSString *dir) {
@@ -407,6 +552,7 @@ static NSDictionary *catalog(NSString *project, BOOL poll, NSString *only) {
                 @"src":src, @"status":active(v) ? @"loading" : [v[@"status"] isEqual:@"completed"] ? @"ready" : @"failed", @"label":label(t),
                 @"retry":n == [t[@"versions"] count] && [v[@"status"] isEqual:@"failed"] ? @YES : @NO} mutableCopy];
             if (v[@"error"]) row[@"error"] = v[@"error"];
+            if (v[@"question"]) row[@"question"] = v[@"question"];
             if (blood(t[@"name"])) row[@"source"] = shared(key,t[@"name"]);
             if (file(folder,YES)) {
                 for (NSString *name in names(folder)) {
@@ -457,6 +603,8 @@ static NSData *summary(id value) {
         for (NSDictionary *v in item[@"versions"]) {
             [s appendFormat:@"  %@  %@  %@\n",v[@"status"],v[@"src"],v[@"prompt"]];
             if (v[@"notice"]) [s appendFormat:@"  %@\n",v[@"notice"]];
+            if (v[@"question"]) [s appendFormat:@"  It asks: %@\n  Answer with: bloodline task answer %@ \"...\"\n",v[@"question"],item[@"id"]];
+            else if ([v[@"status"] isEqual:@"waiting"]) [s appendFormat:@"  %@ %@\n",ELSEWHERE,item[@"link"] ?: @""];
             if (v[@"error"]) [s appendFormat:@"  %@\n",v[@"error"]];
             if ([v[@"status"] isEqual:@"failed"] && v[@"reply"]) [s appendFormat:@"  %@\n",v[@"reply"]];
         }
@@ -478,6 +626,11 @@ int64_t bl_catalog(const uint8_t *p, size_t len, const uint8_t *request, size_t 
     NSString *error, *action = q[@"action"], *root = join(project,@"library");
     id value;
     if ([action isEqual:@"show"] && !component(q[@"id"])) error = @"Give the task ID.";
+    else if ([action isEqual:@"model"] || [action isEqual:@"project"]) {
+        NSDictionary *all = settings(project,q,&error);
+        NSMutableDictionary *plain = [all mutableCopy]; [plain removeObjectForKey:@"say"];
+        return answer(error ? [error dataUsingEncoding:NSUTF8StringEncoding] : [q[@"json"] boolValue] ? json(plain) : [all[@"say"] dataUsingEncoding:NSUTF8StringEncoding],out,cap,error != nil);
+    }
     else if (!mkdirOne(root)) error = @"Can't open the project's library folder.";
     else if ([action isEqual:@"import"]) value = importFile(root,q[@"id"],&error);
     else if ([@[@"start", @"iterate", @"retry"] containsObject:action]) {
@@ -496,6 +649,7 @@ int64_t bl_catalog(const uint8_t *p, size_t len, const uint8_t *request, size_t 
         else if ([action isEqual:@"drop"]) { drop(dir,t); value = @[]; }
         else { release(project,dir,t); if ([q[@"clip"] length]) t[@"clip"] = q[@"clip"]; value = t; }
     }
+    else if ([action isEqual:@"answer"]) value = reply(project,q[@"id"],q[@"prompt"],&error);
     else if ([action isEqual:@"launch"]) value = launch(project,q[@"id"],&error);
     else {
         NSDictionary *c = catalog(project,YES,q[@"id"]);
@@ -543,6 +697,7 @@ int64_t bl_ghost(const uint8_t *p, size_t len, const uint8_t *s, size_t n, uint8
     if (why.length > 120) why = [[why substringToIndex:[why rangeOfComposedCharacterSequenceAtIndex:119].location] stringByAppendingString:@"…"];
     if (!active(v) && !why.length) why = @"The task stopped in T3 Code.";
     NSMutableDictionary *g = [@{@"src":src, @"task":t[@"id"], @"label":label(t), @"status":v[@"status"], @"age":@(MAX(age,0)), @"error":active(v) ? @"" : why} mutableCopy];
+    if (active(v) && [v[@"question"] isKindOfClass:NSString.class]) g[@"question"] = v[@"question"];
     for (NSString *k in @[@"w", @"h"]) if ([t[k] isKindOfClass:NSNumber.class] && [t[k] intValue] > 0) g[k] = t[k];
     return answer(json(g),out,cap,NO);
 } }
@@ -645,11 +800,13 @@ static NSString *copyProject(NSString *from, NSString *to) {
         // Another version from here gets a thread of its own, which finds the earlier ones as files.
         [t removeObjectForKey:@"threadId"];
         [t removeObjectForKey:@"link"];
+        [t removeObjectForKey:@"fresh"];
         NSMutableDictionary *v = [t[@"versions"] lastObject];
         NSUInteger n = [t[@"versions"] count];
         BOOL missing = !file(join(join(dir, version(n)), t[@"name"]), NO);
         if (active(v) || ([v[@"status"] isEqual:@"completed"] && missing && [fm fileExistsAtPath:join(join(origin, version(n)), t[@"name"])])) {
-            if (!active(v)) v[@"status"] = @"running";
+            // Only the first project can answer. This one hears of it when the file is there.
+            v[@"status"] = @"running"; [v removeObjectForKey:@"question"];
             if (!t[@"follow"]) t[@"follow"] = origin;
             [fm removeItemAtPath:inbox(dir, n) error:nil];
         }

@@ -15,6 +15,8 @@ pub enum Msg {
     BloodAction { src: str, what: str }
     Reveal { src: str }
     Retry { task: str }
+    /// Opens the terminal with the command that shows a task's question and asks for the answer.
+    Answer { task: str }
     Do { what: Act }
     Tall { ev: ui.DragEvent }
     Panel { ev: ui.DragEvent }
@@ -172,6 +174,12 @@ pub fn Ui.on(mut u: Ui, move m: Msg) {
         }
         .Reveal { src } => u.wishes.push(.Reveal { src: src.clone() })
         .Retry { task } => u.wishes.push(.Retry { task: task.clone() })
+        .Answer { task } => {
+            if !u.term.open { u.act(.Terminal) } else { u.term.want_focus = true }
+            // Return is for the person, because something else may be running in there.
+            u.term.typed.push("bloodline task answer $task")
+            u.tell("Press Return in the terminal to read the question and answer it.", false)
+        }
         .BloodAction { src, what } => u.wishes.push(.BloodAction { src: src.clone(), what: what.clone() })
         .AssetAction { src, replace } => u.wishes.push(.UseAsset { src: src.clone(), replace })
         .Choose { id } => u.pick = id.clone()

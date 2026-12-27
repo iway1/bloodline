@@ -155,6 +155,7 @@ priv fn tab_row(mut v: ui.View<Msg>, u: Ui) {
 /// What there is to say about a tab, and its color.
 priv fn tab_note(t: TabInfo) -> (str, u32) {
     if t.failed > 0 { return ("${t.failed} failed", ALARM) }
+    if t.asking > 0 { return (if t.asking == 1 { "1 question" } else { "${t.asking} questions" }, 0xffd23e) }
     if t.loading > 0 { return ("${t.loading} loading", 0xffd23e) }
     if t.exporting { return ("exporting", FRESH) }
     if t.ready { return ("ready", FRESH) }
@@ -418,7 +419,7 @@ priv fn block(mut v: ui.View<Msg>, u: Ui, c: Clip) {
                     v.system_symbol("s", if loading { "hourglass" } else if wrong { "exclamationmark.triangle.fill" } else { symbol(c.src) }, 13.0, 10.0, ui.FACE_BOLD, ui.IconTint.Color { color: hue(if wrong { 0xffffff } else { tint(c.src) }) })
                     say(mut v, "id", c.id, 11.5, 0xffffff, ui.FACE_MEDIUM)
                     if loading { if ghost is .Some(g) { say(mut v, "loading", g.says(), 10.5, 0xffd23e, ui.FACE_MEDIUM) } }
-                    if update is .Some(g) { say(mut v, "update", if g.failed() { "Update failed: ${g.error}" } else { if g.status == "waiting" { "Update waits for an answer in T3 Code" } else { "Updating ${g.took()}" } }, 10.5, if g.failed() { ALARM } else { 0xffd23e }, ui.FACE_MEDIUM) }
+                    if update is .Some(g) { say(mut v, "update", if g.failed() { "Update failed: ${g.error}" } else { if g.status == "waiting" { "Update: ${lower(g.says())}" } else { "Updating ${g.took()}" } }, 10.5, if g.failed() { ALARM } else { 0xffd23e }, ui.FACE_MEDIUM) }
                     else if u.falls_short(c) is .Some(by) { say(mut v, "short", "file ends ${short(std.f64.round(by * 10.0) / 10.0)} s early", 10.5, 0xffd23e, ui.FACE_MEDIUM) }
                     if c.asset.len() > 0 { say(mut v, "binding", c.binding(), 10.5, QUIET, ui.FACE_MEDIUM) }
                     let note = note_of(u, c.src)
@@ -437,6 +438,13 @@ priv fn block(mut v: ui.View<Msg>, u: Ui, c: Clip) {
                 v.col("again", ui.Box { w: .Fill, h: .Fill, align: .End, justify: .End, pad: ui.Insets.xy(6.0, 5.0) }) { mut v =>
                     let small = v.style(ui.Style { radius: 5.0, bg: .Some(hue(RAISED)), hover_bg: .Some(hue(LINES)), font: ui.Font.sized(11.0, ui.FACE_MEDIUM), color: .Some(hue(TEXT)) })
                     v.button_box("retry", "Retry", .Fixed { pt: 50.0 }, .Fixed { pt: 20.0 }, small, .Retry { task: again.clone() })
+                }
+            }
+            let asking = if ghost is .Some(g) { if g.question.len() > 0 { g.task.clone() } else { "" } } else if update is .Some(g) { if g.question.len() > 0 { g.task.clone() } else { "" } } else { "" }
+            if asking.len() > 0 && wide > 90.0 && tall > 40.0 {
+                v.col("asking", ui.Box { w: .Fill, h: .Fill, align: .End, justify: .End, pad: ui.Insets.xy(6.0, 5.0) }) { mut v =>
+                    let small = v.style(ui.Style { radius: 5.0, bg: .Some(hue(RAISED)), hover_bg: .Some(hue(LINES)), font: ui.Font.sized(11.0, ui.FACE_MEDIUM), color: .Some(hue(TEXT)) })
+                    v.button_box("answer", "Answer", .Fixed { pt: 58.0 }, .Fixed { pt: 20.0 }, small, .Answer { task: asking.clone() })
                 }
             }
             if u.flashes.lookup(c.id) is .Some(f) {
@@ -490,7 +498,7 @@ priv fn asset_list(mut v: ui.View<Msg>, u: Ui) {
                 let ready = a.status == "ready"
                 let row = v.style(ui.Style { radius: 7.0, bg: .Some(hue(RAISED)), pad: ui.Insets.xy(9.0, 6.0), clip_children: true })
                 let editable = a.source.len() > 0 && ready
-                v.col_ix(i, ui.Box { w: .Fill, h: .Fixed { pt: if editable { 86.0 } else { 58.0 } }, gap: 4.0, style: row }) { mut v =>
+                v.col_ix(i, ui.Box { w: .Fill, h: .Fixed { pt: if editable || a.question.len() > 0 { 86.0 } else { 58.0 } }, gap: 4.0, style: row }) { mut v =>
                     v.stack("title", ui.Box { w: .Fill, h: .Fixed { pt: 18.0 } }) { mut v =>
                         if ready {
                             let clear = v.style(ui.Style { font: ui.Font.sized(0.0, 0u8), hover_bg: .Some(faint(0xffffff, 0.08)) })
@@ -504,7 +512,7 @@ priv fn asset_list(mut v: ui.View<Msg>, u: Ui) {
                         }
                     }
                     v.row("actions", ui.Box { w: .Fill, h: .Fixed { pt: 24.0 }, align: .Center, gap: 6.0 }) { mut v =>
-                        say(mut v, "status", if loading { "Loading…" } else if ready { "Ready" } else if a.error.len() > 0 { a.error } else { a.status }, 11.5, if loading { 0xffd23e } else if ready { FRESH } else { ALARM }, ui.FACE_MEDIUM)
+                        say(mut v, "status", if a.question.len() > 0 { "Question" } else if loading { "Loading…" } else if ready { "Ready" } else if a.error.len() > 0 { a.error } else { a.status }, 11.5, if loading { 0xffd23e } else if ready { FRESH } else { ALARM }, ui.FACE_MEDIUM)
                         v.spacer("gap", .Fill, .Fill)
                         if a.retry { v.button_box("retry", "Retry task", .Fixed { pt: 76.0 }, .Fill, small, .Retry { task: a.id.clone() }) }
                         if (ready || loading) && !(kind_of(a.src) is .Unknown) {
@@ -516,6 +524,13 @@ priv fn asset_list(mut v: ui.View<Msg>, u: Ui) {
                                 }
                             }
                             v.button_box("add", "Add at playhead", .Fixed { pt: 106.0 }, .Fill, button, .AssetAction { src: a.src.clone(), replace: false })
+                        }
+                    }
+                    if a.question.len() > 0 {
+                        v.row("question", ui.Box { w: .Fill, h: .Fixed { pt: 24.0 }, gap: 6.0, align: .Center }) { mut v =>
+                            say(mut v, "asked", a.question, 11.5, TEXT, ui.FACE_REGULAR)
+                            v.spacer("gap", .Fill, .Fill)
+                            v.button_box("reply", "Answer task", .Fixed { pt: 84.0 }, .Fill, small, .Answer { task: a.id.clone() })
                         }
                     }
                     if editable {

@@ -1,39 +1,74 @@
 #!/usr/bin/env python3
-"""Test double for the installed T3 CLI. Files in the test project control completion."""
-import json, sys, time, uuid
+"""Test double for the installed T3 CLI. Files in the test project control completion.
+
+A thread is a few text files that begin with its ID: `.n`, `.path`, `.message`, `.run`, `.home` and `.model`. A file with
+the ID of a run holds that run's status."""
+import json, os, sys, time, uuid
 from pathlib import Path
 
 args = sys.argv[1:]
 project = Path.cwd()
+def option(name, usual=""): return args[args.index(name) + 1] if name in args else usual
 if args[:2] == ["project", "add"]:
-    assert args[2] == str(project)
+    known = project / "t3-projects"
+    was = known.read_text().split("\n") if known.exists() else []
+    assert os.path.isdir(args[-1])
+    if args[-1] in was: sys.exit("ProjectAlreadyExistsError")
+    known.write_text("\n".join(was + [args[-1]]))
     sys.exit(0)
 assert args[0] == "thread" and "--json" in args and "--wait" not in args
-if args[1] in ("start", "send"):
+def thread_file(thread, name): return Path(f"{thread}.{name}")
+if args[1] == "list":
+    if (project / "t3-used").exists():
+        print(json.dumps([dict(threadId=str(i), providerInstanceId=x.split()[0], model=x.split()[1]) for i, x in enumerate((project / "t3-used").read_text().split("\n"))]))
+    else: sys.exit("No T3 Code project matches.")
+elif args[1] in ("start", "send"):
     if (project / "t3-slow").exists(): time.sleep(2)
     if (project / "t3-down").exists(): sys.exit("T3 isn't running.")
+    message = args[-1]
     if args[1] == "start":
-        assert args[-2] == str(project)
+        home, model = args[-2], option("--model")
+        assert home in (project / "t3-projects").read_text().split("\n")
+        assert bool(model) == bool(option("--provider"))
+        # What T3 Code says, word for word.
+        if not model and (project / "t3-no-model").exists():
+            sys.exit("Pass modelSelection: the project has no default model. orchestrator_capabilities lists providers and models.")
+        if model == "wrong": sys.exit(f"Model wrong is not advertised by provider {option('--provider')}. Advertised models: claude-opus-5-5, claude-sonnet-5-5.")
         thread = "mcp:" + str(uuid.uuid4())
         n = 1
+        thread_file(thread, "home").write_text(home)
+        thread_file(thread, "model").write_text(f"{option('--provider', 'usual')} {model or 'usual'}")
+        path = message.split("Primary output: ")[1].split(". ")[0]
     else:
         thread = args[-2]
-        n = json.loads(Path(thread).read_text())["n"] + 1
-    message = args[-1]
-    path = Path(message.split("Primary output: ")[1].split(". ")[0])
-    assert path.parent.is_dir() and project / "library" in path.parents
+        n = int(thread_file(thread, "n").read_text()) + 1
+        path = message.split("Primary output: ")[1].split(". ")[0]
+    assert Path(path).parent.is_dir() and project / "library" in Path(path).parents
     run = f"{thread}:{n}"
-    Path(thread).write_text(json.dumps(dict(n=n, path=str(path), message=message, run=run)))
+    for name, text in dict(n=n, path=path, message=message, run=run).items(): thread_file(thread, name).write_text(str(text))
     print(json.dumps(dict(threadId=thread, runId=run)))
 else:
     assert args[1] == "show"
     thread = args[-1]
-    record = json.loads(Path(thread).read_text())
-    run = record["run"]
+    run = thread_file(thread, "run").read_text()
     flag = Path(run)
     status = flag.read_text() if flag.exists() else "running"
     if status == "offline": sys.exit("T3 unavailable")
-    info = dict(threadId=thread, latestRunId=run, status=status, link="https://app.t3.codes/threads/test/" + thread)
-    if status == "waiting": info["pendingRequestCount"] = 1
+    provider, model = thread_file(thread, "model").read_text().split()
+    info = dict(threadId=thread, latestRunId=run, status=status, link="https://app.t3.codes/threads/test/" + thread, providerInstanceId=provider, model=model)
+    said = "Done."
+    # T3 says `waiting` for both. Only a number above 0 means that somebody has to do something.
+    info["pendingRequestCount"] = int(status == "waiting")
+    if status == "winding": info["status"] = "waiting"
     if status == "stale": info.update(status="completed", latestRunId="earlier")
-    print(json.dumps(dict(thread=info, messages=[dict(role="assistant", runId=info["latestRunId"], text="Done.")])))
+    # The agent asks as it was told to. `answered` is when somebody replied in T3 Code itself, so there's a newer run.
+    if status in ("question", "answered"):
+        said = "I can draw it.\n\n**BLOODLINE QUESTION:** Red or blue?\nBlue fits \"the sea\"."
+        info["status"] = "completed"
+    if status == "mentions": said = "No BLOODLINE QUESTION: was needed."; info["status"] = "completed"
+    messages = [dict(role="assistant", runId=info["latestRunId"], text=said)]
+    if status == "answered":
+        n = int(thread_file(thread, "n").read_text()) + 1
+        info.update(latestRunId=f"{thread}:{n}", status="running")
+        thread_file(thread, "n").write_text(str(n)); thread_file(thread, "run").write_text(f"{thread}:{n}")
+    print(json.dumps(dict(thread=info, messages=messages)))

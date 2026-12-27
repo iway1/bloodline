@@ -53,19 +53,20 @@ id<BLController> bl_controller(NSString *name, NSString *project) {
 }
 
 - (NSDictionary *)start:(NSString *)message options:(NSDictionary *)options error:(NSString **)error {
-    // A path inside another T3 project would otherwise pick that parent project.
-    NSString *why;
-    if (![self call:@[@"project", @"add", self.project] error:&why] &&
+    // One T3 project for all videos. It has to be there itself, or its path would pick a project around it.
+    NSString *home = options[@"home"], *why;
+    NSArray *add = options[@"homeTitle"] ? @[@"project", @"add", @"--title", options[@"homeTitle"], home] : @[@"project", @"add", home];
+    if (![self call:add error:&why] &&
         ![why containsString:@"ProjectAlreadyExistsError"] && ![why containsString:@"already exists"]) {
         *error = why;
         return nil;
     }
     NSMutableArray *args = [@[@"thread", @"start", @"--json", @"--title", options[@"title"]] mutableCopy];
     if ([options[@"model"] length]) [args addObjectsFromArray:@[@"--provider", options[@"provider"], @"--model", options[@"model"]]];
-    [args addObjectsFromArray:@[self.project, message]];
+    [args addObjectsFromArray:@[home, message]];
     NSDictionary *started = [self json:args error:error];
     if (!started && [*error containsString:@"no default model"])
-        *error = @"This T3 project has no default model. Choose one in T3 Code or pass --provider <id> --model <slug>.";
+        *error = @"No model is chosen. See: bloodline task model\nT3 Code has no default for this. bloodline task model <provider> <model> sets one for all videos, and task retry takes --provider <id> --model <slug> for this task alone.";
     return started;
 }
 
@@ -90,11 +91,34 @@ id<BLController> bl_controller(NSString *name, NSString *project) {
         if ([m[@"role"] isEqual:@"assistant"] && [m[@"runId"] isEqual:run] && [m[@"text"] isKindOfClass:NSString.class]) reply = m[@"text"];
     }
     NSString *status = @"running";
-    if (([info[@"pendingRequestCount"] isKindOfClass:NSNumber.class] && [info[@"pendingRequestCount"] integerValue]) || [state containsString:@"waiting"]) status = @"waiting";
+    // T3 also calls a run `waiting` while it winds down and nobody is asked anything. The count tells them apart.
+    NSNumber *requests = [info[@"pendingRequestCount"] isKindOfClass:NSNumber.class] ? info[@"pendingRequestCount"] : nil;
+    if (requests ? requests.integerValue > 0 : [state containsString:@"waiting"]) status = @"waiting";
     else if ([info[@"latestRunId"] isEqual:run]) {
         if ([@[@"completed", @"idle", @"success"] containsObject:state]) status = @"completed";
         else if ([@[@"failed", @"error", @"cancelled", @"canceled", @"interrupted", @"stopped"] containsObject:state]) status = @"failed";
     } else if (reply.length) status = @"completed";
-    return @{@"status":status, @"reply":reply, @"link":info[@"link"] ?: @""};
+    NSMutableDictionary *answer = [@{@"status":status, @"reply":reply, @"link":info[@"link"] ?: @""} mutableCopy];
+    if ([info[@"latestRunId"] isKindOfClass:NSString.class]) answer[@"latest"] = info[@"latestRunId"];
+    if ([info[@"providerInstanceId"] isKindOfClass:NSString.class] && [info[@"model"] isKindOfClass:NSString.class])
+        answer[@"model"] = [NSString stringWithFormat:@"%@ %@", info[@"providerInstanceId"], info[@"model"]];
+    return answer;
+}
+
+// The T3 CLI can't list models. What its threads ran on is known to work, and a wrong name gets T3's own list.
+- (NSArray *)modelsUsedIn:(NSArray *)folders {
+    NSMutableArray *all = [NSMutableArray array];
+    for (NSString *folder in folders) {
+        NSString *why;
+        NSData *data = [self call:@[@"thread", @"list", @"--json", @"--project", folder] error:&why];
+        NSArray *threads = data ? [NSJSONSerialization JSONObjectWithData:data options:0 error:nil] : nil;
+        if (![threads isKindOfClass:NSArray.class]) continue;
+        for (NSDictionary *t in threads) {
+            if (![t isKindOfClass:NSDictionary.class] || ![t[@"providerInstanceId"] isKindOfClass:NSString.class] || ![t[@"model"] isKindOfClass:NSString.class]) continue;
+            NSDictionary *one = @{@"provider":t[@"providerInstanceId"], @"model":t[@"model"]};
+            if (![all containsObject:one]) [all addObject:one];
+        }
+    }
+    return all;
 }
 @end

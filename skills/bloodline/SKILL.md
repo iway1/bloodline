@@ -1,6 +1,6 @@
 ---
 name: bloodline
-description: Make and edit videos in Bloodline, a Mac video editor whose timeline blocks can be Blood scripts that reload the moment they are saved. Use when asked to make, cut, animate, title, score or export a video in a folder with a project.json from Bloodline, to generate, fetch, import or revise assets in a Bloodline project library, to manage background T3 Code tasks, to put placeholders for assets on the timeline and edit around them, to place pending or ready assets, to edit shared Blood assets, live links or local block overrides, to change a video's dimensions or make it portrait, to import a Bloodshot edit, to work on several videos at once in tabs or duplicate a project, to write or change a .blood clip, to fix or mix its sound, or to work in the open Bloodline window.
+description: Make and edit videos in Bloodline, a Mac video editor whose timeline blocks can be Blood scripts that reload the moment they are saved. Use when asked to make, cut, animate, title, score or export a video in a folder with a project.json from Bloodline, to generate, fetch, import or revise assets in a Bloodline project library, to manage background T3 Code tasks, answer their questions or choose their model, to put placeholders for assets on the timeline and edit around them, to place pending or ready assets, to edit shared Blood assets, live links or local block overrides, to change a video's dimensions or make it portrait, to import a Bloodshot edit, to work on several videos at once in tabs or duplicate a project, to write or change a .blood clip, to fix or mix its sound, or to work in the open Bloodline window.
 ---
 
 # Bloodline
@@ -27,7 +27,7 @@ Times are seconds on the timeline, or `0:02.15` for minutes, seconds and frames.
 One window holds many projects, each in a tab: separate videos, with their own timeline, playhead, undo, library and terminal.
 
 - `bloodline open <folder> --background` adds a tab and leaves the person where they are. Without `--background` it comes to the front, so only do that when they ask to see it. If no window is open, `--background` adds it to the tabs of the next one, and `bloodline open <folder>` opens the window and **runs until it closes**, so start that in the background.
-- `bloodline tabs --json` lists each tab with `name`, `dir`, `front`, `loading`, `failed`, `ready` and `exporting`. That's the quickest way to see where assets have arrived.
+- `bloodline tabs --json` lists each tab with `name`, `dir`, `front`, `loading`, `asking`, `failed`, `ready` and `exporting`. That's the quickest way to see where assets have arrived or a task has a question.
 - Commands go to the project of the folder you're in, or `--project <folder>`. They work the same in front, behind and closed. Only `play` and `shot` need the tab in front. `state --json` says `"front"`. Don't bring a tab to the front just to edit it.
 - To make variants, copy a whole project: `bloodline create <new folder> --from <project>`, then open it. The copy has the same timeline and assets and goes its own way from there. Assets that were still loading arrive in both, and are generated once. `task iterate` in the copy starts a thread of its own and doesn't touch the original.
 - To take over an edit from Bloodshot, see [Import an edit](#import-an-edit).
@@ -136,8 +136,29 @@ bloodline set reaction scale=0.4 x=300 y=-500
 - The picture shows a box that says "Reaction [Placeholder]" with a loading sign and the time so far, exactly where and as large as the file is going to be. The block says it too. Move, trim, split, scale, fade and copy it like any other block. The file takes all of that over.
 - `--at` places it, and `--length`, `--track` and `--id` work as in `add`. Without `--length` it's 4 seconds. `--label` is what people read, and comes from the filename otherwise. `--size` gives the proportions if they aren't the video's. The JSON has the block's name in `clip`. If there's no room, nothing is started.
 - Start every asset of the video like this, one after the other, then go on with cuts, titles and sound. Leave out `--at` only if somebody just wants the asset, or you can't tell where it belongs.
-- **When it arrives, make it fit.** Run `bloodline task wait "$id" --json` as a background command. It ends when the task is finished, or when T3 has a question. `blocks` has each block's `length` and its `file`'s length. Keep the block's timing for pictures and clips, and use `bloodline set reaction from=1` if another moment of the file is better. For narration the voice sets the pace: give its block the length of the file and move what belongs to it. If a file ends early, shorten the block or fill the gap. `state` says so as well.
+- **When it arrives, make it fit.** Run `bloodline task wait "$id" --json` as a background command. It ends when the task is finished, or when it has a question (see [below](#questions-models-and-recovery)). `blocks` has each block's `length` and its `file`'s length. Keep the block's timing for pictures and clips, and use `bloodline set reaction from=1` if another moment of the file is better. For narration the voice sets the pace: give its block the length of the file and move what belongs to it. If a file ends early, shorten the block or fill the gap. `state` says so as well.
 - **If it fails**, the block stays and says why. `bloodline task retry "$id"` or the Retry button does the same version again.
+
+### Questions, models and recovery
+
+All of this happens in Bloodline. Don't send the person to T3 Code for it.
+
+```sh
+bloodline task show "$id" --json                      # status, question, error, reply and model of each version
+bloodline task answer "$id" "The blue one, no text"   # the same version goes on
+bloodline task model                                  # what new tasks use, and models that T3 Code used lately
+bloodline task model claudeAgent claude-sonnet-5-5    # from now on, for the tasks of all videos
+bloodline task retry "$id"
+bloodline task retry "$id" --provider codex --model gpt-6-luna    # another model for this task alone
+```
+
+- **Status.** `task list`, `task show`, `library` and `state` say how tasks are doing. `starting` and `running` are at work, `waiting` needs an answer, and `completed` and `failed` are finished.
+- **A question** is in `question` of the version, and in `placeholders` of `state --json`. Answer it yourself if the request or the video settles it, and otherwise ask the person here and pass on what they say. Then wait again with `task wait`. A task with a question can't be iterated.
+- **A person** can press **Answer** on the block, or **Answer task** in Library. The terminal opens with the command. Return shows the question, and they type the answer.
+- **No model is chosen** means that neither Bloodline nor T3 Code has one. Models cost differently, so ask the person which one, unless they've said. Set it with `task model`, then retry what failed. The choice lasts, and `task model default` leaves it to T3 Code again. A wrong name fails, and the error in `task show` lists the names that this provider has.
+- `--provider` and `--model` go together and work with `start`, `iterate` and `retry`. The task keeps them. A thread can't change its model, so `iterate` and `retry` go on in a new one, with the first request and the earlier versions.
+- **One exception:** a `waiting` version without a `question` is a permission, or a question asked with T3 Code's own tool. T3 Code's command can't answer those, so give the person the `link` from `task show`.
+- **One T3 project** has the tasks of all videos. It's called Bloodline and lies in `~/.bloodline/t3`. Threads are named after their video, and the files go to that video's `library/`. If agents may only write inside their T3 project's folder, choose the one that has all the videos in it: `bloodline task project ~/Documents/Videos`. `task project` says which it is, and `task project default` goes back. Tasks that have a thread stay where they are.
 
 More about the agent and its files follows. Give the agent arbitrary instructions, including the source, desired format and timing where relevant. It can generate or retrieve assets using its own tools and permissions. For example, to extract a shot from footage already in this project, run
 
@@ -145,10 +166,10 @@ More about the agent and its files follows. Give the agent arbitrary instruction
 bloodline task start "Extract seconds 12 through 15 of media/walk.mov with its sound" --output walk-cut.mp4 --json
 ```
 
-- This registers the video folder with the running T3 Code and starts a visible thread. The command returns while the work continues. Use the project's default model or give both `--provider <id>` and `--model <slug>`. Bloodline uses `~/bin/t3` unless `BLOODLINE_T3` overrides it.
-- Give one primary filename without folders in `--output`. Omit it for a text task and the reply becomes `result.md`. **If you are the background agent**, write the primary file and any extra files directly into the absolute output folder in the prompt, even if T3 opened another checkout. Leave the timeline and earlier versions alone.
+- This starts a visible thread in the running T3 Code. The command returns while the work continues. Bloodline uses `~/bin/t3` unless `BLOODLINE_T3` overrides it.
+- Give one primary filename without folders in `--output`. Omit it for a text task and the reply becomes `result.md`. **If you are the background agent**, write the primary file and any extra files directly into the absolute output folder in the prompt, because the T3 project's folder is shared by all videos. Leave the timeline and earlier versions alone. If you can't go on without a decision, don't use a question tool. Leave out the primary file and end your reply with a line that begins with `BLOODLINE QUESTION:`, followed by the question and its choices. The answer is your next message.
 - Save the returned `id` as the asset ID. Use it for Bloodline task commands. The last entry of `versions` gives the `status` and the reserved project-relative `src`. Keep that exact path. The status begins as `starting`. Once T3 has the job it's `running`, and `task show` has the `threadId`, `runId` and link.
-- The editor collects results automatically. With it closed, run `bloodline task list --json` or `bloodline task show "$id" --json` to refresh. For `waiting`, follow the thread link and answer in T3 Code. For `failed`, inspect the version's `error` or `reply`, then use `task retry`. If a temporary connection problem appears in `notice`, retry the status check before starting duplicate work.
+- The editor collects results automatically. With it closed, run `bloodline task list --json` or `bloodline task show "$id" --json` to refresh. For `waiting`, use `task answer`. For `failed`, inspect the version's `error` or `reply`, then use `task retry`. If a temporary connection problem appears in `notice`, retry the status check before starting duplicate work.
 
 ### Place, compare or revert
 
@@ -235,10 +256,10 @@ bloodline fx voice set compressor ratio=4
 
 For agents who see the screen and use the mouse. Files and commands are faster and exact, so use those if you can.
 
-- The row at the top has a tab for each project. A yellow note says how many of its assets are loading, a green one that they're ready since somebody last looked, and a red one that some failed. Click a tab to go there and its × to close it. **+** (Command-T) opens a folder in a new tab, and an empty folder becomes a new project. The button beside it (Shift-Command-D) duplicates the project into a new tab.
+- The row at the top has a tab for each project. A yellow note says how many of its assets are loading, another how many questions its tasks have, a green one that they're ready since somebody last looked, and a red one that some failed. Click a tab to go there and its × to close it. **+** (Command-T) opens a folder in a new tab, and an empty folder becomes a new project. The button beside it (Shift-Command-D) duplicates the project into a new tab.
 - Command-W closes the tab, Control-Tab and Shift-Command-] go to the next one, Shift-Command-[ to the one before, and Command-1 to 9 to the one with that number (9 is the last). These work from the terminal too. An exporting tab can't be closed. The tabs come back when the window is opened again.
 - The timeline is below the picture, and every block has its name on it. Drag the middle of a block to move it, and its last few pixels at either end to trim it. It snaps to other blocks and to the playhead, and N turns that off and on.
-- Command and L opens Library. Click a ready filename to reveal it in Finder. Add at playhead places a ready or loading version. With its block selected, Replace on another version switches that block. **Retry** on a failed block, or **Retry task** in Library, does a failed version again.
+- Command and L opens Library. Click a ready filename to reveal it in Finder. Add at playhead places a ready or loading version. With its block selected, Replace on another version switches that block. **Retry** on a failed block, or **Retry task** in Library, does a failed version again. **Answer** on a block, or **Answer task** in Library, opens the terminal with the command for a task's question: press Return, type the answer and press Return.
 - For Blood assets, **Edit asset** opens the shared file and **Add live** follows its changes. With a block selected, **Edit block** opens a local override. **Pin** freezes a live link and **Link live** reconnects it.
 - Click **Terminal** above the tracks or press Command-J. A zsh shell opens below the timeline in the project's folder. Type `bloodline state` and press Return to see what's open. Ordinary shell commands work here too.
 - Up recalls a command, Command-V pastes, and Control-C interrupts. Scroll to read earlier output. Drag the zsh bar to resize. Command-J hides the pane and leaves the shell running. After `exit`, press Return for a fresh shell.

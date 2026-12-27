@@ -420,8 +420,8 @@ pub fn Ui.state(u: Ui, json: bool) -> str {
             let c = p.clips[i]
             o.push("  ${c.id}  ${short(c.start)} to ${short(c.start + c.length)}  ${c.src}")
             o.push(details(c))
-            if u.ghost(c.src) is .Some(g) { o.push("  ${if g.failed() { "FAILED: ${g.error} Retry: bloodline task retry ${g.task}" } else { "loading: ${g.says()}" }}\n"); continue }
-            if u.ghost(c.next) is .Some(g) { o.push("  ${if g.failed() { "UPDATE FAILED: ${g.error} Retry: bloodline task retry ${g.task}" } else { "updating, ${lower(g.says())}" }}") }
+            if u.ghost(c.src) is .Some(g) { o.push("  ${if g.failed() { "FAILED: ${g.error} Retry: bloodline task retry ${g.task}" } else { "loading: ${g.says()}${g.asks()}" }}\n"); continue }
+            if u.ghost(c.next) is .Some(g) { o.push("  ${if g.failed() { "UPDATE FAILED: ${g.error} Retry: bloodline task retry ${g.task}" } else { "updating, ${lower(g.says())}${g.asks()}" }}") }
             if u.falls_short(c) is .Some(by) { o.push("  its file ends ${short(by)} s before the block does") }
             for s in u.scripts { if s.src == c.src { if s.state is .Wrong { o.push("  MISTAKE: ${s.said}") } else if s.note.len() > 0 { o.push("  rendering: ${s.note}") } else if s.state is .Waiting | .Building { o.push("  compiling") } } }
             for f in u.files { if f.src == c.src && f.bad.len() > 0 { o.push("  MISTAKE: ${f.bad}") } }
@@ -454,9 +454,9 @@ pub fn Ui.mistakes(u: Ui) -> (bool, str) {
     let still: str = ""
     for g in u.pending {
         if !uses(u.e.p, g.src) {
-            for c in u.e.p.clips { if c.next == g.src { still.push("\n${c.id} still shows ${c.src}. ${if g.failed() { "Its update failed: ${g.error}" } else { "Its update is on the way." }}") } }
+            for c in u.e.p.clips { if c.next == g.src { still.push("\n${c.id} still shows ${c.src}. ${if g.failed() { "Its update failed: ${g.error}" } else { "Its update is on the way.${g.asks()}" }}") } }
         } else if g.failed() { o.push("${g.label} failed: ${g.error} Retry with: bloodline task retry ${g.task} (${g.src})\n") }
-        else { o.push("Loading ${g.src}. Wait for its task to finish.\n") }
+        else { o.push("Loading ${g.src}. Wait for its task to finish.${g.asks()}\n") }
     }
     for s in u.scripts { if u.ghost(s.src).is_some() { continue }; if s.state is .Wrong { o.push("${s.src}\n${s.full}\n\n") } else if kind_of(s.src) is .Film { if s.note.len() > 0 { still.push("\n${s.src} goes on rendering: ${s.note}.") } } else { n += 1; if s.took_ms > slow { slow = s.took_ms } } }
     for f in u.files { if !u.ghost(f.src).is_some() && f.bad.len() > 0 { o.push("${f.bad}\n\n") } }
@@ -519,19 +519,25 @@ These work with the editor open or closed. They find the project in this folder 
   override <clip>              make or reuse a private .blood file and print its path. Edit that file for just this block.
   link <clip>, pin <clip>      follow the shared source again, or freeze the current block source
   In Library, Edit asset opens the shared file. Add live follows it. Edit block opens a private override.
-  task start "instructions" [--output name.png]    start a visible T3 Code thread here. Answers at once with a task ID and version path;
+  task start "instructions" [--output name.png]    start a visible T3 Code thread. Answers at once with a task ID and version path;
                                 T3 gets the job in the background. The thread ID is in task show once it's running.
       --at 3 --length 2.5 --track front --id name    also put it on the timeline right away. A placeholder shows until the file is there.
       --label Reaction --size 1080x1920              what the placeholder says, and how large the file is going to be
-                                Uses ~/bin/t3 and the project default model, or give --provider <id> --model <slug>.
+                                Uses ~/bin/t3 and the model from task model, or give --provider <id> --model <slug>.
                                 Without --output, a written reply goes into result.md.
   Starts and iterations read ~/.bloodline/AGENTS.md (or $BLOODLINE_CONFIG/AGENTS.md), then library/AGENTS.md.
   Asset threads get the path to asset.py for capture (Vibe Party), reaction (Seedance 2.5 Draft) and narrate (Turbo v2.5 via fal).
-  task list, task show <id>     refresh tasks and collect finished outputs. Answer waiting requests in T3 Code.
+  task list, task show <id>     refresh tasks and collect finished outputs. Shows what waiting ones ask.
   task wait <id>...             wait until these are finished or need an answer, then say how long each file is and its blocks are
+  task answer <id> ["answer"]   answer the question of a waiting task, which then goes on with the same version. In a terminal,
+                                leave out the answer to read the question first and type it. In the editor, press Answer.
   task iterate <id> "changes"   resume the same thread for another version. Pinned blocks keep their version, or with --swap
                                 show the old one until the new one is there, then change over. Undo takes that back.
   task retry <id>               do a failed version again. Its blocks stay where they are.
+                                Both take --provider <id> --model <slug>, which goes on in a new thread with that model.
+  task model [<provider> <model>]    which model new tasks of all videos use, and those that T3 Code used lately. With a name, choose it.
+                                task model default leaves it to T3 Code again. A wrong name fails and says which there are.
+  task project [<folder>]       the folder that is the one T3 Code project for tasks of all videos (~/.bloodline/t3 unless chosen, or default)
   add library/<id>/v1/name.png --at 2 --length 3    place a version later, even while loading. Use the exact src returned by the task.
   set <clip> src=library/<id>/v2/name.png           switch a block to that version. Use the old path to revert.
   In the editor, Command-L opens Library. Add at playhead places a version. Replace changes the selected block.
