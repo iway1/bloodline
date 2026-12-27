@@ -518,6 +518,9 @@ These work with the editor open or closed. They find the project in this folder 
   add <library-file.blood> --live    follow the shared source. Without --live, add pins a snapshot.
   override <clip>              make or reuse a private .blood file and print its path. Edit that file for just this block.
   link <clip>, pin <clip>      follow the shared source again, or freeze the current block source
+  New folder creates a folder in Library. Open it by clicking its name. Up goes back one level, the path goes to the root.
+  Move, then Move here files all versions together. Remove empty folder works inside an empty folder.
+  New asset uses the open folder. Library listings cover all folders. --json includes folder for filed assets. Use src unchanged.
   In Library, Edit asset opens the shared file. Add live follows it. Edit block opens a private override.
   task start "instructions" [--output name.png]    start a visible T3 Code thread here. Answers at once with a task ID and version path;
                                 T3 gets the job in the background. The thread ID is in task show once it's running.
