@@ -230,6 +230,7 @@ pub fn Tab.run_errands(mut t: Tab, mut buf: [u8]) -> bool needs { Mac, std.sys.F
         }
         if Mac.job_start(ERRAND, t.u.dir, args) == 1i32 {
             t.errand = true
+            if t.u.errands[0].kind == "check" { t.u.look_at.checking_since = t.u.now; t.u.look_at.checking_seconds = 0 }
             if t.u.errands[0].kind == "levels" { t.u.look_at.started = t.u.now; t.u.look_at.elapsed = 0; t.u.look_at.advanced = 0 }
             return true
         }
@@ -239,6 +240,12 @@ pub fn Tab.run_errands(mut t: Tab, mut buf: [u8]) -> bool needs { Mac, std.sys.F
     }
     let r = Mac.job_poll(ERRAND, mut buf)
     if r == -1i64 {
+        if t.u.errands[0].kind == "check" {
+            let seconds = (t.u.now - t.u.look_at.checking_since) / 1000000000
+            if seconds == t.u.look_at.checking_seconds { return false }
+            t.u.look_at.checking_seconds = seconds
+            return true
+        }
         if t.u.errands[0].kind != "levels" { return false }
         let seconds = (t.u.now - t.u.look_at.started) / 1000000000
         if seconds == t.u.look_at.elapsed { return false }

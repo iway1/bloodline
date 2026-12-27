@@ -4,6 +4,7 @@ people and agents do. They need a Mac, ffmpeg, and a finished ./build.
 
     tests/editor.py            all of them
     tests/editor.py drag undo  only those with that in their name
+    tests/editor.py check_workers  native audio queue and socket regression only, no editor
     tests/editor.py slow_meter  two-minute Inspector inactivity timeout, only by name
     tests/editor.py slow_film  3D films: about a minute, and only by name
 """
@@ -2903,6 +2904,18 @@ def test_tabs_rest(w):
     w.reload = slow * 1000
 
 
+def check_workers():
+    """Keep this path free of editor, app and window launches."""
+    with tempfile.TemporaryDirectory(prefix="workers-", dir="/tmp") as work:
+        target = work + "/workers"
+        frameworks = ["IOSurface", "AppKit", "AVFoundation", "CoreMedia", "CoreGraphics", "ImageIO"]
+        subprocess.run(["clang", "-fobjc-arc", "-fblocks", ROOT + "/tests/check_workers.m",
+                        *(arg for name in frameworks for arg in ("-framework", name)), "-o", target], check=True)
+        sound = work + "/tone.m4a"
+        subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "sine=440:duration=1", "-c:a", "aac", sound], check=True)
+        subprocess.run([target, sound, work + "/socket"], check=True, timeout=35)
+
+
 def run(name, test):
     began = time.time(); e = None
     try:
@@ -2914,6 +2927,9 @@ def run(name, test):
     return name[5:], said, time.time() - began, getattr(e, "reload", None)
 
 if __name__ == "__main__":
+    if sys.argv[1:] == ["check_workers"]:
+        check_workers()
+        sys.exit(0)
     tests = [(n, f) for n, f in globals().items() if n.startswith("test_") and (len(sys.argv) < 2 or any(w in n for w in sys.argv[1:]))]
     if "slow_meter" in sys.argv[1:]: tests = [("slow_meter", slow_meter)]
     if "slow_film" in sys.argv[1:]: tests = [("slow_film", slow_film)]

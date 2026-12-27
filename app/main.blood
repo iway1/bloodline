@@ -69,6 +69,35 @@ priv fn last_or_picked() -> str needs { Mac, std.sys.Fs, std.sys.Env } fails { O
     dir.clone()
 }
 
+@derive(std.Json)
+priv struct CheckSnapshot { token: str, project: Project }
+
+/// Ask the open tab for the cut, never save or collect deliveries. Works with
+/// older editors that can still serve task-state while media workers are stuck.
+priv fn check_snapshot(home: Home) -> (bool, str) needs { std.sys.Fs, std.sys.Clock, std.sys.Env, Mac, ui.WindowHost, bloodshot.Host } fails { Oops, bloodshot.Error } {
+    let buf = Vec.filled<u8>(1000000, 0u8)
+    let n = Mac.send(home.door, "task-state", mut buf)
+    if n <= 1i64 || buf[0] != '0' { fail oops("Snapshot unavailable. Keep the project open in a responsive tab.") }
+    let text = (std.text.from_utf8_slice(buf[1..n.to_u64()]) ?? "").clone()
+    let snap = std.json.decode<CheckSnapshot>(text) catch { _ => fail oops("Incomplete timeline snapshot.") }
+    snap.project.check()?
+    for c in snap.project.clips { if kind_of(c.src) is .Film { fail oops("Use the regular check for projects with 3D films.") } }
+    let now = std.sys.Clock.now()
+    let u = Ui { e: Edit { p: move snap.project }, dir: home.dir.clone(), work: home.work.clone(), now }
+    u.e.p.fill()
+    let d = Desk.open(home.dir, u.e.p, "${home.work}/snapshot-$now", "${home.work}/films", home.root, false)?
+    defer d.close()
+    d.meet(mut u.e)
+    settle(mut d, mut u, false)
+    if !d.settled() || d.stale() || d.lib.busy() { fail oops("Snapshot check incomplete. ${d.check_wait(u.e.p)}") }
+    d.prove(u.e.p)
+    u.scripts = d.states(u.e.p)
+    if d.stale() { fail oops("A script changed during verification. Check again.") }
+    let again = Mac.send(home.door, "task-state", mut buf)
+    if again != n || buf[0] != '0' || (std.text.from_utf8_slice(buf[1..again.to_u64()]) ?? "") != text { fail oops("The timeline changed or closed during verification. Check again.") }
+    u.mistakes(true)
+}
+
 /// Does a command, with the open editor if there is one.
 priv fn run(args: [str], here: str) -> (bool, str) needs { std.sys.Fs, std.sys.Clock, std.sys.Env, std.sys.Stdio, std.sys.Process, Mac, ui.WindowHost, ui.MacUnsafeHost, bloodshot.Host } fails { Oops, bloodshot.Error } {
     let w = words_of(args)
@@ -153,13 +182,14 @@ priv fn run(args: [str], here: str) -> (bool, str) needs { std.sys.Fs, std.sys.C
         return new_task(home_of(dir), w)?
     }
     let home = home_of(find_project(w.option("project"), here)?)
+    if verb == "check" && w.named.contains("snapshot") { return check_snapshot(home)? }
     if verb == "library" && w.at(1) == "check" {
         if w.all.len() != 3 { fail oops("Give a Blood asset path to check.") }
         let src = asset_file(home.dir, w.at(2), 0u32)?
         let u = load(home, std.sys.Clock.now())?
         u.e.p = Project { width: u.e.p.width, height: u.e.p.height, fps: u.e.p.fps }
         let _ = u.e.add(src, src, "", 0.0, 4.0, 0.0, "preview", u.now)?
-        let d = Desk.open(home.dir, u.e.p, "${home.work}/asset-check", "${home.work}/films", home.root)?
+        let d = Desk.open(home.dir, u.e.p, "${home.work}/asset-check", "${home.work}/films", home.root, false)?
         defer d.close()
         settle(mut d, mut u, false)
         d.prove(u.e.p)
@@ -211,6 +241,7 @@ priv fn run(args: [str], here: str) -> (bool, str) needs { std.sys.Fs, std.sys.C
         return (answer[0] == '0', text)
     }
 
+    if n == 0i64 && (verb == "check" || verb == "task-check") { fail oops("The editor did not answer the check. Try bloodline check --snapshot.") }
     if verb == "task-check" || verb == "task-state" || verb == "task-apply" { fail oops("Keep the project open for New Task.") }
     // Nobody has it open.
     let u = load(home, std.sys.Clock.now())?
@@ -218,7 +249,7 @@ priv fn run(args: [str], here: str) -> (bool, str) needs { std.sys.Fs, std.sys.C
     if verb == "check" || verb == "still" || verb == "state" {
         u.collect_assets()
         if u.e.rev != u.saved { u.save()? }
-        let d = Desk.open(home.dir, u.e.p, "${home.work}/side", "${home.work}/films", home.root)?
+        let d = Desk.open(home.dir, u.e.p, "${home.work}/side", "${home.work}/films", home.root, false)?
         defer d.close()
         d.meet(mut u.e)
         settle(mut d, mut u, false)
@@ -231,7 +262,7 @@ priv fn run(args: [str], here: str) -> (bool, str) needs { std.sys.Fs, std.sys.C
     for x in ["seek", "play", "pause", "select", "shot", "close", "undo", "redo"] { if verb == x { fail oops("${home.name} isn't open in the editor. Open it with: bloodline open ${home.dir}") } }
     if verb == "set" && u.names_a_control(w2) {
         // Only the script itself knows which controls it has.
-        let d = Desk.open(home.dir, u.e.p, "${home.work}/side", "${home.work}/films", home.root)?
+        let d = Desk.open(home.dir, u.e.p, "${home.work}/side", "${home.work}/films", home.root, false)?
         defer d.close()
         settle(mut d, mut u, false)
         d.prove(u.e.p)

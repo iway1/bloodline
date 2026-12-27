@@ -32,7 +32,7 @@ pub struct TabInfo {
 priv struct Seen { rev: u64 = 0, zoom: f64 = 0.0, left: f64 = 0.0, down: f32 = 0.0, tall: f32 = 0.0, w: f32 = 0.0, films: u64 = 0 }
 
 /// An agent that waits for scripts to be compiled: to hear whether all is well, for a picture, or to set a control.
-pub struct Waiting { who: u32, w: Words, again: bool = false }
+pub struct Waiting { who: u32, w: Words, since: u64, again: bool = false }
 
 pub struct Tab {
     home: Home
@@ -96,7 +96,7 @@ pub fn Tab.wake(mut t: Tab, mut desks: Vec<Desk>) needs { std.sys.Fs, std.sys.Cl
     t.used_ns = std.sys.Clock.now()
     if t.desk.is_some() { return }
     Mac.seat(t.seat)
-    let d = Desk.open(t.home.dir, t.u.e.p, t.home.work, "${t.home.work}/films", t.home.root)?
+    let d = Desk.open(t.home.dir, t.u.e.p, t.home.work, "${t.home.work}/films", t.home.root, true)?
     d.seat = t.seat
     d.meet(mut t.u.e)
     t.desk = .Some(desks.len_linear())
@@ -272,10 +272,22 @@ priv fn Tab.compiled(mut t: Tab, mut d: Desk) -> bool needs { std.sys.Fs, std.sy
     if bad.len() != t.u.files.len() { news = true }
     t.u.files = move bad
     if t.waiting.len() == 0 { return news }
+    let active: Vec<Waiting> = []
+    for x in move std.mem.take(mut t.waiting) {
+        if Mac.waiting(x.who) == 0i32 { continue }
+        if (x.w.at(0) == "check" || x.w.at(0) == "task-check") && t.u.now - x.since >= 60000000000 {
+            let why = d.check_wait(t.u.e.p)
+            Mac.reply(x.who, "1Check incomplete after 60 seconds. $why Retry or use bloodline check --snapshot.")
+            continue
+        }
+        active.push(move x)
+    }
+    t.waiting = move active
+    if t.waiting.len() == 0 { return news }
     t.used_ns = t.u.now
     // A picture needs the scripts as they were saved. A film may take minutes, so that shows what it has.
     let drawn_ok = d.s.settled() && !d.stale()
-    let all_ok = drawn_ok && d.settled() && !d.lib.busy()
+    let all_ok = drawn_ok && d.settled() && d.check_wait(t.u.e.p).len() == 0
     if all_ok { d.prove(t.u.e.p) }
     // If that found something, the window says so first.
     if !drawn_ok || d.turn() != t.turn { return news }
@@ -292,7 +304,7 @@ priv fn Tab.compiled(mut t: Tab, mut d: Desk) -> bool needs { std.sys.Fs, std.sy
             if verb == "still" {
                 let said = still(mut d, t.u, x.w, t.home) catch { Oops { said } => fail oops(said), bloodshot.Error { kind, detail } => {
                     // The next turn begins with more room.
-                    if d.lib.starved && !x.again { later.push(Waiting { who: x.who, w: x.w.clone(), again: true }); continue }
+                    if d.lib.starved && !x.again { later.push(Waiting { who: x.who, w: x.w.clone(), since: x.since, again: true }); continue }
                     fail bloodshot.Error { kind, detail: detail.clone() }
                 } }
                 "0$said"
