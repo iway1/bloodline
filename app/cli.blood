@@ -501,6 +501,8 @@ pub const HELP: str = r#"bloodline: a video editor whose blocks can be Blood scr
 Each tab is a video of its own. Every command works on its project, in front or behind. Only play and shot need the front.
 In the editor: Command-T opens a project in a tab, Command-W closes one, Control-Tab or Command-1 to 9 goes to another, and
 Shift-Command-D duplicates the project into a new tab.
+Command-I opens the Inspector: every value, control and effect of the chosen block or track, or of the video. Ask an agent changes a
+block. Export in the bar exports, stops, and plays the movie afterwards.
 
 In the editor, click Terminal or press Command-J for a zsh shell below the timeline, in the project's folder.
 Return runs a command. Control-C interrupts it. Click the timeline to use editing keys. Command-J hides the shell and keeps it running.
@@ -540,16 +542,20 @@ These work with the editor open or closed. They find the project in this folder 
                                 Published successes settle in T3 history. Failures and questions stay active.
   task answer <id> ["answer"]   answer the question of a waiting task, which then goes on with the same version. In a terminal,
                                 leave out the answer to read the question first and type it. In the editor, press Answer.
+  task stop <id>                give up on a try that's stuck. task retry then begins again in a new thread. The old agent may still go on in T3
+                                Code for a while, but nothing that it writes arrives.
   task iterate <id> "changes"   resume the same thread for another version. Pinned blocks keep their version, or with --swap
                                 show the old one until the new one is there, then change over. Undo takes that back.
   task retry <id>               do a failed version again. Its blocks stay where they are.
                                 Both take --provider <id> --model <slug>, which goes on in a new thread with that model.
-  task model [<provider> <model>]    which model new tasks of all videos use, and those that T3 Code used lately. With a name, choose it.
+  task model [<provider> <model>]    which model new tasks of all videos use, those that T3 Code used lately, and what it offers. With a name, choose it.
                                 task model default leaves it to T3 Code again. A wrong name fails and says which there are.
   task project [<folder>]       the folder that is the one T3 Code project for tasks of all videos (~/.bloodline/t3 unless chosen, or default)
   add library/<id>/v1/name.png --at 2 --length 3    place a version later, even while loading. Use the exact src returned by the task.
   set <clip> src=library/<id>/v2/name.png           switch a block to that version. Use the old path to revert.
-  In the editor, Command-L opens Library. New asset asks what to make and starts a task for it. Its row shows the progress.
+  In the editor, Command-L opens Library. New asset asks what to make and starts a task for it, with a placeholder at the playhead if
+  that's chosen. Its row shows the progress. Import brings files in. Details opens an asset: answer its question, change the model,
+  try again, stop it, or ask for another version. Global assets of other projects lead to their project for that.
   Add at playhead places a version. Replace changes the selected block. The play button in a ready row (an eye for a picture) shows
   the asset in place of the video, with controls below it, and leaves the timeline alone. Space pauses it and Escape closes it.
 
