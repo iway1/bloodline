@@ -164,8 +164,8 @@ priv fn run(args: [str], here: str) -> (bool, str) needs { std.sys.Fs, std.sys.C
         settle(mut d, mut u, false)
         d.prove(u.e.p)
         u.scripts = d.states(u.e.p)
-        if w.named.contains("json") { let (good, _) = u.mistakes(); return (good, u.state(true)) }
-        return u.mistakes()
+        if w.named.contains("json") { let (good, _) = u.mistakes(true); return (good, u.state(true)) }
+        return u.mistakes(true)
     }
     if verb == "task" && w.at(1) == "wait" { return (true, wait_for_tasks(home, w.all.view_of()[2..w.all.len()], w.named.contains("json"))?) }
     if verb == "task" && ((w.at(1) == "start" && w.named.contains("at")) || (w.at(1) == "iterate" && w.named.contains("swap"))) {
@@ -190,10 +190,12 @@ priv fn run(args: [str], here: str) -> (bool, str) needs { std.sys.Fs, std.sys.C
     }
     if verb == "task" || verb == "library" { return (true, catalog_command(home.dir, home.root, here, w)?) }
     if verb == "export" { return (true, export(home, w)?) }
-    if verb == "levels" {
+    if verb == "levels" || verb == "task-levels" {
         let answer: Vec<u8> = Vec.filled<u8>(4096, 0u8)
-        let _ = Mac.send(home.door, "save", mut answer)
-        return (true, levels(home)?)
+        let n = Mac.send(home.door, "save", mut answer)
+        if n <= 0i64 && verb == "task-levels" { fail oops("Keep the project open for New Task.") }
+        if n > 0i64 && answer[0] != '0' { fail oops(std.text.from_utf8_slice(answer[1..n.to_u64()]) ?? "Could not save project.") }
+        return (true, levels(home, verb == "levels")?)
     }
 
     // Files are named from where the command was called, not from where the editor was opened.
@@ -209,7 +211,7 @@ priv fn run(args: [str], here: str) -> (bool, str) needs { std.sys.Fs, std.sys.C
         return (answer[0] == '0', text)
     }
 
-    if verb == "task-state" || verb == "task-apply" { fail oops("Keep the project open for New Task.") }
+    if verb == "task-check" || verb == "task-state" || verb == "task-apply" { fail oops("Keep the project open for New Task.") }
     // Nobody has it open.
     let u = load(home, std.sys.Clock.now())?
     let w2 = words_of(sent)
@@ -224,7 +226,7 @@ priv fn run(args: [str], here: str) -> (bool, str) needs { std.sys.Fs, std.sys.C
         if verb == "still" { return (true, still(mut d, u, w2, home)?) }
         d.prove(u.e.p)
         u.scripts = d.states(u.e.p)
-        return u.mistakes()
+        return u.mistakes(true)
     }
     for x in ["seek", "play", "pause", "select", "shot", "close", "undo", "redo"] { if verb == x { fail oops("${home.name} isn't open in the editor. Open it with: bloodline open ${home.dir}") } }
     if verb == "set" && u.names_a_control(w2) {

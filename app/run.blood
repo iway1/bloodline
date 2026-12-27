@@ -171,7 +171,7 @@ pub fn edit(home: Home, others: Session, shared: bool, quiet: bool, hidden: bool
                     let ready = false
                     if tabs[i].desk is .Some(k) { ready = desks[k].s.settled() }
                     // Controls are only known once their script has drawn something.
-                    if verb == "check" || verb == "still" || (verb == "set" && (i != front || !ready) && tabs[i].u.names_a_control(w)) { tabs[i].waiting.push(Waiting { who, w: move w }); continue }
+                    if verb == "check" || verb == "task-check" || verb == "still" || (verb == "set" && (i != front || !ready) && tabs[i].u.names_a_control(w)) { tabs[i].waiting.push(Waiting { who, w: move w }); continue }
                     for x in IN_FRONT { if verb == x && i != front { fail oops("${tabs[i].home.name} is in a tab behind ${tabs[front].home.name}. Bring it to the front with: bloodline open ${tabs[i].home.dir}") } }
                     if verb == "task-state" { "0${tabs[i].u.task_state()}" }
                     else if verb == "state" { tabs[i].u.behind = if i == front { "" } else { tabs[front].home.name.clone() }; "0${tabs[i].u.state(w.option("json").len() > 0)}" }
@@ -694,7 +694,7 @@ pub fn export(home: Home, w: Words) -> str needs { std.sys.Fs, std.sys.Clock, st
     settle(mut d, mut u, true)
     d.prove(u.e.p)
     u.scripts = d.states(u.e.p)
-    let (good, said) = u.mistakes()
+    let (good, said) = u.mistakes(false)
     if !good { fail oops(said) }
     let fps = u.e.p.fps.to_f64()
     let frames = std.f64.ceil(long * fps - 0.001).to_u64()
@@ -734,9 +734,10 @@ priv fn loudness(samples: [f32], top: f32) -> str {
 priv fn one(x: f64) -> str { short(std.f64.round(x * 10.0) / 10.0) }
 
 /// How loud each track and the whole video are.
-pub fn levels(home: Home) -> str needs { std.sys.Fs, std.sys.Clock, Mac, ui.WindowHost, bloodshot.Host } fails { Oops, bloodshot.Error } {
+pub fn levels(home: Home, collect: bool) -> str needs { std.sys.Fs, std.sys.Clock, Mac, ui.WindowHost, bloodshot.Host } fails { Oops, bloodshot.Error } {
     let u = load(home, std.sys.Clock.now())?
-    u.collect_assets()
+    // An open task measures exactly the cut the editor just saved.
+    if collect { u.collect_assets() }
     let lib = Library.open(home.dir)
     defer lib.close()
     for c in u.e.p.clips { if !is_script(c.src) && !(kind_of(c.src) is .Film) { let _ = lib.find(c.src) } }
@@ -752,7 +753,7 @@ pub fn levels(home: Home) -> str needs { std.sys.Fs, std.sys.Clock, Mac, ui.Wind
         let heard: Vec<f32> = m.taps.lookup(t.id) ?? []
         let top: f32 = 0.0
         for x in heard { if x.abs() > top { top = x.abs() } }
-        if top > 0.0 { o.push("${t.id}: ${loudness(heard.view_of(), top)}\n") }
+        o.push("${t.id}: ${loudness(heard.view_of(), top)}\n")
     }
     o.push("Whole video: ${loudness(all.view_of(), m.top)}")
     if m.top > 1.0 { o.push(", which is too loud and crackles\nTurn something down, or keep it below 0 dB with: bloodline fx video add limiter") }

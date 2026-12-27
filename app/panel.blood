@@ -254,6 +254,7 @@ priv fn Ui.returned(mut u: Ui, x: Errand, said: str, bad: bool) needs { Mac } {
         if u.models.all.len() == 0 { u.models.bad = "T3 Code doesn't say which models it has. Write one below." }
         return
     }
+    if x.kind == "check" { u.look_at.checked = said.clone(); u.look_at.failed = bad; return }
     if x.kind == "levels" { u.look_at.levels = said.clone(); return }
     if bad { u.tell(line, true); return }
     if x.kind == "answer" {

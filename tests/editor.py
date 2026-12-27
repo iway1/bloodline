@@ -876,6 +876,33 @@ def test_newcomer(e):
     # A script that crashes later on stops an export too, before there's half a movie.
     e.write("clips/title.blood", SCRIPT.replace("    let color", "    let v: Vec<f32> = [1.0]; let bad = v[if p.t > 3.0 { 7 } else { 0 }]\n    let color")); assert "title" in e.refuse("export", "out.mp4"); assert not os.path.exists(e.dir + "/out.mp4")
 
+def test_verify_video(e):
+    """The video Inspector runs both reports on the current cut, without changing it."""
+    e.sound("media/tone.wav", 3, 440, 0.5)
+    e.do("add", "media/tone.wav", "--at", 0)
+    e.do("set", "tone", "volume=-6")
+    e.sound("media/short.wav", 2, 440, 0.5)
+    os.replace(e.dir + "/media/short.wav", e.dir + "/media/tone.wav")
+    wait_for(lambda: e.ask("check")[0] != 0)
+    e.do("select", "video")
+    before = e.state()["project"]
+    assert "tone (media/tone.wav): source ends 1 s early" in e.refuse("check")
+    assert "loudest moment -12 dB" in e.do("levels")
+    e.poke("key", "i", "cmd")
+    wait_for(lambda: shows(e, "Check project"))
+    def height(): return e.where("Portrait 1080 × 1920")[1]
+    y = height()
+    click_button(e, "Check project")
+    wait_for(lambda: shows(e, "Check project") and height() > y + 20)
+    y = height()
+    click_button(e, "Measure loudness")
+    wait_for(lambda: shows(e, "Measure loudness") and height() > y + 20)
+    assert e.state()["project"] == before
+    e.do("set", "tone", "length=2", "muted=true")
+    assert "All is well" in e.do("check")
+    assert "Whole video: silent" in e.do("levels")
+
+
 def test_levels(e):
     """Ducking works wherever the voice is, a limiter keeps the time, and the numbers say how loud it is."""
     def level(who): return float(next(l for l in e.do("levels").split("\n") if l.startswith(who + ":")).split("loudest moment ")[1].split(" dB")[0])
@@ -1919,13 +1946,13 @@ def test_launch_interrupted(e):
 
 
 def test_short_file(e):
-    """A file that ends before its block does is no mistake, but the block says so."""
+    """Short deliveries retain the reserved cut and report the overrun in check and state."""
     task = e.task("start", "Say it", "--output", "voice.wav", "--at", 1, "--length", 4)
     e.sound("voice.wav", 2.5)
     shutil.copy(e.dir + "/voice.wav", e.sent(task["threadId"], "path"))
     e.write(task["versions"][0]["runId"], "completed")
     wait_for(lambda: not e.state()["placeholders"])
-    e.do("check")
+    assert "source ends 1.5 s early" in e.refuse("check")
     assert "ends 1.5 s before" in e.do("state"), e.do("state")
     assert "4 s long and its file 2.5 s" in e.do("task", "wait", task["id"])
 
@@ -2436,7 +2463,26 @@ else: assert args[:2] == ["project", "add"]
         def apply(token, edits):
             return rpc("tools/call", name="apply", arguments=dict(token=token, edits=edits))
         assert rpc("initialize")["serverInfo"]["name"] == "bloodline"
-        assert [t["name"] for t in rpc("tools/list")["tools"]] == ["timeline", "apply"]
+        assert [t["name"] for t in rpc("tools/list")["tools"]] == ["timeline", "apply", "check", "levels"]
+        def report(name, bad=False):
+            result = rpc("tools/call", name=name, arguments={})
+            assert result["isError"] == bad, result
+            return result["content"][0]["text"]
+        assert "All is well" in report("check")
+        assert "LUFS" in report("levels") == b.do("levels")
+        assert rpc("tools/call", name="levels", arguments={"project": a.dir})["isError"]
+        movie(b, "media/short.mp4", seconds=0.5)
+        os.replace(b.dir + "/media/short.mp4", b.dir + "/media/old.mp4")
+        wait_for(lambda: b.ask("check")[0] != 0)
+        assert "shot19 (media/old.mp4): source ends 0.5 s early" in report("check", True)
+        b.write("clips/title.blood", "namespace title\npub fn")
+        assert "clips/title.blood" in report("check", True)
+        b.write("clips/title.blood", SCRIPT)
+        os.remove(b.dir + "/media/old.mp4")
+        wait_for(lambda: "There's no file media/old.mp4" in b.ask("check")[1])
+        assert "There's no file media/old.mp4" in report("check", True)
+        movie(b, "media/old.mp4")
+        wait_for(lambda: b.ask("check")[0] == 0)
         token = read()["token"]
         edits = [dict(ids=[f"shot{i}" for i in range(20)], field="src", value="library/new.mp4")]
         b.do("set", "shot1", "volume=-5")
@@ -2458,6 +2504,8 @@ else: assert args[:2] == ["project", "add"]
         assert w.front() == a.dir and len(a.state()["project"]["clips"]) == 1
         b.do("close"); wait_for(lambda: b.dir not in w.order())
         assert apply(token, edits)["isError"]
+        for name in ("check", "levels"):
+            assert "Keep the project open" in report(name, True)
         proc.stdin.close()
 
 
