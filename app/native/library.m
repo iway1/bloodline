@@ -557,6 +557,57 @@ static NSDictionary *settings(NSString *project, NSDictionary *q, NSString **err
 static NSArray *names(NSString *dir) {
     return [[NSFileManager.defaultManager contentsOfDirectoryAtPath:dir error:nil] sortedArrayUsingSelector:@selector(localizedStandardCompare:)];
 }
+// Folder names are labels only. The key is the first component below library/,
+// shared by every version and companion file belonging to the same task.
+static NSDictionary *organization(NSString *root) {
+    NSString *path = join(root,@".folders.plist");
+    struct stat st;
+    if (lstat(path.fileSystemRepresentation,&st)) return errno == ENOENT ? @{@"folders":@[], @"items":@{}} : nil;
+    if (!S_ISREG(st.st_mode)) return nil;
+    NSDictionary *book = [NSDictionary dictionaryWithContentsOfURL:[NSURL fileURLWithPath:path] error:nil];
+    NSArray *folders = book[@"folders"];
+    NSDictionary *items = book[@"items"];
+    if (![folders isKindOfClass:NSArray.class] || ![items isKindOfClass:NSDictionary.class]) return nil;
+    NSSet *known = [NSSet setWithArray:folders];
+    for (NSString *f in folders) {
+        if (![f isKindOfClass:NSString.class] || !component(f.lastPathComponent) ||
+            (f.stringByDeletingLastPathComponent.length && ![known containsObject:f.stringByDeletingLastPathComponent])) return nil;
+    }
+    for (NSString *f in items.allValues) if (![known containsObject:f]) return nil;
+    return book;
+}
+
+static id organize(NSString *root, NSString *folder, NSString *key, NSString *name, NSString **error) {
+    NSDictionary *book = organization(root);
+    if (!book) { *error = @"Can't read the library folders."; return nil; }
+    NSMutableArray *folders = [book[@"folders"] mutableCopy];
+    NSMutableDictionary *items = [book[@"items"] mutableCopy];
+    if (folder.length && ![folders containsObject:folder]) { *error = @"That folder is gone."; return nil; }
+    if (key.length) {
+        if (folder.length) items[key] = folder;
+        else [items removeObjectForKey:key];
+    } else if (name) {
+        name = [name stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+        if (!component(name) || name.length > 64) { *error = @"Use 1–64 characters, no slash, leading dot or double dots."; return nil; }
+        NSString *path = folder.length ? join(folder,name) : name;
+        for (NSString *f in folders) if ([f caseInsensitiveCompare:path] == NSOrderedSame) {
+            *error = @"That folder already exists."; return nil;
+        }
+        [folders addObject:path];
+        [folders sortUsingSelector:@selector(localizedStandardCompare:)];
+    } else {
+        for (NSString *f in folders) if ([f hasPrefix:[folder stringByAppendingString:@"/"]]) {
+            *error = @"Move or remove the subfolders first."; return nil;
+        }
+        if (!folder.length || [items.allValues containsObject:folder]) { *error = @"Only empty folders can be removed."; return nil; }
+        [folders removeObject:folder];
+    }
+    if (![@{@"folders":folders, @"items":items} writeToFile:join(root,@".folders.plist") atomically:YES]) {
+        *error = @"Can't save the library folders."; return nil;
+    }
+    return @[];
+}
+
 static NSDictionary *catalog(NSString *project, BOOL poll, NSString *only) {
     NSString *root = join(project, @"library");
     NSMutableArray *tasks = [NSMutableArray array], *assets = [NSMutableArray array], *loose = [NSMutableArray array], *made = [NSMutableArray array];
@@ -609,7 +660,18 @@ static NSDictionary *catalog(NSString *project, BOOL poll, NSString *only) {
     [made sortWithOptions:NSSortStable usingComparator:^NSComparisonResult(NSDictionary *a, NSDictionary *b) { return [b[@"started"] compare:a[@"started"]]; }];
     for (NSDictionary *t in made) [assets addObjectsFromArray:t[@"rows"]];
     [assets addObjectsFromArray:loose];
-    return @{@"tasks":tasks, @"assets":assets};
+    NSDictionary *book = file(root,YES) ? organization(root) : nil;
+    NSDictionary *items = book[@"items"];
+    if (items.count) for (NSUInteger i = 0; i < assets.count; i++) {
+        NSDictionary *row = assets[i];
+        NSString *folder = items[row[@"id"] ?: [row[@"src"] lastPathComponent]];
+        if (folder) {
+            NSMutableDictionary *placed = [row mutableCopy];
+            placed[@"folder"] = folder;
+            assets[i] = placed;
+        }
+    }
+    return @{@"tasks":tasks, @"assets":assets, @"folders":book[@"folders"] ?: @[]};
 }
 
 static NSDictionary *importFile(NSString *root, NSString *path, NSString **error) {
@@ -670,6 +732,8 @@ int64_t bl_catalog(const uint8_t *p, size_t len, const uint8_t *request, size_t 
         return answer(error ? [error dataUsingEncoding:NSUTF8StringEncoding] : [q[@"json"] boolValue] ? json(plain) : [all[@"say"] dataUsingEncoding:NSUTF8StringEncoding],out,cap,error != nil);
     }
     else if (!mkdirOne(root)) error = @"Can't open the project's library folder.";
+    else if ([action isEqual:@"organize"] || [action isEqual:@"removeFolder"])
+        value = organize(root,q[@"folder"],q[@"id"],[action isEqual:@"organize"] ? q[@"title"] : nil,&error);
     else if ([action isEqual:@"import"]) value = importFile(root,q[@"id"],&error);
     else if ([@[@"start", @"iterate", @"retry"] containsObject:action]) {
         if ([action isEqual:@"iterate"] && component(q[@"id"])) {
@@ -677,6 +741,10 @@ int64_t bl_catalog(const uint8_t *p, size_t len, const uint8_t *request, size_t 
             refresh(project, dir, readTask(dir));
         }
         NSMutableDictionary *t = reserve(project,q,&error);
+        if (t && [q[@"folder"] length] && !organize(root,q[@"folder"],t[@"id"],nil,&error)) {
+            drop(join(root,t[@"id"]),t);
+            t = nil;
+        }
         if (t && ![q[@"hold"] boolValue]) release(project,join(root,t[@"id"]),t);
         value = t;
     }
@@ -714,7 +782,8 @@ int64_t bl_catalog_poll(const uint8_t *p, size_t len, uint8_t *out, size_t cap) 
             atomic_store(&seen[k].asking,false);
         } });
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY,0), ^{ @autoreleasepool {
-        seen[k].assets = json(catalog(project,NO,nil)[@"assets"]);
+        NSDictionary *snapshot = catalog(project,NO,nil);
+        seen[k].assets = json(@{@"assets":snapshot[@"assets"], @"folders":snapshot[@"folders"]});
         seen[k].project = project;
         atomic_store(&seen[k].busy,false);
     } });

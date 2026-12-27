@@ -4,6 +4,7 @@ namespace bloodline
 
 @derive(std.Json, Eq)
 pub struct Asset {
+    folder: str = ""
     src: str
     status: str
     source: str = ""
@@ -72,6 +73,7 @@ priv struct Task { id: str, versions: Vec<Version> }
 
 @derive(std.Json)
 priv struct Request {
+    folder: str = ""
     root: str
     action: str
     id: str = ""
@@ -187,7 +189,7 @@ pub fn Ui.order_asset(u: Ui, root: str, words: str, end: str) -> str needs { Mac
         .Picture | .Video => "\n\nThis is for a video of ${u.e.p.width}x${u.e.p.height} at ${u.e.p.fps} fps. Fit that unless the request says otherwise."
         _ => ""
     }
-    let _ = ask_library(u.dir, Request { root: root.clone(), action: "start", prompt: "${words.trim()}$more", output: name.clone(), json: true })?
+    let _ = ask_library(u.dir, Request { root: root.clone(), action: "start", folder: u.folder.clone(), prompt: "${words.trim()}$more", output: name.clone(), json: true })?
     name
 }
 
@@ -249,12 +251,31 @@ pub fn file_length(dir: str, src: str) -> f64 needs { Mac } {
     (Mac.media("$dir/$src") & 0xffffffffffi64).to_f64() / 1000.0
 }
 
+@derive(std.Json)
+priv struct Shelf { assets: Vec<Asset>, folders: Vec<str> }
+
+pub fn enclosing(path: str) -> str {
+    let n = path.len() - file_name(path).len()
+    if n == 0 { return "" }
+    path[0..n - 1].clone()
+}
+
+pub fn Ui.organize(mut u: Ui, remove: bool) needs { Mac } fails { Oops } {
+    if !remove && !u.naming && u.moving.len() == 0 { return }
+    let _ = ask_library(u.dir, Request { root: "", action: if remove { "removeFolder" } else { "organize" },
+        folder: u.folder.clone(), id: if u.naming { "" } else { u.moving.clone() }, title: u.folder_name.clone(), json: true })?
+    if remove { u.folder = enclosing(u.folder) }
+    if !u.naming { u.moving = "" }
+    u.naming = false
+}
+
 pub fn Ui.refresh_assets(mut u: Ui, mut buf: [u8]) -> bool needs { Mac } {
     let n = Mac.catalog_poll(u.dir, mut buf)
     if n <= 0i64 { return false }
-    let next = std.json.decode<Vec<Asset>>(std.text.from_utf8_slice(buf[0..n.to_u64()]) ?? "") catch { _ => return false }
-    if next == u.assets { return false }
-    u.assets = move next
+    let next = std.json.decode<Shelf>(std.text.from_utf8_slice(buf[0..n.to_u64()]) ?? "") catch { _ => return false }
+    if next.assets == u.assets && next.folders == u.folders { return false }
+    u.assets = move next.assets
+    u.folders = move next.folders
     true
 }
 
