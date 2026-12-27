@@ -593,6 +593,8 @@ These work with the editor open or closed. They find the project in this folder 
   effects                       every effect, with its knobs. punch makes a block begin larger and settle, for a hit on a cut.
   track add [front|back], track remove T2, track move T2 1     (1 is in front of all others)
 
+  The speaker slider beside the clock sets playback volume for all tabs and Library previews. Drag left to silence.
+  It starts at 100% each session and leaves the mix, levels and exported audio unchanged.
   seek 2.5, play [2.5], pause, select <clip>, undo [n], redo [n]     (with the editor open)
   shot [file.png]               a picture of the editor's window
 

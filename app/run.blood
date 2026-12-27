@@ -113,6 +113,7 @@ pub fn edit(home: Home, others: Session, shared: bool, quiet: bool, hidden: bool
     let scene = ui.Scene.open<Msg>(256, tabs[front].u.w, tabs[front].u.h)
     let ev: Vec<ui.engine.HostEvent> = Vec.filled<ui.engine.HostEvent>(64, ui.engine.HostEvent { kind: 0u32, mods: 0u32, a: 0, b: 0, t_ns: 0u64 })
     let _ = Mac.sound_open(if quiet { 1u32 } else { 0u32 })
+    let monitor = 1.0f32
     if !hidden { Mac.drop_open() }
     let m = Mixer {}
     let block: Vec<f32> = Vec.filled<f32>(BLOCK * 2, 0.0)
@@ -319,6 +320,7 @@ pub fn edit(home: Home, others: Session, shared: bool, quiet: bool, hidden: bool
 
         let .Some(desk) = tabs[front].desk else { fail oops("There's nothing to draw with.") }
         Mac.seat(tabs[front].seat)
+        if monitor != tabs[front].u.monitor { monitor = tabs[front].u.monitor; Mac.set_monitor(monitor) }
         if tabs[front].preview(mut desks[desk], mut m, mut block) { news = true }
         if tabs[front].play(desks[desk], mut m, mut block) { news = true }
         if tabs[front].u.fits && !tabs[front].u.e.holding && tabs[front].u.x_of(tabs[front].u.e.p.long()) > tabs[front].u.lanes_w().to_f64() { tabs[front].u.act(.Fit); news = true }

@@ -185,7 +185,7 @@ priv fn bar(mut v: ui.View<Msg>, u: Ui) {
     v.row("bar", ui.Box { w: .Fill, h: .Fixed { pt: BAR }, align: .Center, gap: 4.0, style: st }) { mut v =>
         v.row("left", ui.Box { w: .Fill, h: .Fill, align: .Center, gap: 8.0 }) { mut v =>
             say(mut v, "name", u.name, 13.5, TEXT, ui.FACE_BOLD)
-            say(mut v, "size", "${u.e.p.width} × ${u.e.p.height}, ${u.e.p.fps} fps", 12.0, QUIET, ui.FACE_REGULAR)
+            if u.w >= 1150.0 { say(mut v, "size", "${u.e.p.width} × ${u.e.p.height}, ${u.e.p.fps} fps", 12.0, QUIET, ui.FACE_REGULAR) }
         }
         press(mut v, "first", "To the beginning", "backward.end.fill", "", false, .First)
         press(mut v, "back", "One frame back", "backward.frame.fill", "", false, .Back)
@@ -195,7 +195,18 @@ priv fn bar(mut v: ui.View<Msg>, u: Ui) {
             say(mut v, "at", clock(u.at, u.e.p.fps), 15.0, TEXT, ui.FACE_MONO)
             say(mut v, "of", clock(u.e.p.long(), u.e.p.fps), 11.5, QUIET, ui.FACE_MONO)
         }
-        v.row("right", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .End, gap: 4.0 }) { mut v =>
+        let gain = u.monitor
+        v.system_symbol("speaker", if gain == 0.0 { "speaker.slash.fill" } else { "speaker.wave.2.fill" }, 18.0, 12.0, ui.FACE_MEDIUM, ui.IconTint.Color { color: hue(QUIET) })
+        v.stack("monitor", ui.Box { w: .Fixed { pt: 90.0 }, h: .Fixed { pt: 30.0 } }) { mut v =>
+            let done = gain * 80.0
+            let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(5.0, 13.0, 80.0, 4.0), fill: hue(0x3a4149), radius: 2.0 })
+            let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(5.0, 13.0, done, 4.0), fill: hue(BLOOD), radius: 2.0 })
+            let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(done, 10.0, 10.0, 10.0), fill: hue(TEXT), radius: 5.0 })
+            let clear = v.style(ui.Style { font: ui.Font.sized(0.0, 0u8), bg: .Some(ui.Color.clear()) })
+            v.button_box("grip", "Playback volume ${(gain * 100.0 + 0.5).to_u64()}%", .Fill, .Fill, clear, .Do { what: .Nothing })
+            v.on_drag { ev => .Some(.Monitor { ev }) }
+        }
+        v.row("right", ui.Box { w: if u.w < 1150.0 { .Hug } else { .Fill }, h: .Fill, align: .Center, justify: .End, gap: 4.0 }) { mut v =>
             press(mut v, "catalog", "Project library", "books.vertical", "Library", u.catalog, .Catalog)
             press(mut v, "inspector", "Inspector", "slider.horizontal.3", "Inspector", u.look_at.open, .Inspector)
             if u.exporting is .Some(x) { press(mut v, "stop", "Stop the export", "stop.fill", "Exporting ${(x * 100.0).to_u64()}%", true, .StopExport) }

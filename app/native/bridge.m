@@ -232,6 +232,8 @@ static _Atomic float peak[2];
 static int64_t base; static double latency, silent_since; static bool silent;
 static AVAudioEngine *engine;
 
+void bl_set_monitor(float gain) { if (engine) engine.mainMixerNode.outputVolume = gain; }
+
 static void hand_over(float *l, float *r, uint32_t n) {
     uint64_t p = atomic_load(&played), w = atomic_load(&wrote); float a = 0, b = 0;
     uint32_t k = 0;
