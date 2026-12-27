@@ -15,7 +15,7 @@ description: Open a pull request for the requested Bloodline work and get it mer
 6. Verify the host reports the PR merged into the intended base. End any remaining watch. If closed without merging, report that outcome and respect the closure.
 7. Update the installed app, so that the person has what was merged. Skip this if the PR only changed docs, skills or tests, or if `/Applications/Bloodline.app` isn't there.
    - The app and the `bloodline` command belong to the main checkout, not to a worktree: `root=$(cat /Applications/Bloodline.app/Contents/Resources/root)`. Never run a plain `./build` in a worktree. It would tie the installed app to a folder that goes away. Use `./build --dev` there.
-   - If `pgrep -f "Bloodline.app/Contents/MacOS|target/bloodline"` finds an open editor, don't close it or replace it while it runs. Say that the update waits, and give the command below.
+   - Do this even while Bloodline is open. Don't wait, don't ask, and don't close it. The build writes new files, so the open window goes on with the version it started with. If `pgrep -f "Bloodline.app/Contents/MacOS"` finds one, say in your report that it shows the new version once it's quit and opened again.
    - Run `git -C "$root" pull --ff-only && (cd "$root" && ./build)`. The build puts the new app into Applications. If the checkout is on another branch, or its local changes are in the way, leave it as it is and say so.
    - Check that `git -C "$root" log -1` has the merge and that `codesign --verify --strict /Applications/Bloodline.app` passes.
 8. See to Skydive's custom instructions. They're in ChatGPT under Settings, Integrations, Skydive, where only the person can change them. The text is `docs/skydive.txt`.
