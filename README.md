@@ -49,6 +49,8 @@ Click **Terminal** above the tracks or press **⌘J** to open a shell below the 
 
 Click the timeline to use the editing keys again.
 
+Press **⌘I** for the **Inspector**. It has every value, script control and effect of the chosen block or track, and the size and frame rate of the video if nothing is chosen. **Ask an agent** has a block changed by one. **Export** in the bar writes the movie, and the button beside it plays it.
+
 ## Several videos at once
 
 Every project you open is a tab in the same window: its own timeline, playhead, undo and terminal. Press **⌘T** or run `bloodline open other-video`. A tab shows how many of its assets are still loading and turns green when they're ready, so you can cut one video while others generate. The tabs are there again next time.
@@ -65,6 +67,7 @@ Agents work in any tab without taking yours away. Only the few tabs used last ke
 | ⇧⌘D | duplicate the project into a new tab |
 | Left, Right | one frame, or ten with Shift |
 | S | split at the playhead |
+| ⌘L, ⌘I, ⌘J | library, inspector, terminal |
 | Backspace | delete, and close the gap with Shift |
 | ⌘Z, ⌘D | undo, duplicate |
 
@@ -76,7 +79,9 @@ For edited gameplay, select each timeline block in the desired order and click *
 
 ## Project library
 
-Press **⌘L** to browse this video's assets. **New asset** makes one: say what it should be, choose picture, video, sound or script, and an agent makes it in the background while you go on editing. Its row shows the time so far, then the finished file, or why it failed and a button to try again.
+Press **⌘L** to browse this video's assets. **New asset** makes one: say what it should be, choose picture, video, sound or script, and an agent makes it in the background while you go on editing. Its row shows the time so far, then the finished file, or why it failed and a button to try again. It can stand on the timeline at once, and **Import** brings in files that you have.
+
+**Details** has everything about one asset: its request, its agent's question with a field for your answer, the model, **Try again**, **Stop this task** and **Another version**.
 
 Press the play button beside a finished asset to watch it right there, in place of the video. The timeline stays as it is, and **Close** or Escape brings the video back. Click the filename to reveal it in Finder, or **Add at playhead** to place a ready or loading version. Select a block and click **Replace** on another version to compare them. Undo restores the previous version.
 
@@ -87,7 +92,7 @@ bloodline task list
 bloodline library
 ```
 
-Background tasks use a running T3 Code and `~/bin/t3`. If the project has no default model, pass both `--provider <id>` and `--model <slug>`. Use `bloodline task iterate <id> "Make it dusk"` for another version in the same thread. With `--at`, a placeholder is on the timeline and in the picture at once, so editing goes on while the asset is made. See [the skill](skills/bloodline/SKILL.md) for placement and version paths.
+Background tasks use a running T3 Code and `~/bin/t3`. Those of all videos are in one T3 project, and the files stay with their video. `bloodline task model` shows and sets the model that they use. If a task has a question, press **Answer** on its block and type the answer there, or use `bloodline task answer <id> "..."`. Use `bloodline task iterate <id> "Make it dusk"` for another version in the same thread. With `--at`, a placeholder is on the timeline and in the picture at once, so editing goes on while the asset is made. See [the skill](skills/bloodline/SKILL.md) for placement and version paths.
 
 ### Instructions for asset threads
 
@@ -97,9 +102,10 @@ Write defaults in `~/.bloodline/AGENTS.md` and per-video preferences in `library
 bloodline task start "Capture Waddle ticks 300..600, clean vertical" --output play.mp4
 bloodline task start "Make a five-second surprised reaction" --output reaction.mp4 --label Reaction --at 3 --length 2.5
 bloodline task start "Narrate: Watch the last penguin." --output voice.mp3
+bloodline task start "A short wooden knock, dry" --output knock.wav
 ```
 
-Each thread gets the [asset helper](skills/bloodline/asset.py). Gameplay uses a local Vibe Party checkout with `./slop capture` (set `BLOODLINE_GAME` in the agent environment). Seedance 2.5 Draft and ElevenLabs Turbo v2.5 both use paid fal requests. Set `FAL_KEY` in the agent environment or supply a private executable at `~/.bloodline/fal-key` that prints the key to the helper. See the [skill](skills/bloodline/SKILL.md) for flags and defaults.
+Each thread gets the [asset helper](skills/bloodline/asset.py). Gameplay uses a local Vibe Party checkout with `./slop capture` (set `BLOODLINE_GAME` in the agent environment). Seedance 2.5 Draft and ElevenLabs Turbo v2.5 both use paid fal requests. Set `FAL_KEY` in the agent environment or supply a private executable at `~/.bloodline/fal-key` that prints the key to the helper. Sound effects are made with Codex's sound generation, whichever model the task runs on, so they need `codex` with its Sound plugin. See the [skill](skills/bloodline/SKILL.md) for flags and defaults.
 
 ### Editable Blood assets
 

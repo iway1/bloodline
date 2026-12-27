@@ -38,7 +38,7 @@ priv const FOR_AGENTS: str = r##"# A Bloodline video
 This folder is a video. `project.json` is its timeline, `clips/` has the blocks that are Blood scripts, and `media/` the footage and sound.
 
 - Edit a script in `clips/` and save it. An open editor shows the new version at once.
-- `bloodline library --json` lists this video's assets. `bloodline task start "instructions" --output name.mp4 --label Reaction --at 3 --length 2.5` starts a T3 task and puts its placeholder on the timeline at once. Go on editing around it, and don't wait. `task wait <id>` says when it's done and how long the file is. `task iterate <id> "changes" --swap` makes another version for the same blocks. For a background task, use the asset tools and output folder in the task message. Task starts and revisions read ~/.bloodline/AGENTS.md and library/AGENTS.md.
+- `bloodline library --json` lists this video's assets. `bloodline task start "instructions" --output name.mp4 --label Reaction --at 3 --length 2.5` starts a T3 task and puts its placeholder on the timeline at once. Go on editing around it, and don't wait. `task wait <id>` says when it's done and how long the file is. `task iterate <id> "changes" --swap` makes another version for the same blocks. If a task asks something, `task answer <id> "answer"` answers it. If no model is chosen, `task model` shows and sets one. For a background task, use the asset tools and output folder in the task message. Task starts and revisions read ~/.bloodline/AGENTS.md and library/AGENTS.md.
 - For a library script, `bloodline library source <src>` gives the shared file. `add <src>` pins it and `add <src> --live` follows edits. To edit only one block run `bloodline override <clip>` and edit the returned file.
 - Change the timeline with the `bloodline` command, for example `bloodline move title --at 3`, and the size of the video with `bloodline set video width=1080 height=1920`. Never open or edit `project.json` directly. `bloodline state --json` shows what's in it.
 - The Bloodline skill has the commands, and its `scripts.md` says what a script can draw with. Read that before you write one: Blood is new, so don't guess. Only if you don't have the skill, use `bloodline help` and `bloodline help script`.
@@ -137,6 +137,10 @@ priv fn run(args: [str], here: str) -> (bool, str) needs { std.sys.Fs, std.sys.C
         let n = Mac.send(window_door(), if json { "tabs\u{1f}--json" } else { "tabs" }, mut answer)
         if n <= 0i64 { return (true, if json { "[]" } else { "No window is open. Open a project with: bloodline open <folder>" }) }
         return (answer[0] == '0', std.text.from_utf8_slice(answer[1..n.to_u64()]) ?? "")
+    }
+    if verb == "task" && (w.at(1) == "model" || w.at(1) == "project") {
+        let at = home_of(find_project(w.option("project"), here) catch { _ => here.clone() })
+        return (true, task_setting(at.dir, at.root, here, w)?)
     }
     let home = home_of(find_project(w.option("project"), here)?)
     if verb == "library" && w.at(1) == "check" {

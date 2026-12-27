@@ -20,6 +20,8 @@ pub struct TabInfo {
     /// How many assets tasks are making, and how many on the timeline couldn't be made.
     loading: u64 = 0
     failed: u64 = 0
+    /// How many of those that are loading have a question.
+    asking: u64 = 0
     /// Everything has arrived, and nobody has looked since.
     ready: bool = false
     exporting: bool = false
@@ -45,6 +47,8 @@ pub struct Tab {
     going: bool = false
     /// The number of the preview that it got ready for, and whether that can be heard.
     previewed: u32 = 0u32
+    /// The first of its errands is on its way.
+    errand: bool = false
     heard: bool = false
     seen: Seen = Seen {}
     films: u64 = 1
@@ -188,6 +192,7 @@ pub fn Tab.tend(mut t: Tab, mut desks: Vec<Desk>, hidden: bool, mut ask: [u8], m
     if t.u.now - t.looked_ns > (if t.front || t.info.loading > 0 { 500000000 } else { 2000000000 }) {
         t.looked_ns = t.u.now
         if t.u.refresh_assets(mut catalog_buf) { news = true }
+        if t.front && t.u.look() { news = true }
         if !t.u.e.holding && t.u.swap_ready() { news = true; t.u.tell("The new version is in place. Undo brings back the one before.", false) }
         if t.u.refresh_pending() { news = true; t.drawn = -1i64 }
         if t.desk is .Some(k) { if desks[k].lib.fresh() { news = true; t.films += 1; t.drawn = -1i64; desks[k].meet(mut t.u.e) } }
@@ -220,9 +225,11 @@ pub fn Tab.tend(mut t: Tab, mut desks: Vec<Desk>, hidden: bool, mut ask: [u8], m
             news = true
             let first: str = said.lines().get(0) ?? said
             t.u.tell(first, r >> 32 != 0i64)
+            if r >> 32 == 0i64 { t.u.movie = "${t.home.name}.mp4" }
             if r >> 32 == 0i64 && !hidden { Mac.reveal(first.replace("Exported to ", "").replace(".mp4.", ".mp4"), 1u32) }
         }
     }
+    if t.run_errands(mut ask) { news = true }
     if t.shell() { news = true }
     t.count()
     news
@@ -316,6 +323,9 @@ priv fn Tab.count(mut t: Tab) {
         for x in making { if x == a.src { known = true } }
         if !known { making.push(a.src.clone()) }
     }
+    let asking: u64 = 0
+    for a in t.u.assets { if a.question.len() > 0 { asking += 1 } }
+    t.info.asking = asking
     if making.len() > 0 || t.front { t.info.ready = false }
     else if t.info.loading > 0 && failed == 0 { t.info.ready = true }
     t.info.loading = making.len()
@@ -412,6 +422,7 @@ pub fn tab_list(tabs: Vec<Tab>, json: bool) -> str {
         o.push("${if o.len() > 0 { "\n" } else { "" }}${x.name}${if x.front { "  in front" } else { "" }}")
         if x.exporting { o.push("  exporting") }
         if x.loading > 0 { o.push("  ${x.loading} loading") }
+        if x.asking > 0 { o.push("  ${x.asking} with a question") }
         if x.failed > 0 { o.push("  ${x.failed} failed") }
         if x.ready { o.push("  ready") }
         o.push("  ${x.dir}")
