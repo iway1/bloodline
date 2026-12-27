@@ -287,7 +287,7 @@ float bl_sound_peak(uint32_t side) { return atomic_load(&peak[side & 1]); }
 // ── Sound and pictures out of files, made in the background ──────────────────────────────────
 
 typedef struct { _Atomic int state; void *data; uint64_t n; } Task; // 0 free, 1 working, 2 here, 3 failed
-enum { TASKS = 512 };
+enum { TASKS = 4096 };
 static Task tasks[TASKS];
 static int32_t task_new(void) { for (int i = 0; i < TASKS; i++) if (!atomic_load(&tasks[i].state)) { atomic_store(&tasks[i].state, 1); tasks[i].data = NULL; tasks[i].n = 0; return i; } return -1; }
 static dispatch_queue_t behind(void) { static dispatch_queue_t q; if (!q) q = dispatch_queue_create("bloodline", dispatch_queue_attr_make_with_qos_class(DISPATCH_QUEUE_CONCURRENT, QOS_CLASS_UTILITY, 0)); return q; }

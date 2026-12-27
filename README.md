@@ -124,7 +124,7 @@ Scripts can't read files, use the network or start programs: the compiler refuse
 ## Limits
 
 - 1080p plays at 60 frames a second without missing any. With many layers, in 4K, or while a 3D film renders, playback may skip some. The export has all of them.
-- A frame can have 4096 shapes and 64 pictures.
+- A frame can have 4096 shapes, 64 pictures and 32 different videos. A timeline can have any number of videos.
 - It pins one version of Bloodshot, which is young and changes a lot.
 
 [How it works](docs/how-it-works.md) says why it's built this way, and what was measured. `tests/editor.py` tests the real editor, hidden and silent.

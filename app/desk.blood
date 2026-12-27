@@ -133,13 +133,53 @@ pub fn Desk.draw(mut d: Desk, p: Project, t: f64) needs { Mac, bloodshot.Host, u
                 d.scene.rig.looks.push(d.look(p, c, t - c.start))
             }
         }
-        d.scene.rig.media = d.lib.placed.clone()
+        d.open_shown()?
         if !d.lib.stale { break }
         d.settle(p)?
     }
     d.settle(p)?
     d.scene.rig.n = std.f64.round(t * p.fps.to_f64()).to_u64()
     d.reader.read_bgra(d.scene, d.scene.rig.n, one_sample(), mut d.px)?
+}
+
+/// Opens the videos that this picture shows.
+priv fn Desk.open_shown(mut d: Desk) needs { bloodshot.Host } fails { bloodshot.Error } {
+    let list: Vec<u64> = []
+    for l in d.scene.rig.looks {
+        if l.file > 0 { list.push(l.file) }
+        for s in l.shapes { if (s.kind == bl.IMAGE || s.kind == bl.VIDEO) && s.flags > 0u32 { list.push(s.flags.to_u64()) } }
+    }
+    d.lib.need(list)?
+    d.scene.rig.media = d.lib.placed.clone()
+}
+
+/// While it plays: opens a video that comes within two seconds. One at a time, because each takes a moment.
+pub fn Desk.look_ahead(mut d: Desk, p: Project, t: f64) needs { bloodshot.Host } {
+    let next: Option<u64> = .None
+    let first = t + 2.0
+    for c in p.clips {
+        if c.start < t || c.start > first || !(kind_of(c.src) is .Video | .Film) { continue }
+        if d.lib.get(c.src) is .Some(i) { if !d.lib.files[i].source.is_some() && d.lib.files[i].bad.len() == 0 { next = .Some(i); first = c.start } }
+    }
+    if next is .Some(i) { let _ = d.lib.soon(i) }
+}
+
+/// How many different videos the project shows at once at most, and when. Scripts can show more.
+pub fn Project.crowd(p: Project) -> (u64, f64) {
+    let (most, at) = (0u64, 0.0f64)
+    for c in p.clips {
+        if !(kind_of(c.src) is .Video | .Film) { continue }
+        let list: Vec<str> = []
+        for o in p.clips {
+            if !(kind_of(o.src) is .Video | .Film) || c.start < o.start - 0.000001 || c.start >= o.start + o.length - 0.000001 { continue }
+            if p.track(o.track) is .Some(k) { if p.tracks[k].hidden { continue } }
+            let known = false
+            for x in list { if x == o.src { known = true } }
+            if !known { list.push(o.src.clone()) }
+        }
+        if list.len() > most { most = list.len(); at = c.start }
+    }
+    (most, at)
 }
 
 /// A clip, `t` seconds after it began.
@@ -265,7 +305,7 @@ pub fn Desk.film(mut d: Desk, p: Project) -> bool needs { Mac, bloodshot.Host, u
         d.scene.rig.looks.clear()
         let plain = Clip { id: "", track: "", src: c.src.clone(), length: c.length, from: c.from, speed: c.speed, whole: c.whole, controls: c.controls.clone() }
         d.scene.rig.looks.push(d.look(p, plain, t))
-        d.scene.rig.media = d.lib.placed.clone()
+        d.open_shown() catch { _ => return false }
         d.ready.insert(c.id.clone(), have + 1)
         if d.lib.stale { return false }
         d.settle(p) catch { _ => return false }
