@@ -11,6 +11,7 @@ import atexit, concurrent.futures, json, math, os, shutil, signal, struct, subpr
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 CACHES = tempfile.mkdtemp(prefix="bl-caches-", dir="/tmp"); atexit.register(shutil.rmtree, CACHES, True)
 os.environ["BLOODLINE_CACHES"] = CACHES
+os.environ["T3CODE_HOME"] = CACHES
 os.environ["BLOODLINE_CONFIG"] = CACHES
 with open(os.path.join(CACHES, "AGENTS.md"), "w") as rules:
     rules.write("Global test preference")
@@ -1569,6 +1570,75 @@ def test_short_file(e):
     e.do("check")
     assert "ends 1.5 s before" in e.do("state"), e.do("state")
     assert "4 s long and its file 2.5 s" in e.do("task", "wait", task["id"])
+
+
+def test_task_settlement(e):
+    """Only a published success settles. Retry, reopen and iterate keep the thread and its history."""
+    import t3_server
+    def stop():
+        e.do("close"); e.window.wait(10); e.window.stdout.close()
+    stop()
+    server = t3_server.start(e)
+    try:
+        job = e.task("start", "Draw", "--output", "card.png")
+        thread, key = job["threadId"], job["id"]
+        def show(): return json.loads(e.do("task", "show", key, "--json"))["versions"][-1]
+        run = job["versions"][0]["runId"]
+        for state in ("running", "render", "unknown-wait", "background", "active", "request", "decision", "completed-request", "stale", "failed"):
+            e.write(run, state)
+            expected = "failed" if state == "failed" else "waiting" if "request" in state or state == "decision" else "running"
+            assert show()["status"] == expected and not server.calls, state
+        job = e.task("retry", key)
+        assert job["threadId"] == thread
+        e.write(job["versions"][-1]["runId"], "completed")
+        assert show()["status"] == "failed" and not server.calls  # Missing primary output.
+        job = e.task("retry", key)
+        run = job["versions"][-1]["runId"]
+        paint(e, job)
+        e.write(run, "render")
+        assert show()["status"] == "running" and not server.calls  # File exists, tool still busy.
+        server.fail = True
+        e.write(run, "completed")
+        assert show()["status"] == "completed" and server.calls == [thread]
+        server.fail = False
+        e.open()
+        wait_for(lambda: len(server.calls) == 2, 10)
+        assert show()["status"] == "completed"
+        stop()
+        job = e.task("iterate", key, "Make it blue")
+        assert job["threadId"] == thread and len(job["versions"]) == 2
+        assert job["versions"][0]["status"] == "completed" and server.calls == [thread]*2
+        paint(e, job, "blue")
+        e.open()  # Finished while closed. The background collector alone should settle it.
+        wait_for(lambda: len(server.calls) == 3, 10)
+        assert show()["status"] == "completed" and server.calls == [thread]*3
+        stop()
+        job = e.task("start", "Write a summary")
+        key = job["id"]
+        e.write(job["versions"][0]["runId"], "settled")
+        assert show()["status"] == "completed" and server.calls == [thread]*3
+        # A delayed retry must leave a newer conversation alone.
+        server.fail = True
+        job = e.task("iterate", key, "Shorter")
+        run = job["versions"][-1]["runId"]
+        e.write(run, "completed")
+        assert show()["status"] == "completed" and server.calls[-1] == job["threadId"]
+        server.fail = False
+        e.write(run, "other-request")
+        assert show()["status"] == "completed" and len(server.calls) == 4
+        job = e.task("start", "Write a second summary")
+        key = job["id"]
+        run = job["versions"][0]["runId"]
+        e.write(run, "decision")
+        assert show()["status"] == "waiting" and len(server.calls) == 4
+        e.write(run, "answered")
+        answer = show()
+        assert answer["status"] == "running" and answer["runId"] != run and len(server.calls) == 4
+        e.write(answer["runId"], "completed")
+        assert show()["status"] == "completed" and server.calls[4:] == [job["threadId"]]
+        e.open()
+    finally:
+        server.shutdown(); server.server_close()
 
 
 def test_task_input(e):

@@ -164,6 +164,8 @@ bloodline add "$src" --id walk-cut --at 3 --length 3 --track front
 
 `bloodline state --json` lists what's missing in `placeholders`, with `src`, `task`, `label`, `status`, `age` in seconds and `error`. `loading` has only the paths still being made that a block shows. Pending blocks default to four seconds and keep the chosen timing when the file arrives. Stills show placeholders and name them. `check` and `export` refuse them, so do that when everything has arrived.
 
+After Bloodline collects and saves a successful result, its T3 thread moves to settled history. Pinned and snoozed threads keep their place. Running tools, failed tasks and questions stay active. A temporary `settlementPending` on a completed version means Bloodline will retry settlement on refresh. The output is ready to use. `task iterate` resumes the conversation with its history intact.
+
 After the run finishes, use the original project folder on this Mac to resume the same thread. Set `id` to the asset ID from the start response.
 
 ```sh
