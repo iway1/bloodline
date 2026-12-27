@@ -598,7 +598,9 @@ priv fn asset_list(mut v: ui.View<Msg>, u: Ui) {
             if kind_of(c.src) is .Video | .Picture | .Sound {
                 v.row("framing", ui.Box { w: .Fill, h: .Fixed { pt: 26.0 }, gap: 5.0, align: .Center }) { mut v =>
                     v.text_box("target", "${c.id} · In ${short(c.from)}s", .Fill, .Fill, v.style(ui.Style { font: ui.Font.sized(12.0, ui.FACE_MEDIUM), color: .Some(hue(TEXT)) }))
-                    if u.preview is .Some(q) {
+                    if c.next.len() > 0 {
+                        v.button_box("cancel-replace", "Cancel replacement", .Fixed { pt: 144.0 }, .Fill, small, .CancelReplace)
+                    } else if u.preview is .Some(q) {
                         if !q.playing && q.ready && q.bad.len() == 0 && (kind_of(q.src) is .Video | .Sound) && compatible(c.src, q.src) {
                             v.button_box("use-in", "${if c.src == q.src { "Set in" } else { "Replace" }} at ${short(q.at)}s", .Fixed { pt: 154.0 }, .Fill, small, .SwapMedia { src: q.src.clone(), from: .Some(q.at) })
                         }
@@ -678,7 +680,7 @@ priv fn asset_list(mut v: ui.View<Msg>, u: Ui) {
                             let button = small
                             if u.e.p.clip(u.pick) is .Some(k) {
                                 let src = u.e.p.clips[k].src
-                                if ready && src != a.src && compatible(src, a.src) {
+                                if (ready || (!u.globals && !u.loading(src))) && src != a.src && compatible(src, a.src) {
                                     v.button_box("media", "Replace", .Fixed { pt: 62.0 }, .Fill, button, .SwapMedia { src: a.src.clone(), from: .None })
                                 } else if a.original.len() == 0 && src != a.src && ((a.id.len() > 0 && src.starts_with("library/${a.id}/") && file_name(src) == file_name(a.src)) || (editable && u.e.p.clips[k].asset == a.source)) {
                                     v.button_box("swap", "Replace", .Fixed { pt: 62.0 }, .Fill, button, .AssetAction { src: a.src.clone(), replace: true })

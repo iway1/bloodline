@@ -14,6 +14,7 @@ pub enum Msg {
     Choose { id: str }
     Promote { src: str }
     ScaleBy { by: f64 }
+    CancelReplace
     SwapMedia { src: str, from: Option<f64> }
     AssetAction { src: str, replace: bool }
     /// An asset is watched, and somebody goes to another moment of it.
@@ -249,6 +250,13 @@ pub fn Ui.on(mut u: Ui, move m: Msg) {
             if u.e.p.clip(u.pick) is .Some(i) {
                 let p = u.e.p.clone()
                 p.clips[i].scale = std.num.clamp<f64>(p.clips[i].scale + by, 0.0, 50.0)
+                u.commit(move p, "")
+            }
+        }
+        .CancelReplace => {
+            if u.e.p.clip(u.pick) is .Some(i) {
+                let p = u.e.p.clone()
+                p.clips[i].next = ""
                 u.commit(move p, "")
             }
         }

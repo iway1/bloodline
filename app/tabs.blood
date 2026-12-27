@@ -194,7 +194,7 @@ pub fn Tab.tend(mut t: Tab, mut desks: Vec<Desk>, hidden: bool, mut ask: [u8], m
         t.looked_ns = t.u.now
         if t.u.refresh_assets(mut catalog_buf) { news = true }
         if t.front && t.u.look() { news = true }
-        if !t.u.e.holding && t.u.swap_ready() { news = true; t.u.tell("The new version is in place. Undo brings back the one before.", false) }
+        if !t.u.e.holding && t.u.swap_ready() { news = true }
         if t.u.refresh_pending() { news = true; t.drawn = -1i64 }
         if t.desk is .Some(k) { if desks[k].lib.fresh() { news = true; t.films += 1; t.drawn = -1i64; desks[k].meet(mut t.u.e) } }
     }

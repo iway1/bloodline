@@ -328,13 +328,16 @@ pub fn Ui.swap_ready(mut u: Ui) -> bool needs { Mac } {
         for x in ready { if x == c.next { known = true } }
         if !known { ready.push(c.next.clone()) }
     }
+    let warning: str = ""
     for next in ready {
         try {
             let (src, asset) = placement(u.dir, next, false)?
-            u.e.arrive(next, src, asset, u.now)?
-        } catch { Oops { said } => u.tell(said, true) }
+            warning.push(u.e.arrive(u.dir, next, src, asset, u.now)?)
+        } catch { Oops { said } => warning.push(said) }
         for id in u.e.touched.clone() { u.flash(id, true) }
     }
+    if warning.len() > 0 { u.tell(warning, true) }
+    else if ready.len() > 0 { u.tell("The new version is in place. Undo brings back the one before.", false) }
     ready.len() > 0
 }
 
