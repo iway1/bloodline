@@ -32,11 +32,10 @@ class Editor:
         self.env = env or os.environ
         self.dir = os.path.realpath(tempfile.mkdtemp(prefix=f"bloodline-{name}-"))
         self.window = None
-        os.makedirs(self.dir + "/clips")
+        # A block of four seconds called title, on T1.
+        self.do("create", self.dir)
         self.write("clips/title.blood", SCRIPT)
-        self.write("project.json", json.dumps({
-            "version": 1, "width": size[0], "height": size[1], "fps": 30, "tracks": [{"id": "T1"}],
-            "clips": [{"id": "title", "track": "T1", "src": "clips/title.blood", "start": 0, "length": 4}]}))
+        self.do("set", "video", f"width={size[0]}", f"height={size[1]}")
         if opened: self.open()
 
     def open(self):
@@ -1198,6 +1197,116 @@ def test_task_swap(e):
     e.do("state")
     assert e.file()["clips"][-1]["src"] == task["versions"][2]["src"]
     e.open()
+
+
+def tasks(e): return json.loads(e.do("task", "list", "--json"))
+def shows(e, label): return e.ask("where", label)[0] == 0
+
+
+def ask_for(e, words, kind=None):
+    """Fills in the form under New asset, as a person does."""
+    if not shows(e, "New asset"): e.poke("key", "l", "cmd")
+    if not shows(e, "What should it be?"): click_button(e, "New asset")
+    wait_for(lambda: shows(e, "What should it be?"))
+    if kind: click_button(e, kind)
+    click_button(e, "What should it be?")
+    e.poke("text", words)
+
+
+def test_new_asset(e):
+    """The library's button asks what to make, starts an agent, and shows how it goes until the file can be placed."""
+    e.do("seek", 1)
+    e.poke("key", "l", "cmd")
+    click_button(e, "New asset")
+    # The field has the keyboard at once, and its keys aren't the editor's: S would split, and Backspace would delete.
+    time.sleep(0.3)
+    e.do("select", "title")
+    e.poke("text", "Make a red logo, 100% on white")
+    for key in ("s", "back", "space"): e.poke("key", key)
+    assert not e.state()["playing"] and len(e.state()["project"]["clips"]) == 1
+    e.poke("key", "enter")
+    wait_for(lambda: len(tasks(e)) == 1)
+    e.poke("key", "enter")
+    assert not shows(e, "What should it be?")
+    wait_for(lambda: tasks(e)[0]["versions"][0]["status"] == "running")
+    t = tasks(e)[0]; v = t["versions"][0]
+    assert len(tasks(e)) == 1 and t["name"] == "red-logo-100-white.png" and t["title"], t
+    assert v["prompt"].startswith("Make a red logo, 100% on white") and "640x360 at 30 fps" in v["prompt"], v
+    row = json.loads(e.do("library", "--json"))[0]
+    assert row["status"] == "loading" and row["state"] == "running" and row["age"] < 20 and row["request"].startswith("Make a red logo"), row
+    # Nothing goes on the timeline by itself.
+    assert len(e.state()["project"]["clips"]) == 1
+    wait_for(lambda: shows(e, "Add at playhead"))
+    label = f"Show {v['src']} in Finder"
+    assert not shows(e, label)
+    subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "color=cyan:size=64x36", "-frames:v", "1", f"{e.dir}/library/{t['id']}/.v1/{t['name']}"], check=True)
+    e.write(v["runId"], "completed")
+    wait_for(lambda: shows(e, label))
+    row = json.loads(e.do("library", "--json"))[0]
+    assert row["status"] == "ready" and "state" not in row and "age" not in row, row
+    click_button(e, "Add at playhead")
+    wait_for(lambda: len(e.state()["project"]["clips"]) == 2)
+    placed = e.state()["project"]["clips"][-1]
+    assert placed["src"] == v["src"] and placed["start"] == 1, placed
+
+
+def test_new_asset_kinds(e):
+    """Each kind of asset gets the file it needs, and its agent hears what the words don't say."""
+    for words, kind, name, hint in [("A streamer gasps and grins", "Video", "streamer-gasps-grins.mp4", "640x360"),
+                                    ("Say: don't blink", "Sound", "say-dont-blink.mp3", None),
+                                    ("Title card", "Script", "title-card.blood", "skills/bloodline/scripts.md"),
+                                    ("日本", "Picture", "asset.png", "640x360")]:
+        before = {t["id"] for t in tasks(e)}
+        ask_for(e, words, kind)
+        click_button(e, "Create asset")
+        wait_for(lambda: len(tasks(e)) > len(before))
+        t = next(t for t in tasks(e) if t["id"] not in before)
+        prompt = t["versions"][0]["prompt"]
+        assert t["name"] == name and prompt.startswith(words) and (hint in prompt if hint else prompt == words), t
+
+
+def test_new_asset_failed(e):
+    """An empty request starts nothing, a closed form keeps its words, and a failed task can be tried again in its row."""
+    ask_for(e, "")
+    click_button(e, "Create asset")
+    time.sleep(0.3)
+    assert tasks(e) == [] and shows(e, "What should it be?")
+    ask_for(e, "Blue sky")
+    e.poke("key", "escape")
+    assert not shows(e, "What should it be?")
+    click_button(e, "New asset")
+    e.write("t3-down", "")
+    click_button(e, "Create asset")
+    wait_for(lambda: shows(e, "Retry task"))
+    assert "isn't running" in json.loads(e.do("library", "--json"))[0]["error"]
+    os.unlink(e.dir + "/t3-down")
+    click_button(e, "Retry task")
+    wait_for(lambda: tasks(e)[0]["versions"][0]["status"] == "running")
+    t = tasks(e)[0]
+    assert t["name"] == "blue-sky.png" and len(t["versions"]) == 1
+    e.write(t["versions"][0]["runId"], "completed")
+    wait_for(lambda: shows(e, "Retry task"))
+    assert "Finished without" in json.loads(e.do("library", "--json"))[0]["error"]
+
+
+def test_new_asset_slow(e):
+    """While T3 is slow to say how one task is, another one still shows at once. The newest comes first."""
+    e.task("start", "First", "--output", "first.png")
+    e.poke("key", "l", "cmd")
+    wait_for(lambda: shows(e, "Add at playhead"))
+    e.write("t3-slow-show", "")
+    time.sleep(3.5)
+    ask_for(e, "Second")
+    click_button(e, "Create asset")
+    began = time.monotonic()
+    def first():
+        click_button(e, "Add at playhead")
+        c = e.state()["project"]["clips"][-1]
+        e.do("undo") if len(e.state()["project"]["clips"]) > 1 else None
+        return c["src"].endswith("/second.png")
+    wait_for(first, 4)
+    assert time.monotonic() - began < 2.5, f"it took {time.monotonic() - began:.1f} s"
+    os.unlink(e.dir + "/t3-slow-show")
 
 
 def test_launch_interrupted(e):

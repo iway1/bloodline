@@ -27,6 +27,7 @@ if args[1] in ("start", "send"):
     print(json.dumps(dict(threadId=thread, runId=run)))
 else:
     assert args[1] == "show"
+    if (project / "t3-slow-show").exists(): time.sleep(5)
     thread = args[-1]
     record = json.loads(Path(thread).read_text())
     run = record["run"]

@@ -311,6 +311,13 @@ pub fn edit(home: Home, others: Session, shared: bool, quiet: bool, hidden: bool
                 scene.input_with(mut tabs[front].u, .Focus { id }, { u, mut v => draw(u, mut v) }, { mut u, move m, move c => u.on(move m); c })
             }
         }
+        if tabs[front].u.order.want_focus {
+            let id = ui.key("window").child("stage").child("assets").child("order").child("words")
+            if scene.control(id).is_some() {
+                tabs[front].u.order.want_focus = false
+                scene.input_with(mut tabs[front].u, .Focus { id }, { u, mut v => draw(u, mut v) }, { mut u, move m, move c => u.on(move m); c })
+            }
+        }
     }
     Mac.sound_end()
     let trouble: str = ""
@@ -347,6 +354,16 @@ priv fn Tab.grant(mut t: Tab, move x: Wish, hidden: bool) needs { std.sys.Fs, st
         .Retry { task } => {
             try { retry_task(t.u.dir, t.home.root, task)?; t.u.tell("Trying again.", false) } catch { Oops { said } => t.u.tell(said, true) }
             if t.u.refresh_pending() { t.drawn = -1i64 }
+        }
+        .Order { words, end } => {
+            // A second press can come before the first one is done.
+            if !t.u.order.open { return }
+            try {
+                let name = t.u.order_asset(t.home.root, words, end)?
+                t.u.order = Order { end: end.clone() }
+                t.looked_ns = 0
+                t.u.tell("An agent is making $name. Its row in the library says how far it is.", false)
+            } catch { Oops { said } => t.u.tell(said, true) }
         }
         .Folder => {
             let folder = "${t.u.dir}/library"

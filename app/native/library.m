@@ -83,6 +83,26 @@ static NSString *label(NSDictionary *t) {
     return s.length ? [[s substringToIndex:1].uppercaseString stringByAppendingString:[s substringFromIndex:1]] : s;
 }
 
+// How long a version has been at work, in seconds, and in one line why it failed.
+static long long age(NSDictionary *v) {
+    long long began = [v[@"started"] isKindOfClass:NSNumber.class] ? [v[@"started"] longLongValue] : 0;
+    return active(v) && began ? MAX((long long)NSDate.date.timeIntervalSince1970 - began, 0) : 0;
+}
+static NSString *reason(NSDictionary *v) {
+    if (active(v)) return @"";
+    NSString *why = [v[@"error"] isKindOfClass:NSString.class] ? v[@"error"] : [v[@"reply"] isKindOfClass:NSString.class] ? v[@"reply"] : @"";
+    // There's room for one line. `task show` has all of it.
+    why = [[why stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet] componentsSeparatedByCharactersInSet:NSCharacterSet.newlineCharacterSet].firstObject;
+    if (why.length > 120) why = [[why substringToIndex:[why rangeOfComposedCharacterSequenceAtIndex:119].location] stringByAppendingString:@"…"];
+    return why.length ? why : @"The task stopped in T3 Code.";
+}
+// The first line of what somebody asked for, to tell versions apart.
+static NSString *request(NSDictionary *v) {
+    if (![v[@"prompt"] isKindOfClass:NSString.class]) return @"";
+    NSString *s = [[v[@"prompt"] stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet] componentsSeparatedByCharactersInSet:NSCharacterSet.newlineCharacterSet].firstObject;
+    return s.length > 200 ? [[s substringToIndex:[s rangeOfComposedCharacterSequenceAtIndex:199].location] stringByAppendingString:@"…"] : s;
+}
+
 // Never let opening a downloaded project query unrelated local threads or send
 // follow-ups to them. Bind a handle to the project where it was started.
 static NSString *binding(NSString *dir) {
@@ -386,7 +406,7 @@ static NSArray *names(NSString *dir) {
 }
 static NSDictionary *catalog(NSString *project, BOOL poll, NSString *only) {
     NSString *root = join(project, @"library");
-    NSMutableArray *tasks = [NSMutableArray array], *assets = [NSMutableArray array];
+    NSMutableArray *tasks = [NSMutableArray array], *assets = [NSMutableArray array], *loose = [NSMutableArray array], *made = [NSMutableArray array];
     if (file(root, YES)) for (NSString *key in names(root)) {
         if ([key caseInsensitiveCompare:@"AGENTS.md"] == NSOrderedSame || !component(key) || (only.length && ![key isEqual:only])) continue;
         NSString *dir = join(root,key);
@@ -394,19 +414,25 @@ static NSDictionary *catalog(NSString *project, BOOL poll, NSString *only) {
         if (!t) {
             if (file(dir, NO)) {
                 NSString *path = join(@"library",key);
-                [assets addObject:blood(key) ? @{@"src":path, @"source":path, @"status":@"ready"} : @{@"src":path, @"status":@"ready"}];
+                [loose addObject:blood(key) ? @{@"src":path, @"source":path, @"status":@"ready"} : @{@"src":path, @"status":@"ready"}];
             }
             continue;
         }
         if (poll) refresh(project,dir,t);
         [tasks addObject:t];
+        NSMutableArray *rows = [NSMutableArray array];
+        id began = [t[@"versions"] lastObject][@"started"];
+        [made addObject:@{@"rows":rows, @"started":[began isKindOfClass:NSNumber.class] ? began : @0}];
         for (NSUInteger n = [t[@"versions"] count]; n > 0; n--) {
             NSDictionary *v = t[@"versions"][n-1];
             NSString *folder = join(dir,version(n)), *src = source(t,n);
             NSMutableDictionary *row = [@{@"id":key, @"controller":t[@"controller"], @"threadId":t[@"threadId"] ?: @"", @"version":@(n),
                 @"src":src, @"status":active(v) ? @"loading" : [v[@"status"] isEqual:@"completed"] ? @"ready" : @"failed", @"label":label(t),
                 @"retry":n == [t[@"versions"] count] && [v[@"status"] isEqual:@"failed"] ? @YES : @NO} mutableCopy];
+            if (request(v).length) row[@"request"] = request(v);
+            if (active(v)) { row[@"state"] = v[@"status"]; row[@"age"] = @(age(v)); }
             if (v[@"error"]) row[@"error"] = v[@"error"];
+            else if ([row[@"status"] isEqual:@"failed"]) row[@"error"] = reason(v);
             if (blood(t[@"name"])) row[@"source"] = shared(key,t[@"name"]);
             if (file(folder,YES)) {
                 for (NSString *name in names(folder)) {
@@ -417,14 +443,18 @@ static NSDictionary *catalog(NSString *project, BOOL poll, NSString *only) {
                     other[@"src"] = join(src.stringByDeletingLastPathComponent,name);
                     other[@"status"] = @"ready";
                     other[@"retry"] = @NO;
-                    [other removeObjectForKey:@"error"];
-                    [assets addObject:other];
+                    for (NSString *k in @[@"error", @"state", @"age"]) [other removeObjectForKey:k];
+                    [rows addObject:other];
                 }
             }
             if ([row[@"status"] isEqual:@"ready"] && (!file(folder, YES) || !file(join(folder,t[@"name"]),NO))) row[@"status"] = @"missing";
-            [assets addObject:row];
+            [rows addObject:row];
         }
     }
+    // What was asked for last comes first. Its folder has a random name.
+    [made sortWithOptions:NSSortStable usingComparator:^NSComparisonResult(NSDictionary *a, NSDictionary *b) { return [b[@"started"] compare:a[@"started"]]; }];
+    for (NSDictionary *t in made) [assets addObjectsFromArray:t[@"rows"]];
+    [assets addObjectsFromArray:loose];
     return @{@"tasks":tasks, @"assets":assets};
 }
 
@@ -508,15 +538,21 @@ int64_t bl_catalog(const uint8_t *p, size_t len, const uint8_t *request, size_t 
 } }
 
 // The window consumes snapshots. No process launch, wait, or file enumeration on the frame loop.
-static struct { _Atomic(bool) busy; unsigned tick; NSString *project; NSData *assets; } seen[SEATS];
+// T3 Code can take seconds to answer. The rows don't wait for it, so a new one shows at once and its time goes on.
+static struct { _Atomic(bool) busy, asking; unsigned tick; NSString *project; NSData *assets; } seen[SEATS];
 int64_t bl_catalog_poll(const uint8_t *p, size_t len, uint8_t *out, size_t cap) { @autoreleasepool {
     int k = bl_at;
     if (atomic_exchange(&seen[k].busy,true)) return 0;
     NSString *project = [[NSString alloc] initWithBytes:p length:len encoding:NSUTF8StringEncoding];
     // The seat may have been somebody else's a moment ago.
     int64_t count = [seen[k].project isEqual:project] ? answer(seen[k].assets,out,cap,NO) : 0;
+    if (seen[k].tick++ % 6 == 0 && !atomic_exchange(&seen[k].asking,true))
+        dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY,0), ^{ @autoreleasepool {
+            catalog(project,YES,nil);
+            atomic_store(&seen[k].asking,false);
+        } });
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY,0), ^{ @autoreleasepool {
-        seen[k].assets = json(catalog(project,seen[k].tick++ % 6 == 0,nil)[@"assets"]);
+        seen[k].assets = json(catalog(project,NO,nil)[@"assets"]);
         seen[k].project = project;
         atomic_store(&seen[k].busy,false);
     } });
@@ -535,14 +571,7 @@ int64_t bl_ghost(const uint8_t *p, size_t len, const uint8_t *s, size_t n, uint8
     for (NSUInteger i = 1; i <= count; i++) if ([src isEqual:source(t,i)]) v = t[@"versions"][i-1];
     if (!v && t && blood(t[@"name"]) && [src isEqual:shared(t[@"id"],t[@"name"])]) v = [t[@"versions"] lastObject];
     if (!v || !(active(v) || [v[@"status"] isEqual:@"failed"])) return 0;
-    long long began = [v[@"started"] isKindOfClass:NSNumber.class] ? [v[@"started"] longLongValue] : 0;
-    long long age = active(v) && began ? (long long)NSDate.date.timeIntervalSince1970 - began : 0;
-    NSString *why = [v[@"error"] isKindOfClass:NSString.class] ? v[@"error"] : [v[@"reply"] isKindOfClass:NSString.class] && [v[@"reply"] length] ? v[@"reply"] : @"";
-    // A block has room for one line. `task show` has all of it.
-    why = [[why stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet] componentsSeparatedByCharactersInSet:NSCharacterSet.newlineCharacterSet].firstObject;
-    if (why.length > 120) why = [[why substringToIndex:[why rangeOfComposedCharacterSequenceAtIndex:119].location] stringByAppendingString:@"…"];
-    if (!active(v) && !why.length) why = @"The task stopped in T3 Code.";
-    NSMutableDictionary *g = [@{@"src":src, @"task":t[@"id"], @"label":label(t), @"status":v[@"status"], @"age":@(MAX(age,0)), @"error":active(v) ? @"" : why} mutableCopy];
+    NSMutableDictionary *g = [@{@"src":src, @"task":t[@"id"], @"label":label(t), @"status":v[@"status"], @"age":@(age(v)), @"error":reason(v)} mutableCopy];
     for (NSString *k in @[@"w", @"h"]) if ([t[k] isKindOfClass:NSNumber.class] && [t[k] intValue] > 0) g[k] = t[k];
     return answer(json(g),out,cap,NO);
 } }
