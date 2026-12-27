@@ -28,7 +28,8 @@ priv fn say(mut v: ui.View<Msg>, key: str, words: str, size: f32, color: u32, fa
 }
 
 /// A button with a symbol, or with a symbol and words.
-priv fn press(mut v: ui.View<Msg>, key: str, label: str, sign: str, words: str, on: bool, act: Act) {
+priv fn press(mut v: ui.View<Msg>, key: str, label: str, sign: str, words: str, on: bool, act: Act) { press_in(mut v, key, label, sign, words, TEXT, on, act) }
+priv fn press_in(mut v: ui.View<Msg>, key: str, label: str, sign: str, words: str, color: u32, on: bool, act: Act) {
     let size: f32 = 30.0
     v.stack(key, ui.Box { w: .Hug, h: .Fixed { pt: size } }) { mut v =>
         let st = v.style(ui.Style { font: ui.Font.sized(0.0, 0u8), radius: 7.0, bg: .Some(if on { faint(BLOOD, 0.22) } else { faint(0xffffff, 0.0) }), hover_bg: .Some(faint(0xffffff, 0.09)), pressed_bg: .Some(faint(0xffffff, 0.16)) })
@@ -36,8 +37,8 @@ priv fn press(mut v: ui.View<Msg>, key: str, label: str, sign: str, words: str, 
         let pad = v.style(ui.Style { pad: ui.Insets.xy(if words.len() > 0 { 9.0 } else { 7.0 }, 0.0) })
         v.row("face", ui.Box { w: .Hug, h: .Fill, gap: 6.0, align: .Center, style: pad }) { mut v =>
             v.decorative()
-            v.system_symbol("s", sign, 16.0, 13.0, ui.FACE_MEDIUM, ui.IconTint.Color { color: hue(if on { BLOOD } else { TEXT }) })
-            if words.len() > 0 { say(mut v, "w", words, 12.5, TEXT, ui.FACE_MEDIUM) }
+            v.system_symbol("s", sign, 16.0, 13.0, ui.FACE_MEDIUM, ui.IconTint.Color { color: hue(if on { BLOOD } else { color }) })
+            if words.len() > 0 { say(mut v, "w", words, 12.5, color, ui.FACE_MEDIUM) }
         }
     }
 }
@@ -50,7 +51,7 @@ pub fn draw(u: Ui, mut v: ui.View<Msg>) {
         v.row("stage", ui.Box { w: .Fill, h: .Fill }) { mut v =>
             if u.catalog { asset_list(mut v, u) }
             picture(mut v, u)
-            if u.look_at.open { inspector(mut v, u) }
+            if u.look_at.open { inspector(mut v, u) } else if u.tasks.open { task_panel(mut v, u) }
         }
         timeline(mut v, u)
         if u.term.open { terminal(mut v, u) }
@@ -99,6 +100,7 @@ priv fn keys(mut v: ui.View<Msg>, u: Ui) {
     v.key(letter("n"), no, .Do { what: .Snap })
     v.key(letter("l"), cmd, .Do { what: .Catalog })
     v.key(letter("i"), cmd, .Do { what: .Inspector })
+    v.key(letter("k"), cmd, .Do { what: .Tasks })
     v.key(letter("e"), cmd, .Do { what: .Export })
     v.key(letter("n"), cmd, .Do { what: .New })
     // A block in somebody's hand goes back first.
@@ -171,9 +173,13 @@ priv fn tab_row(mut v: ui.View<Msg>, u: Ui) {
 /// What there is to say about a tab, and its color.
 priv fn tab_note(t: TabInfo) -> (str, u32) {
     if t.failed > 0 { return ("${t.failed} failed", ALARM) }
-    if t.asking > 0 { return (if t.asking == 1 { "1 question" } else { "${t.asking} questions" }, 0xffd23e) }
+    let asking = t.asking + t.tasks_asking
+    if asking > 0 { return (if asking == 1 { "1 question" } else { "$asking questions" }, 0xffd23e) }
+    if t.tasks_failed > 0 { return (if t.tasks_failed == 1 { "task failed" } else { "${t.tasks_failed} tasks failed" }, ALARM) }
     if t.loading > 0 { return ("${t.loading} loading", 0xffd23e) }
+    if t.tasks > 0 { return (if t.tasks == 1 { "1 task" } else { "${t.tasks} tasks" }, 0xffd23e) }
     if t.exporting { return ("exporting", FRESH) }
+    if t.tasks_done > 0 { return (if t.tasks_done == 1 { "task done" } else { "${t.tasks_done} tasks done" }, FRESH) }
     if t.ready { return ("ready", FRESH) }
     ("", QUIET)
 }
@@ -208,6 +214,9 @@ priv fn bar(mut v: ui.View<Msg>, u: Ui) {
         }
         v.row("right", ui.Box { w: if u.w < 1150.0 { .Hug } else { .Fill }, h: .Fill, align: .Center, justify: .End, gap: 4.0 }) { mut v =>
             press(mut v, "catalog", "Project library", "books.vertical", "Library", u.catalog, .Catalog)
+            // Whatever else is open, this says that agents are at work here, need somebody, or are done.
+            let (tasks, color) = u.tasks_say()
+            press_in(mut v, "tasks", "Background tasks${if tasks.len() > 0 { ", $tasks" } else { "" }}", if color == ALARM { "exclamationmark.triangle.fill" } else if tasks.len() > 0 && color != FRESH { "hourglass" } else { "checklist" }, "Tasks${if tasks.len() > 0 { " · $tasks" } else { "" }}", color, u.tasks.open, .Tasks)
             press(mut v, "inspector", "Inspector", "slider.horizontal.3", "Inspector", u.look_at.open, .Inspector)
             if u.exporting is .Some(x) { press(mut v, "stop", "Stop the export", "stop.fill", "Exporting ${(x * 100.0).to_u64()}%", true, .StopExport) }
             else {
@@ -221,7 +230,7 @@ priv fn bar(mut v: ui.View<Msg>, u: Ui) {
 // ── The picture ──────────────────────────────────────────────────────────────────────────────
 
 priv fn picture(mut v: ui.View<Msg>, u: Ui) {
-    let room_w = std.num.max<f32>(u.w - 36.0 - (if u.catalog { 300.0 } else { 0.0 }) - (if u.look_at.open { SIDE } else { 0.0 }), 80.0)
+    let room_w = std.num.max<f32>(u.w - 36.0 - (if u.catalog { 300.0 } else { 0.0 }) - (if u.look_at.open { SIDE } else if u.tasks.open { TASKS_W } else { 0.0 }), 80.0)
     let room_h = std.num.max<f32>(u.h - TABS - BAR - u.timeline_h() - u.panel_h() - 28.0, 60.0)
     if u.preview is .Some(q) { preview_pane(mut v, u, q, room_w, room_h); return }
     let (pw, ph) = (u.e.p.width.to_f32(), u.e.p.height.to_f32())
@@ -750,7 +759,7 @@ priv fn order_form(mut v: ui.View<Msg>, u: Ui) {
                 }
             }
             v.button_box("place", if u.order.place { "✓ Place it at the playhead" } else { "Only in the library for now" }, .Fill, .Fixed { pt: 24.0 }, if u.order.place { picked_chip(mut v) } else { chip(mut v) }, .Do { what: .PlaceOrder })
-            model_row(mut v, u, u.models.usual, "Model")
+            model_row(mut v, u, u.models.usual, "Model", false)
         }
         v.row("go", ui.Box { w: .Fill, h: .Fixed { pt: 26.0 }, gap: 6.0, align: .Center }) { mut v =>
             v.spacer("gap", .Fill, .Fill)

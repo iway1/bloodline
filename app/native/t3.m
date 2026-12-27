@@ -161,8 +161,8 @@ id<BLController> bl_controller(NSString *name, NSString *project) {
     return all;
 }
 
-// The desktop CLI exposes thread show and send, but settlement is a T3
-// orchestration command. Use the same live loopback server as the CLI.
+// The desktop CLI exposes thread show and send, but settling and stopping are T3
+// orchestration commands. Use the same live loopback server as the CLI.
 static NSURL *server(void) {
     NSString *home = NSProcessInfo.processInfo.environment[@"T3CODE_HOME"] ?: [NSHomeDirectory() stringByAppendingPathComponent:@".t3"];
     NSData *data = [NSData dataWithContentsOfFile:[home stringByAppendingPathComponent:@"userdata/server-runtime.json"]];
@@ -176,12 +176,12 @@ static NSURL *server(void) {
     return [NSURL URLWithString:[NSString stringWithFormat:@"ws://127.0.0.1:%@/ws?orchestrationProtocol=2", origin.port]];
 }
 
-static BOOL settleCommand(NSURL *url, NSString *token, NSString *thread) {
+static BOOL dispatch(NSURL *url, NSString *token, NSString *type, NSString *thread) {
     NSMutableURLRequest *request = [NSMutableURLRequest requestWithURL:url];
     [request setValue:[@"Bearer " stringByAppendingString:token] forHTTPHeaderField:@"Authorization"];
     NSURLSession *session = [NSURLSession sessionWithConfiguration:NSURLSessionConfiguration.ephemeralSessionConfiguration];
     NSURLSessionWebSocketTask *socket = [session webSocketTaskWithRequest:request];
-    NSDictionary *command = @{@"type":@"thread.settle", @"threadId":thread, @"commandId":NSUUID.UUID.UUIDString};
+    NSDictionary *command = @{@"type":type, @"threadId":thread, @"commandId":NSUUID.UUID.UUIDString};
     NSDictionary *rpc = @{@"_tag":@"Request", @"tag":@"orchestration.dispatchCommand", @"id":@"1", @"headers":@[], @"payload":command};
     NSData *data = [NSJSONSerialization dataWithJSONObject:rpc options:0 error:nil];
     NSString *body = [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding];
@@ -203,18 +203,32 @@ static BOOL settleCommand(NSURL *url, NSString *token, NSString *thread) {
     return received && ok;
 }
 
-- (BOOL)settle:(NSString *)thread run:(NSString *)run {
-    NSURL *url = server();
-    if (!url) return NO;
+- (NSDictionary *)pass {
     NSString *why;
     NSDictionary *auth = [self json:@[@"auth", @"session", @"issue", @"--scope", @"orchestration:read",
         @"--scope", @"orchestration:operate", @"--ttl", @"30s", @"--label", @"Bloodline", @"--json"] error:&why];
-    NSString *token = auth[@"token"], *session = auth[@"sessionId"];
-    if (![session isKindOfClass:NSString.class] || !session.length) return NO;
+    return [auth[@"sessionId"] isKindOfClass:NSString.class] && [auth[@"sessionId"] length] ? auth : nil;
+}
+
+- (BOOL)stop:(NSString *)thread {
+    NSURL *url = server();
+    NSDictionary *auth = url ? [self pass] : nil;
+    if (!auth) return NO;
+    NSString *token = auth[@"token"], *why;
+    BOOL ok = [token isKindOfClass:NSString.class] && token.length && dispatch(url,token,@"thread.stop",thread);
+    [self call:@[@"auth", @"session", @"revoke", auth[@"sessionId"]] error:&why];
+    return ok;
+}
+
+- (BOOL)settle:(NSString *)thread run:(NSString *)run {
+    NSURL *url = server();
+    NSDictionary *auth = url ? [self pass] : nil;
+    if (!auth) return NO;
+    NSString *token = auth[@"token"], *session = auth[@"sessionId"], *why;
     // Another message may have arrived in T3 since publication.
     NSDictionary *update = [self inspect:thread run:run error:&why];
     BOOL ok = update && (![update[@"canSettle"] boolValue] ||
-        ([token isKindOfClass:NSString.class] && token.length && settleCommand(url,token,thread)));
+        ([token isKindOfClass:NSString.class] && token.length && dispatch(url,token,@"thread.settle",thread)));
     [self call:@[@"auth", @"session", @"revoke", session] error:&why];
     return ok;
 }

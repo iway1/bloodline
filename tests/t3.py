@@ -2,7 +2,8 @@
 """Test double for the installed T3 CLI. Files in the test project control completion.
 
 A thread is a few text files that begin with its ID: `.n`, `.path`, `.message`, `.run`, `.home` and `.model`. A file with
-the ID of a run holds that run's status."""
+the ID of a run holds that run's status. A background task of the whole video has no output, so its thread has no `.path`, and
+`.said` is what its agent replies."""
 import json, os, sys, time, uuid
 from pathlib import Path
 
@@ -44,14 +45,18 @@ elif args[1] in ("start", "send"):
         n = 1
         thread_file(thread, "home").write_text(home)
         thread_file(thread, "model").write_text(f"{option('--provider', 'usual')} {model or 'usual'}")
-        path = message.split("Primary output: ")[1].split(". ")[0]
+        whole = message.startswith("Bloodline background task for the whole video")
     else:
         thread = args[-2]
         n = int(thread_file(thread, "n").read_text()) + 1
-        path = message.split("Primary output: ")[1].split(". ")[0]
-    assert Path(path).parent.is_dir() and project / "library" in Path(path).parents
+        whole = not thread_file(thread, "path").exists()
     run = f"{thread}:{n}"
-    for name, text in dict(n=n, path=path, message=message, run=run).items(): thread_file(thread, name).write_text(str(text))
+    if whole: assert "Primary output: " not in message
+    else:
+        path = message.split("Primary output: ")[1].split(". ")[0]
+        assert Path(path).parent.is_dir() and project / "library" in Path(path).parents
+        thread_file(thread, "path").write_text(path)
+    for name, text in dict(n=n, message=message, run=run).items(): thread_file(thread, name).write_text(str(text))
     print(json.dumps(dict(threadId=thread, runId=run)))
 else:
     assert args[1] == "show"
@@ -64,7 +69,7 @@ else:
     provider, model = thread_file(thread, "model").read_text().split()
     info = dict(threadId=thread, latestRunId=run, status=status, link="https://app.t3.codes/threads/test/" + thread, providerInstanceId=provider, model=model)
     if (project / "t3").is_dir(): info.update(pendingRequestCount=0, settled=False)
-    said = "Done."
+    said = thread_file(thread, "said").read_text() if thread_file(thread, "said").exists() else "Done."
     if status == "decision": info.update(status="completed"); said = "**BLOODLINE QUESTION:** Red or blue?"
     if status == "active": info.update(status="completed", activeRunId=run)
     if status == "settled": info.update(status="completed", settled=True)
@@ -77,6 +82,8 @@ else:
     if status == "other-request": info.update(status="waiting", pendingRequestCount=1, latestRunId="other")
     if status == "request": info.update(status="running", pendingRequestCount=1)
     if status == "stale": info.update(status="completed", latestRunId="earlier")
+    # A run was just asked for, and T3 still shows the one before.
+    if status == "lag": info.update(status="completed", latestRunId=f"{thread}:{int(thread_file(thread, 'n').read_text()) - 1}")
     # The agent asks as it was told to. `answered` is when somebody replied in T3 Code itself, so there's a newer run.
     if status in ("question", "answered"):
         said = "I can draw it.\n\n**BLOODLINE QUESTION:** Red or blue?\nBlue fits \"the sea\"."

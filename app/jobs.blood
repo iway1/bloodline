@@ -1,0 +1,348 @@
+/// Background tasks: an agent that carries a larger job through in this video while everybody goes on. They aren't
+/// assets. What they make gets into the library and onto the timeline by the same commands that everybody else uses.
+///
+/// `job` is the command, because `task` is about one asset. In the window they're called tasks.
+namespace bloodline
+
+/// How one is doing. The list has the short version, and an open one has all that was said.
+@derive(std.Json, Eq)
+pub struct Job {
+    id: str = ""
+    label: str = ""
+    /// Goes up each time that it's asked for more.
+    round: u64 = 0
+    /// It was started here, so it can be answered and stopped here.
+    mine: bool = false
+    /// `starting`, `running`, `waiting`, `completed`, `failed`, or `elsewhere` for another computer or folder.
+    status: str = ""
+    age: u64 = 0
+    started: u64 = 0
+    ended: u64 = 0
+    request: str = ""
+    /// What its agent wants to know. `waiting` without a question is something that only T3 Code can answer.
+    question: str = ""
+    error: str = ""
+    report: str = ""
+    notice: str = ""
+    model: str = ""
+    link: str = ""
+    answers: Vec<Told> = []
+    /// What was asked for and reported before this round.
+    earlier: Vec<Told> = []
+}
+pub fn Job.busy(j: Job) -> bool { j.status == "starting" || j.status == "running" }
+pub fn Job.over(j: Job) -> bool { j.status == "completed" || j.status == "failed" }
+priv fn Job.key(j: Job) -> str { "${j.id}/${j.round}" }
+pub fn Job.says(j: Job) -> (str, u32) {
+    if j.status == "waiting" { return (if j.question.len() > 0 { "Has a question" } else { "Needs you in T3 Code" }, 0xffd23e) }
+    if j.status == "starting" { return ("Starting", 0xffd23e) }
+    if j.status == "running" { return ("Working ${minutes(j.age)}", 0xffd23e) }
+    if j.status == "completed" { return ("Done", FRESH) }
+    if j.status == "failed" { return ("Failed", ALARM) }
+    ("Started somewhere else", QUIET)
+}
+
+/// The panel for them.
+pub struct Tasks {
+    open: bool = false
+    words: str = ""
+    /// The one that's open. Empty: the list.
+    id: str = ""
+    facts: Job = Job {}
+    answer: str = ""
+    more: str = ""
+    /// Those that ended and that somebody has seen here, with the round.
+    seen: Vec<str> = []
+    /// The list and `seen` were read.
+    known: bool = false
+    read: bool = false
+}
+
+@derive(Copy, Eq)
+pub enum TaskSlot { New, Answer, More }
+@derive(Copy, Eq)
+pub enum TaskAct { Start, Send, More, Retry, Stop, Remove, Link, Close }
+
+pub const TASKS_W: f32 = 300.0
+
+// ── The command ──────────────────────────────────────────────────────────────────────────────
+
+pub fn job_command(dir: str, root: str, w: Words) -> str needs { Mac } fails { Oops } {
+    if Mac.stamp("$dir/project.json") == 0i64 { fail oops("There's no project.json in $dir.") }
+    let op = w.at(1)
+    let q = Request { root: root.clone(), action: op.clone(), job: true, json: w.named.contains("json") }
+    if w.named.contains("label") && op != "start" { fail oops("Only job start takes --label.") }
+    for key in ["provider", "model"] { if w.named.contains(key) && op != "start" && op != "continue" && op != "retry" { fail oops("Only job start, continue and retry take --$key.") } }
+    q.provider = w.option("provider").trim().clone()
+    q.model = w.option("model").trim().clone()
+    if (q.provider.len() == 0) != (q.model.len() == 0) || (w.named.contains("model") && q.model.len() == 0) { fail oops("Give both --provider and --model.") }
+    if (op == "" || op == "list") && w.all.len() <= 2 { q.action = "list" }
+    else if op == "start" && w.all.len() == 3 { return start_job(dir, q, w.at(2), w.option("label"))? }
+    else if op == "continue" && w.all.len() == 4 { q.action = "iterate"; q.id = w.at(2); q.prompt = w.at(3) }
+    else if op == "answer" && (w.all.len() == 3 || w.all.len() == 4) { q.id = w.at(2); q.prompt = w.at(3) }
+    else if (op == "show" || op == "retry" || op == "stop" || op == "remove" || op == "launch") && w.all.len() == 3 { q.id = w.at(2) }
+    else { fail oops("Use bloodline job start \"what to do\" [--label name], job list, job show <id>, job answer <id> \"answer\", job continue <id> \"what next\", job retry <id>, job stop <id> or job remove <id>.") }
+    if op == "continue" && q.prompt.trim().len() == 0 { fail oops("Say what it should do next.") }
+    ask_library(dir, q)?
+}
+
+priv fn start_job(dir: str, q: Request, words: str, label: str) -> str needs { Mac } fails { Oops } {
+    if words.trim().len() == 0 { fail oops("Say what the task should do.") }
+    let r = Request { root: q.root.clone(), action: "start", job: true, prompt: words.trim().clone(), label: if label.trim().len() > 0 { label.trim().clone() } else { in_short(words) }, provider: q.provider.clone(), model: q.model.clone(), json: q.json }
+    r.title = "${file_name(dir)} · ${r.label}"
+    let said = ask_library(dir, r)?
+    if q.json { said } else { "$said\nIt works by itself in ${file_name(dir)}. Tasks in the editor shows how it's doing, asks its questions and has its report, so there's no need to wait or to look." }
+}
+
+/// The beginning of the first line, for a name.
+priv fn in_short(words: str) -> str {
+    let line: str = (words.trim().lines().get(0) ?? "").trim().clone()
+    if line.len() <= 60 { return line }
+    let end: u64 = 58
+    while end > 0 && line.byte(end) >= 128u8 && line.byte(end) < 192u8 { end -= 1 }
+    // A whole word looks better.
+    for i in 0..18u64 { if line.byte(end - i) == 32u8 { return "${line[0..end - i].trim()}…" } }
+    "${line[0..end].trim()}…"
+}
+
+// ── What the window hears ────────────────────────────────────────────────────────────────────
+
+/// Says what became of a task since the last look, wherever somebody is in this tab.
+pub fn Ui.hear_jobs(mut u: Ui, next: Vec<Job>) {
+    if !u.tasks.known { u.tasks.known = true; return }
+    for j in next {
+        let was: str = ""
+        for o in u.jobs { if o.id == j.id && o.round == j.round { was = o.status.clone() } }
+        if was == j.status { continue }
+        if j.status == "waiting" { u.tell(if j.question.len() > 0 { "${j.label} asks: ${j.question.lines().get(0) ?? ""}" } else { "${j.label} needs you in T3 Code." }, false) }
+        // Whoever stopped it here knows.
+        else if j.status == "failed" && !j.error.starts_with("Stopped.") { u.tell("${j.label}: ${j.error}", true) }
+        else if j.status == "completed" { u.tell("${j.label} is done. Tasks has its report.", false) }
+    }
+}
+
+/// Remembers which reports somebody has seen, also for the next time that this project is open. True if that's news.
+pub fn Ui.see_jobs(mut u: Ui, front: bool) -> bool needs { std.sys.Fs } {
+    if !u.tasks.known { return false }
+    let path = "${u.work}/tasks-seen"
+    if !u.tasks.read {
+        u.tasks.read = true
+        for line in (read_text(path) ?? "").split("\n") { if line.len() > 0 { u.tasks.seen.push(line.clone()) } }
+    }
+    if !u.tasks.open || !front { return false }
+    let now: Vec<str> = []
+    for j in u.jobs { if j.over() { now.push(j.key()) } }
+    if now == u.tasks.seen { return false }
+    std.sys.write_text(path, std.text.join(now, "\n")) catch { _ => () }
+    u.tasks.seen = move now
+    true
+}
+
+/// How many are at work, have a question, failed, and are done. The last two only count until somebody has looked.
+pub fn Ui.count_jobs(u: Ui) -> (u64, u64, u64, u64) {
+    let (working, asking, failed, done) = (0u64, 0u64, 0u64, 0u64)
+    for j in u.jobs {
+        if j.busy() { working += 1 }
+        if j.status == "waiting" { asking += 1 }
+        if !j.over() { continue }
+        let seen = false
+        let key = j.key()
+        for x in u.tasks.seen { if x == key { seen = true } }
+        if seen { continue }
+        if j.status == "failed" { failed += 1 } else { done += 1 }
+    }
+    (working, asking, failed, done)
+}
+
+/// What the button in the bar says about them, and in which color. The first is what needs somebody most.
+pub fn Ui.tasks_say(u: Ui) -> (str, u32) {
+    let (working, asking, failed, done) = u.count_jobs()
+    if asking > 0 { return (if asking == 1 { "1 question" } else { "$asking questions" }, 0xffd23e) }
+    if failed > 0 { return ("$failed failed", ALARM) }
+    if working > 0 { return ("$working working", 0xffd23e) }
+    if done > 0 { return ("$done done", FRESH) }
+    ("", TEXT)
+}
+
+// ── What a press does ────────────────────────────────────────────────────────────────────────
+
+pub fn Ui.open_job(mut u: Ui, id: str) {
+    u.tasks.id = id.clone()
+    u.tasks.facts = Job {}
+    u.tasks.answer = ""
+    u.tasks.more = ""
+    // What the list knows is there at once.
+    for j in u.jobs { if j.id == id { u.tasks.facts = j.clone() } }
+    if u.tasks.facts.question.len() > 0 { u.focus = TASK_ANSWER }
+    u.models.open = false
+}
+
+pub const TASK_NEW: str = "stage/tasks/new/words"
+pub const TASK_ANSWER: str = "stage/tasks/task/ask/words"
+
+pub fn Ui.write_job(mut u: Ui, slot: TaskSlot, words: str) {
+    match slot { .New => u.tasks.words = words.clone(), .Answer => u.tasks.answer = words.clone(), .More => u.tasks.more = words.clone() }
+}
+
+pub fn Ui.job_do(mut u: Ui, what: TaskAct) {
+    match what {
+        .Close => { u.tasks.id = ""; u.tasks.facts = Job {} }
+        .Send => {
+            let words = u.tasks.answer.trim().replace("\n", " ")
+            if words.len() == 0 { u.tell("Write an answer first.", true); u.focus = TASK_ANSWER; return }
+            if u.at_it(u.tasks.id) { return }
+            // It waits for T3 Code. A dash at the beginning would make it an option.
+            u.errands.push(Errand { kind: "job-answer", about: u.tasks.id.clone(), args: ["job", "answer", u.tasks.id.clone(), " $words"] })
+        }
+        .Start => {
+            if u.tasks.words.trim().len() == 0 { u.tell("Say what the task should do first.", true); u.focus = TASK_NEW; return }
+            u.wishes.push(.Task { what })
+        }
+        .More | .Retry | .Stop | .Remove | .Link => u.wishes.push(.Task { what })
+    }
+}
+
+/// The part of it that needs the disk. It only reserves something or takes it back, so it's quick.
+pub fn Ui.job_grant(mut u: Ui, root: str, what: TaskAct) needs { Mac } fails { Oops } {
+    let id = u.tasks.id.clone()
+    let q = Request { root: root.clone(), action: "", job: true, json: true, id: id.clone() }
+    match what {
+        .Start => {
+            if u.tasks.words.trim().len() == 0 { return }
+            let _ = start_job(u.dir, q, u.tasks.words, "")?
+            u.tasks.words = ""
+            u.tell("An agent is on it. Go on with something else: Tasks says how it's doing.", false)
+            return
+        }
+        .Link => { if u.tasks.facts.link.starts_with("https://") { Mac.open_link(u.tasks.facts.link) }; return }
+        .More => {
+            if u.tasks.more.trim().len() == 0 { fail oops("Say what it should do next.") }
+            q.action = "iterate"
+            q.prompt = u.tasks.more.trim().clone()
+        }
+        .Retry => q.action = "retry"
+        // T3 Code hears of it without the window waiting for that.
+        .Stop => { q.action = "stop"; q.hold = true }
+        .Remove => q.action = "remove"
+        _ => return
+    }
+    let _ = ask_library(u.dir, q)?
+    if what is .Remove { u.job_do(.Close); return }
+    if what is .More { u.tasks.more = "" }
+    u.tell(if what is .Stop { "Stopped. What it did so far stays." } else { "The agent goes on." }, false)
+    let _ = u.look_job()
+}
+
+/// Reads about the open task again. True if there's something new to show.
+pub fn Ui.look_job(mut u: Ui) -> bool needs { Mac } {
+    if u.tasks.id.len() == 0 || !u.tasks.open { return false }
+    let next = try { std.json.decode<Job>(ask_library(u.dir, Request { root: "", action: "detail", job: true, id: u.tasks.id.clone(), json: true })?)? } catch { _ => { u.job_do(.Close); return true } }
+    if next == u.tasks.facts { return false }
+    // Whoever has it open when it asks wants to answer.
+    if next.question.len() > 0 && next.question != u.tasks.facts.question { u.focus = TASK_ANSWER }
+    u.tasks.facts = move next
+    true
+}
+
+// ── What it looks like ───────────────────────────────────────────────────────────────────────
+
+priv fn job_field(mut v: ui.View<Msg>, label: str, words: str, slot: TaskSlot, enter: TaskAct) {
+    let st = field_look(mut v)
+    v.field("words", label, words, ui.FieldSpec { h: .Fixed { pt: 30.0 }, style: st }, { move s => .TaskWords { slot, words: move s } })
+    v.on_key(.Enter, ui.Mods {}, .TaskDo { what: enter })
+    // The field is one line. All of a longer request can be read here.
+    if words.len() > 38 { v.text_box("all", words, .Fill, .Hug, v.style(ui.Style { font: ui.Font.sized(12.0, ui.FACE_REGULAR), color: .Some(hue(QUIET)) })) }
+}
+priv fn card(mut v: ui.View<Msg>) -> ui.StyleId { v.style(ui.Style { radius: 7.0, bg: .Some(hue(RAISED)), pad: ui.Insets.xy(9.0, 9.0) }) }
+
+pub fn task_panel(mut v: ui.View<Msg>, u: Ui) {
+    v.col("tasks", ui.Box { w: .Fixed { pt: TASKS_W }, h: .Fill, gap: 8.0, style: v.style(ui.Style { bg: .Some(hue(SURFACE)), pad: ui.Insets.xy(12.0, 8.0) }) }) { mut v =>
+        if u.tasks.id.len() > 0 { task_sheet(mut v, u); return }
+        v.row("heading", ui.Box { w: .Fill, h: .Fixed { pt: 32.0 }, align: .Center }) { mut v =>
+            say(mut v, "name", "Tasks in ${u.name}", 14.0, TEXT, ui.FACE_BOLD)
+        }
+        v.col("new", ui.Box { w: .Fill, h: .Hug, gap: 7.0, style: card(mut v) }) { mut v =>
+            job_field(mut v, "What should be done in this video?", u.tasks.words, .New, .Start)
+            model_row(mut v, u, u.models.usual, "Model", true)
+            v.button_box("go", "Start background task", .Fill, .Fixed { pt: 26.0 }, main_chip(mut v), .TaskDo { what: .Start })
+        }
+        v.scroll("list", ui.Box { w: .Fill, h: .Fill, gap: 6.0 }) { mut v =>
+            if u.jobs.len() == 0 { passage(mut v, "empty", "", "An agent carries a larger job through while you go on, such as finding clips and filing them in a folder, or making a first cut. What it makes shows up in the library and on the timeline.", QUIET) }
+            for i in 0..u.jobs.len() { task_row(mut v, i, u.jobs[i]) }
+        }
+    }
+}
+
+priv fn task_row(mut v: ui.View<Msg>, i: u64, j: Job) {
+    let (says, color) = j.says()
+    // The question, what went wrong, or what came of it. Until then, what was asked for.
+    let line: str = if j.question.len() > 0 { j.question.clone() } else if j.status == "failed" { j.error.clone() } else if j.report.len() > 0 { j.report.clone() } else { j.request.clone() }
+    v.stack_ix(i, ui.Box { w: .Fill, h: .Fixed { pt: 88.0 }, style: v.style(ui.Style { clip_children: true, radius: 7.0 }) }) { mut v =>
+        let go = v.style(ui.Style { font: ui.Font.sized(0.0, 0u8), radius: 7.0, bg: .Some(hue(RAISED)), hover_bg: .Some(hue(LINES)) })
+        v.button_box("go", "${j.label}, ${if j.status == "running" { "Working" } else { says.clone() }}", .Fill, .Fill, go, .OpenTask { id: j.id.clone() })
+        v.col("face", ui.Box { w: .Fill, h: .Fill, gap: 3.0, pad: ui.Insets.xy(9.0, 7.0) }) { mut v =>
+            v.decorative()
+            v.text_box("label", j.label, .Fill, .Fixed { pt: 17.0 }, v.style(ui.Style { font: ui.Font.sized(12.5, ui.FACE_MEDIUM), color: .Some(hue(TEXT)) }))
+            v.row("state", ui.Box { w: .Fill, h: .Fixed { pt: 16.0 }, gap: 6.0, align: .Center }) { mut v =>
+                v.rect("dot", ui.Box { w: .Fixed { pt: 6.0 }, h: .Fixed { pt: 6.0 }, style: v.style(ui.Style { bg: .Some(hue(color)), radius: 3.0 }) })
+                say(mut v, "says", says, 11.5, color, ui.FACE_MEDIUM)
+            }
+            v.text_box("line", line, .Fill, .Fixed { pt: 32.0 }, v.style(ui.Style { font: ui.Font.sized(11.5, ui.FACE_REGULAR), color: .Some(hue(if j.question.len() > 0 { TEXT } else { QUIET })) }))
+        }
+    }
+}
+
+priv fn task_sheet(mut v: ui.View<Msg>, u: Ui) {
+    let j = u.tasks.facts.clone()
+    v.row("top", ui.Box { w: .Fill, h: .Fixed { pt: 32.0 }, align: .Center, gap: 8.0 }) { mut v =>
+        v.button_box("back", "‹ Tasks", .Fixed { pt: 66.0 }, .Fixed { pt: 24.0 }, chip(mut v), .TaskDo { what: .Close })
+        say(mut v, "name", j.label, 13.0, TEXT, ui.FACE_BOLD)
+    }
+    v.scroll("task", ui.Box { w: .Fill, h: .Fill, gap: 12.0 }) { mut v =>
+        let (says, color) = j.says()
+        say(mut v, "status", says, 12.5, color, ui.FACE_MEDIUM)
+        if j.question.len() > 0 {
+            v.col("ask", ui.Box { w: .Fill, h: .Hug, gap: 7.0, style: card(mut v) }) { mut v =>
+                passage(mut v, "question", "THE AGENT ASKS", j.question, TEXT)
+                if j.mine {
+                    job_field(mut v, "Your answer", u.tasks.answer, .Answer, .Send)
+                    if u.at_it(j.id) { say(mut v, "sending", "Sending…", 12.0, 0xffd23e, ui.FACE_MEDIUM) }
+                    else { v.button_box("send", "Send answer", .Fill, .Fixed { pt: 26.0 }, main_chip(mut v), .TaskDo { what: .Send }) }
+                }
+            }
+        } else if j.status == "waiting" {
+            passage(mut v, "there", "", "T3 Code wants a permission, or the agent asked with a tool of its own. Only T3 Code's window can answer that. You can also stop the task here.", TEXT)
+        } else if j.status == "elsewhere" {
+            passage(mut v, "there", "", "This task was started on another computer, or before the project's folder was moved. Its agent doesn't answer to this one.", TEXT)
+        }
+        if j.notice.len() > 0 { passage(mut v, "notice", "", j.notice, 0xffd23e) }
+        if j.status == "failed" { passage(mut v, "error", "WHAT WENT WRONG", j.error, ALARM) }
+        // A failure is the end of what the agent said, so that's there already.
+        if j.report.len() > 0 && (j.error.len() == 0 || !j.report.ends_with(j.error)) { passage(mut v, "report", "REPORT", j.report, TEXT) }
+        if j.mine && (j.status == "running" || j.status == "waiting") { v.button_box("stop", "Stop this task", .Fill, .Fixed { pt: 26.0 }, chip(mut v), .TaskDo { what: .Stop }) }
+        if j.mine && j.status == "failed" { v.button_box("again", "Try again", .Fill, .Fixed { pt: 26.0 }, main_chip(mut v), .TaskDo { what: .Retry }) }
+        if j.mine && j.over() {
+            v.col("more", ui.Box { w: .Fill, h: .Hug, gap: 7.0, style: card(mut v) }) { mut v =>
+                job_field(mut v, "What should it do next?", u.tasks.more, .More, .More)
+                v.button_box("go", "Go on with this", .Fill, .Fixed { pt: 26.0 }, if j.status == "failed" { chip(mut v) } else { main_chip(mut v) }, .TaskDo { what: .More })
+            }
+        }
+        if j.request.len() > 0 { passage(mut v, "request", "ASKED FOR", j.request, TEXT) }
+        for i in 0..j.answers.len() {
+            v.col_at("answer", i, ui.Box { w: .Fill, h: .Hug, gap: 3.0 }) { mut v =>
+                passage(mut v, "q", "IT ASKED", j.answers[i].question, QUIET)
+                passage(mut v, "a", "YOU SAID", j.answers[i].answer, TEXT)
+            }
+        }
+        for i in 0..j.earlier.len() {
+            v.col_at("before", i, ui.Box { w: .Fill, h: .Hug, gap: 3.0 }) { mut v =>
+                passage(mut v, "q", "BEFORE THAT", j.earlier[i].question, QUIET)
+                if j.earlier[i].answer.len() > 0 { passage(mut v, "a", "", j.earlier[i].answer, QUIET) }
+            }
+        }
+        if j.model.len() > 0 { passage(mut v, "model", "MODEL", j.model, QUIET) }
+        if j.link.starts_with("https://") { v.button_box("link", "Open in T3 Code", .Fill, .Fixed { pt: 26.0 }, chip(mut v), .TaskDo { what: .Link }) }
+        if j.over() || j.status == "elsewhere" { v.button_box("remove", "Remove from the list", .Fill, .Fixed { pt: 26.0 }, chip(mut v), .TaskDo { what: .Remove }) }
+        v.spacer("end", .Fill, .Fixed { pt: 8.0 })
+    }
+}

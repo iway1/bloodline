@@ -1,4 +1,4 @@
-"""The one WebSocket command used by the editor, on a private loopback port."""
+"""The two WebSocket commands used by the editor, on a private loopback port."""
 import base64, hashlib, http.server, json, os, threading
 from pathlib import Path
 
@@ -23,8 +23,9 @@ class Settle(http.server.BaseHTTPRequestHandler):
         if size == 126: size = int.from_bytes(self.rfile.read(2), "big")
         mask = self.rfile.read(4)
         rpc = json.loads(bytes(c ^ mask[i % 4] for i, c in enumerate(self.rfile.read(size))))
-        assert rpc["tag"] == "orchestration.dispatchCommand" and rpc["payload"]["type"] == "thread.settle"
-        self.server.calls.append(rpc["payload"]["threadId"])
+        kinds = {"thread.settle": self.server.calls, "thread.stop": self.server.stops}
+        assert rpc["tag"] == "orchestration.dispatchCommand" and rpc["payload"]["commandId"]
+        kinds[rpc["payload"]["type"]].append(rpc["payload"]["threadId"])
         result = "Failure" if self.server.fail else "Success"
         reply = json.dumps(dict(requestId=rpc["id"], exit=dict(_tag=result))).encode()
         self.wfile.write(bytes([129, len(reply)]) + reply)
@@ -33,7 +34,7 @@ class Settle(http.server.BaseHTTPRequestHandler):
 
 def start(editor):
     server = http.server.HTTPServer(("127.0.0.1", 0), Settle)
-    server.calls, server.fail = [], False
+    server.calls, server.stops, server.fail = [], [], False
     home = Path(editor.dir) / "t3"
     (home / "userdata").mkdir(parents=True)
     (home / "userdata/server-runtime.json").write_text(json.dumps(dict(pid=os.getpid(), origin="http://127.0.0.1:%d" % server.server_port)))

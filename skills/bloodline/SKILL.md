@@ -1,6 +1,6 @@
 ---
 name: bloodline
-description: Make and edit videos in Bloodline, a Mac video editor whose timeline blocks can be Blood scripts that reload the moment they are saved. Use when asked to make, cut, animate, title, score or export a video in a folder with a project.json from Bloodline, to generate, fetch, import or revise assets in a Bloodline project library, to check a project and measure audio in the Inspector or launch a New Task for verification or fast batch timeline edits with Haiku 5.5, to manage background T3 Code tasks, answer their questions or choose their model, to put placeholders for assets on the timeline and edit around them, to place pending or ready assets, to play or view a library asset without placing it, to edit shared Blood assets, live links or local block overrides, to change a video's dimensions or make it portrait, to import a Bloodshot edit, to work on several videos at once in tabs or duplicate a project, to write or change a .blood clip, to shift clip pitch without changing timing, to fix or mix its sound, or to work in the open Bloodline window.
+description: Make and edit videos in Bloodline, a Mac video editor whose timeline blocks can be Blood scripts that reload the moment they are saved. Use when asked to make, cut, animate, title, score or export a video in a folder with a project.json from Bloodline, to generate, fetch, import or revise assets in a Bloodline project library, to check a project and measure audio in the Inspector or launch a New Task for verification or fast batch timeline edits with Haiku 5.5, to hand a larger video job to a background task that carries it through while others go on, to answer the questions of tasks or choose their model, to file assets in folders, to put placeholders for assets on the timeline and edit around them, to place pending or ready assets, to play or view a library asset without placing it, to edit shared Blood assets, live links or local block overrides, to change a video's dimensions or make it portrait, to import a Bloodshot edit, to work on several videos at once in tabs or duplicate a project, to write or change a .blood clip, to shift clip pitch without changing timing, to fix or mix its sound, or to work in the open Bloodline window.
 ---
 
 # Bloodline
@@ -12,6 +12,21 @@ If `bloodline` isn't a command here, try `~/.local/bin/bloodline`, or `target/bl
 **Never open or edit `project.json` directly**, not with an editor, not with a script or `jq`, and not for a change that seems to have no command. Read it with `bloodline state --json` and change it with the commands here. They check every value, can be undone, and don't overwrite what somebody else is doing. If no command does what you need, say so instead of editing the file.
 
 This skill and [scripts.md](scripts.md) are kept up to date with Bloodline. Work from them, and don't run `bloodline help` while you make a video.
+
+## Do it yourself, or start a background task
+
+| What's asked | What you do |
+|---|---|
+| A tweak that takes a couple of seconds: move, trim, volume, words, a color, one block | Do it now with the commands here. |
+| Anything longer: finding or making clips, a first cut, filing a library, a new video, several assets, a full check | `bloodline job start "…" --project <folder>`, then **stop**. |
+
+```sh
+bloodline job start "Find five xQc clips, 5 to 15 seconds each, and file them in Clips/xQc" --project ~/Videos/reel --label "xQc clips"
+```
+
+It answers in a fraction of a second. An agent carries the job through to the end in a thread of its own, in the background, and starts whatever it needs, such as a task for each asset. The person sees its progress, its questions and its report under **Tasks** in that project. So say in a sentence that it's running, and go on with what comes next. **Don't wait for it, don't look at it again and again, and don't bring another tab to the front.** Look with `job show` when somebody asks how it's going. More in [Background tasks](#background-tasks).
+
+If you are the agent of a background task (your first message says so), do the job yourself, and don't start another `job` for it.
 
 ## How to work
 
@@ -28,12 +43,45 @@ Times are seconds on the timeline, or `0:02.15` for minutes, seconds and frames.
 One window holds many projects, each in a tab: separate videos, with their own timeline, playhead, undo, library and terminal.
 
 - `bloodline open <folder> --background` adds a tab and leaves the person where they are. Without `--background` it comes to the front, so only do that when they ask to see it. If no window is open, `--background` adds it to the tabs of the next one, and `bloodline open <folder>` opens the window and **runs until it closes**, so start that in the background.
-- `bloodline tabs --json` lists each tab with `name`, `dir`, `front`, `loading`, `asking`, `failed`, `ready` and `exporting`. That's the quickest way to see where assets have arrived or a task has a question.
+- `bloodline tabs --json` lists each tab with `name`, `dir`, `front`, `loading`, `asking`, `failed`, `ready` and `exporting`. That's the quickest way to see where assets have arrived or a task has a question. `tasks`, `tasks_asking`, `tasks_failed` and `tasks_done` count its background tasks: at work, with a question, and those that failed or are done and that nobody has looked at yet.
 - Commands go to the project of the folder you're in, or `--project <folder>`. They work the same in front, behind and closed. Only `play` and `shot` need the tab in front. `state --json` says `"front"`. Don't bring a tab to the front just to edit it.
 - To make variants, copy a whole project: `bloodline create <new folder> --from <project>`, then open it. The copy has the same timeline and assets and goes its own way from there. Assets that were still loading arrive in both, and are generated once. `task iterate` in the copy starts a thread of its own and doesn't touch the original.
 - To take over an edit from Bloodshot, see [Import an edit](#import-an-edit).
-- Projects share nothing else. To use an asset elsewhere, import its file with `bloodline library import <file> --project <folder>`.
+- Projects share nothing else. To use an asset elsewhere, put its file on the other timeline with `bloodline add <absolute path> --project <folder>`, which copies it, or import it with `bloodline library import <file> --project <folder>`. `bloodline library global <src>` shares it with all projects, and `bloodline library global --json` lists what others share, with the `src` that `add` takes.
+- `bloodline copy walk run --to <folder> --at 0` copies cuts to another project, in this order and one after the other on a new track, with their files, effects and sound. It's one step of undo over there, and works open or closed.
+- To spread clips out in a new video: `bloodline create <new folder>`, `bloodline open <new folder> --background` if somebody wants to see it, and then one [`do`](#several-edits-as-one-step) with `"remove title"` and an `add` for each clip. A new project begins with a block called `title`.
 - `bloodline close` closes a tab. Never close one that you didn't open.
+
+## Background tasks
+
+A background task is an agent for a job in one video. It's no asset, isn't in the library, and has no file of its own. It works with the commands of this skill, so it can do whatever they can: start, import, revise and file assets, place them, edit the timeline, make and fill other projects. If the project is open, each change is on screen at once and is a step of undo, and nobody loses their tab, playhead or selection.
+
+```sh
+bloodline job start "Make a first cut from library/, 30 seconds, portrait" --label "First cut" --json
+bloodline job list --json                    # all of this project, the latest first
+bloodline job show "$id" --json
+bloodline job answer "$id" "The blue one"    # it goes on with that
+bloodline job continue "$id" "Now add music" # more for the same agent, once it's done
+bloodline job stop "$id"                     # ends the agent and what it waits for. What it did stays.
+bloodline job retry "$id"                    # goes on after a failure or a stop
+bloodline job remove "$id"                   # takes one that has ended out of the list. What it made stays.
+```
+
+- **The task belongs to the project** in `--project`, or of the folder you're in. Always give `--project`, so that it doesn't depend on which tab is in front. A duplicate of the project doesn't have it.
+- **Say in the request** what's wanted, how many, how long, which size, where it goes (a folder, the timeline, a new project) and what to leave alone. The agent doesn't know your conversation. It's told how to use Bloodline.
+- `status` is `starting`, `running`, `waiting` (it has a `question`), `completed` (its `report` says what it did, where that is and what's missing) or `failed` (`error` says why). `elsewhere` was started on another computer. The JSON also has `id`, `label`, `round` (goes up with `continue`), `mine`, `age`, `started`, `ended`, `request`, `link`, and in `show` also `notice`, `model`, `answers` and what came `earlier`.
+- A `waiting` one without a `question` wants a permission that only T3 Code can give. Give the person its `link`.
+- `--provider` and `--model` go together, with `start`, `continue` and `retry`. Without them it's the model of [`task model`](#questions-models-and-recovery). `continue` and `retry` with another model go on in a new thread.
+- **`job`, `task` and `new-task` are three things.** `job` carries something larger through. `task` makes one asset, and one task is always one file: five clips are five tasks. `new-task` is a small batch of edits by Haiku.
+
+**In the window,** **Tasks** in the bar or Command-K opens them on the right, for the project in front. The button says how many are **working**, have a **question**, **failed** or are **done** since somebody looked, and so does the project's tab, wherever somebody is. Write in **What should be done in this video?** and press Return or **Start background task**. A row says **Working** with the time, **Has a question**, **Needs you in T3 Code**, **Done** or **Failed**, with the question, the reason or the beginning of the report. Click it for all of it: **Your answer** and **Send answer**, **Stop this task**, **Try again**, **What should it do next?** and **Go on with this**, **Open in T3 Code** and **Remove from the list**. **‹ Tasks** goes back. The Inspector opens in the same place, so only one of them is there.
+
+### If you are its agent
+
+- Your folder is another one, so pass `--project <folder>` to every command. Never write into the video's folder by yourself, except scripts in `clips/` and `films/`.
+- One `task start` for each clip, picture or sound, with `--output`, `--label` and, if they belong together, `--folder`. Start all of them, then wait with a single `task wait <id> <id>…`. Give `--at` if it belongs on the timeline: its placeholder holds the place.
+- Somebody may be editing. Read `state --json` right before you change the timeline, and pass its `token` as `--if`. Put what belongs together into one `do`. Don't use `undo`, `redo`, `select`, `seek` or `play`, and open projects only with `--background`.
+- If you need a decision, end your reply with a line that begins with `BLOODLINE QUESTION:`. If it can't be done, with `BLOODLINE FAILED:` and why. Otherwise your last reply is the report: a few sentences on what you did, where it is and what's missing.
 
 ## The size of the video
 
@@ -112,7 +160,7 @@ Clear the selection with Escape and open the video **Inspector** with Command-I.
 
 ## New Task for verification and simple bulk edits
 
-In **Library → This project → New Task**, try “Check this short and report measured track and whole-video loudness and peaks. Make no edits.” The project-scoped MCP tools `check` and `levels` take no arguments. Read the diagnostic text even when `check` returns an error. Use `levels` for measurements. The `volume` fields in `timeline` are gain settings. Neither report requires `apply`, a terminal or a project file read.
+This is a quick helper on Haiku for a batch of edits, not a [background task](#background-tasks), and it isn't listed under **Tasks**. In **Library → This project → New Task**, try “Check this short and report measured track and whole-video loudness and peaks. Make no edits.” The project-scoped MCP tools `check` and `levels` take no arguments. Read the diagnostic text even when `check` returns an error. Use `levels` for measurements. The `volume` fields in `timeline` are gain settings. Neither report requires `apply`, a terminal or a project file read.
 
 Skydive can send one short request for many edits. In Library → This project, click **New Task**, describe the change, then press Return or **Start task**. From the terminal:
 
@@ -137,6 +185,15 @@ The thread's Bloodline MCP tools read the timeline and Library and apply a batch
 
 Work in the video folder or pass `--project <folder>`. Run `bloodline library --json` first to find existing assets and work in progress. To bring in an existing file, use `bloodline library import "path/to/file.mov" --json` or put it directly in `library/`. Import gives colliding names separate paths.
 
+Folders keep a library in order. They work the same with the project open or closed, and never change a `src`:
+
+```sh
+bloodline library folder "Clips/xQc"                          # makes it, and Clips too. Fine if it's there already.
+bloodline library import ~/Downloads/rain.wav --folder Audio
+bloodline library move "$src" "Clips/xQc"                     # or the task's ID. All versions go along. / takes it out again.
+bloodline library remove-folder "Clips/Old"                   # only if it's empty
+```
+
 ### Asset instructions and tools
 
 For separate deliverables, start one task per output. Start independent jobs without waiting for the others. For revisions find the asset ID and use `task iterate` in the original video folder. Include the requested dimensions, timing, voice and any reference paths. Use MP4 for a game clip or reaction, PNG for a game still, MP3 for narration and WAV or MP3 for a sound effect.
@@ -157,7 +214,7 @@ Every start and iteration includes the current `~/.bloodline/AGENTS.md` (or `$BL
 - **Sound effects come from Codex's sound generation**, never from fal or `$tool`. The message to every asset thread says so, on each start, iteration and retry, so a request only has to describe the sound: `bloodline task start "A short wooden knock, dry, no music" --output knock.wav --label Knock --at 3`. Inside the thread, use Codex's `generate-audio` skill with the Sound plugin's `generate_audio` tool. An agent that isn't Codex, or doesn't have the tool, runs `codex exec` with the brief. Submit each sound once and check an unclear job before another. Keep takes and the tool's other files in a temporary folder, since every file in the output folder becomes an asset, and convert the result to the format of `$output`. If Codex can't make it, stop and say why. Narration stays with `narrate`, and a capture or reaction keeps its own sound.
 - Verify the output and report any failure. Never write to an earlier version or substitute a different provider.
 
-### Start a background task and place it at once
+### Start an asset's task and place it at once
 
 When somebody asks for an asset in a video, decide where it goes and start it there, all in one command. It answers in a fraction of a second, whatever T3 is doing.
 
@@ -167,7 +224,7 @@ bloodline set reaction scale=0.4 x=300 y=-500
 ```
 
 - The picture shows a box that says "Reaction [Placeholder]" with a loading sign and the time so far, exactly where and as large as the file is going to be. The block says it too. Move, trim, split, scale, fade and copy it like any other block. The file takes all of that over.
-- `--at` places it, and `--length`, `--track` and `--id` work as in `add`. Without `--length` it's 4 seconds. `--label` is what people read, and comes from the filename otherwise. `--size` gives the proportions if they aren't the video's. The JSON has the block's name in `clip`. If there's no room, nothing is started.
+- `--at` places it, and `--length`, `--track` and `--id` work as in `add`. Without `--length` it's 4 seconds. `--label` is what people read, and comes from the filename otherwise. `--size` gives the proportions if they aren't the video's. The JSON has the block's name in `clip`. If there's no room, nothing is started. `--folder "Clips/xQc"` files it there in the library, and `--if <token>` starts nothing if the [timeline has changed](#several-edits-as-one-step).
 - Start every asset of the video like this, one after the other, then go on with cuts, titles and sound. Leave out `--at` for replacements, library-only assets or when you cannot tell where it belongs.
 - **When it arrives, make it fit.** Run `bloodline task wait "$id" --json` as a background command. It ends when the task is finished, or when it has a question (see [below](#questions-models-and-recovery)). `blocks` has each block's `length` and its `file`'s length. Keep the block's timing for pictures and clips, and use `bloodline set reaction from=1` if another moment of the file is better. For narration the voice sets the pace: give its block the length of the file and move what belongs to it. If a file ends early, shorten the block or fill the gap. `state` says so as well.
 - **If it fails**, the block stays and says why. `bloodline task retry "$id"` or the Retry button does the same version again.
@@ -203,7 +260,7 @@ bloodline task start "Extract seconds 12 through 15 of media/walk.mov with its s
 ```
 
 - This starts a visible thread in the running T3 Code. The command returns while the work continues. Bloodline uses `~/bin/t3` unless `BLOODLINE_T3` overrides it.
-- Give one primary filename without folders in `--output`. Omit it for a text task and the reply becomes `result.md`. **If you are the background agent**, write the primary file and any extra files directly into the absolute output folder in the prompt, because the T3 project's folder is shared by all videos. Leave the timeline and earlier versions alone. If you can't go on without a decision, don't use a question tool. Leave out the primary file and end your reply with a line that begins with `BLOODLINE QUESTION:`, followed by the question and its choices. The answer is your next message.
+- Give one primary filename without folders in `--output`. Omit it for a text task and the reply becomes `result.md`. **If you are the agent of such a task**, write the primary file and any extra files directly into the absolute output folder in the prompt, because the T3 project's folder is shared by all videos. Leave the timeline and earlier versions alone. If you can't go on without a decision, don't use a question tool. Leave out the primary file and end your reply with a line that begins with `BLOODLINE QUESTION:`, followed by the question and its choices. The answer is your next message.
 - Save the returned `id` as the asset ID. Use it for Bloodline task commands. The last entry of `versions` gives the `status` and the reserved project-relative `src`. Keep that exact path. The status begins as `starting`. Once T3 has the job it's `running`, and `task show` has the `threadId`, `runId` and link.
 - In `library --json` a version that's `loading` also has `state` (`starting`, `running` or `waiting`) and `age` in seconds. `request` is the first line of what was asked for, a `waiting` one its `question`, and a `failed` one its `error`. The newest assets come first, then files without a task.
 - The editor collects results automatically. With it closed, run `bloodline task list --json` or `bloodline task show "$id" --json` to refresh. Tool and render waits stay `running` and show elapsed time in the editor. For `waiting`, use `task answer`. For `failed`, inspect the version's `error` or `reply`, then use `task retry`. If a temporary connection problem appears in `notice`, retry the status check before starting duplicate work.
@@ -264,15 +321,26 @@ bloodline undo
 
 - The first track is in front. Clips on one track can't overlap: put something on top with `--track front`, or on another track.
 - A refusal says why and what would work. Nothing was changed then.
-- Change several values of one block, track or video with one `set`. If one of them is wrong, none is changed. For several blocks, run one command after the other.
+- Change several values of one block, track or video with one `set`. If one of them is wrong, none is changed. For several blocks, use [`do`](#several-edits-as-one-step).
+- `bloodline replace walk media/run.mov` puts other media into a block, as **Replace** in the library does. Its cut, place, effects and sound settings stay, and so does the in-point if it fits. `--from 3` begins there instead. A video or picture replaces either, and a sound replaces a sound. Too little media is refused. An asset that's still loading changes over when it's ready.
 - To lower game sound, find the clip ID with `bloodline state`, then use `bloodline set game volume=-6` if its ID is `game`. This sets an absolute level in dB from -60 to 24. Use `bloodline set game volume=3` to boost it or `bloodline set game volume=0` to restore the original level. This works for sound files and audio embedded in footage. Other clips stay as they were. Mute is separate (`bloodline set game muted=false` to unmute). Check the mix with `bloodline levels`.
 - For three repeated narration blocks with IDs `one`, `two`, `three`, leave the first at 0, then use `bloodline set two pitch=0.5` and `bloodline set three pitch=1`. These are absolute semitone offsets from −24 to 24. Use `pitch=0` to reset. This works on sound files and audio in video without changing speed, cut times, duration or source files. Preview and export use the same shift. In `state --json` read the first enabled `pitch` effect's `set.semitones` (0 if no enabled pitch effect). Setting pitch updates that effect or adds one when needed. Bypassed effects stay bypassed.
 - A block has the values `start`, `length`, `from` (where in the file it begins), `speed`, `x`, `y`, `scale`, `turn`, `opacity`, `fade_in`, `fade_out`, `volume` (dB), `pitch` (semitones for sound and video), `muted`, `id`, `src`, `track` and `next`. At `scale=1` footage is as large as it fits into the video. A track has `volume`, `muted`, `hidden` and `id`: `bloodline set T1 volume=-6`.
 - `bloodline copy walk --at 6` makes a second one. `bloodline track add front --id titles`, `track move T2 1` (1 is in front) and `track remove T2` change the tracks.
-- With the project open, `bloodline seek 2.5`, `play`, `pause`, `select walk`, `undo 2` and `redo` work as in the window.
+- With the project open, `bloodline seek 2.5`, `play`, `pause`, `select walk`, `undo 2` and `redo` work as in the window. What's selected there stays selected while you edit, also when you add a block.
 - A hit on a cut: `bloodline fx walk add punch amount=0.09 seconds=0.15` lets a block begin 9% larger and settle to its size. `x` and `y` are the point that stays where it is, in pixels from the middle of the video. The other effects for pictures are `color`, `blur`, `glow`, `shadow`, `grain` and `greenscreen`. `bloodline effects` has all of them with their knobs.
 - Times are kept to the frame. Give a cut at frame 481 of a video with 60 fps as `8.0167`, and it's on that frame.
 - A script that has to come exactly with a cut or a beat: put its block there, and let the script begin at `p.t = 0`.
+
+### Several edits as one step
+
+```sh
+token=$(bloodline state --json | python3 -c 'import json,sys; print(json.load(sys.stdin)["token"])')
+bloodline do "track add front --id Clips" "add library/a.mp4 --at 0 --track Clips" 'set title "Title=Day one"' --if "$token"
+```
+
+- `do` takes edits of the timeline, each in quotes as you'd type it: `add`, `new`, `move`, `copy`, `trim`, `split`, `remove`, `set`, `replace`, `fx`, `track`, `link`, `pin` and `override`. They happen in this order and are **one step of undo**. If one can't be done, none is, and the answer says which.
+- `token` in `state --json` stands for the timeline as you read it. Every edit takes it as `--if`, and is refused if somebody has changed something since. Then read the state again and think again about your edit. Use it whenever an edit depends on what you read, and always if you work in the background.
 
 ## Sound
 
@@ -297,17 +365,18 @@ bloodline fx voice set compressor ratio=4
 
 For agents who see the screen and use the mouse. Files and commands are faster and exact, so use those if you can.
 
-- The row at the top has a tab for each project. A yellow note says how many of its assets are loading, another how many questions its tasks have, a green one that they're ready since somebody last looked, and a red one that some failed. Click a tab to go there and its × to close it. **+** (Command-T) opens a folder in a new tab, and an empty folder becomes a new project. The button beside it (Shift-Command-D) duplicates the project into a new tab.
+- The row at the top has a tab for each project. A yellow note says how many of its assets are loading or how many background tasks are at work, another how many questions they have, a green one that they're ready or done since somebody last looked, and a red one that some failed. Click a tab to go there and its × to close it. **+** (Command-T) opens a folder in a new tab, and an empty folder becomes a new project. The button beside it (Shift-Command-D) duplicates the project into a new tab.
 - Command-W closes the tab, Control-Tab and Shift-Command-] go to the next one, Shift-Command-[ to the one before, and Command-1 to 9 to the one with that number (9 is the last). These work from the terminal too. An exporting tab can't be closed. The tabs come back when the window is opened again.
 - Drag the speaker slider beside the clock to change playback volume from silent at the left to 100% at the right. It starts at 100% each session and applies to all tabs and Library previews. It leaves the project mix, `levels`, undo and exported audio unchanged.
 - The timeline is below the picture, and every block has its name on it. Drag the middle of a block to move it, and its last few pixels at either end to trim it. It snaps to other blocks and to the playhead, and N turns that off and on.
+- **Tasks** (Command-K) has the [background tasks](#background-tasks) of the project in front. Its button always says how they are.
 - Command and L opens Library. **New asset** opens a form there: write what it should be, choose Picture, Video, Sound or Script, and press Return or **Create asset**. That starts the same background task as `task start` and closes the form. Escape or Cancel closes it too and keeps the words. The file is a png, mp4, mp3 or blood, with a name made from the request. Nothing goes on the timeline unless somebody presses **Only in the library for now**. It then says **Place it at the playhead**, and a placeholder of four seconds stands there while the asset is made. **Change model** lists the models to choose from for all new assets. If you can run commands, use `task start`, which can also place it and takes a model and a filename.
-- For sharing in the editor, open **Library → This project** and choose **Make global** on a loose file or any version of a task, including a running one. This shares all versions, companion files and future versions of that task across this Mac's tabs. The originating project keeps its folders, task, thread and editable source. Retry or revise there. Keep that folder in place. The command-line library listing remains project-specific.
+- For sharing in the editor, open **Library → This project** and choose **Make global** on a loose file or any version of a task, including a running one. This shares all versions, companion files and future versions of that task across this Mac's tabs. The originating project keeps its folders, task, thread and editable source. Retry or revise there. Keep that folder in place. From the terminal it's `bloodline library global <src>`. `library --json` still lists only this project, and `library global --json` what others share.
 - In the destination tab, choose **Library → Global**, match the originating project and version, set the playhead and choose **Add at playhead**. Previewing a ready global row caches its file in the receiving project without placing a block. An unfinished version gets a placeholder immediately. Cross-project placements pin local copies as files become available. They do not follow edits to the original. A script that depends on other project files may need those files separately.
 - To change one shot, select its timeline block, even if its source is outside Library. In Library click **Replace** beside a video or picture for a visual block, or a sound for a sound block. Ready media switches immediately. [Loading local assets reserve the block](#replace-an-existing-shot-while-its-asset-loads). This keeps the block ID, start, length, track, speed, framing, effects and audio settings. Embedded audio comes from the new file. Other blocks stay untouched. Switching sources clears any pending swap on this block. Command-Z restores it all.
 - **Replace** keeps the old in-point if it fits, otherwise starts at zero. Pictures start at zero. For a specific start, play the candidate, pause with Space and scrub or step with the arrows. Above the rows choose **Replace at …s**, or **Set in at …s** for the current file. Leave at least the block length times its speed after that point. If there is too little media, the edit is refused. Choose an earlier point or a longer file. Success closes preview and shows the start of the cut. Use **Scale −/+** in Library and drag in the picture to reframe, then play through both cuts.
 - To transfer edited timeline media, select each ready video, picture or audio block in the order wanted and click **Queue shot** in Library each time. In the receiving tab set the playhead, open Library and click **Paste N in a row**. This adds one front track with gapless cuts in queue order. Clip source offsets, duration, speed, transforms, effects and clip audio settings travel with them. Track and master settings stay with their projects. Only the current cut transfers, excluding pending replacements. **Clear** discards the queue. Successful paste clears it too. Undo and redo act on the whole row. The queue lasts for this window session.
-- In Library, choose **New folder**, type a name and press Return. Click a folder to enter it, **Up** for its parent or the path for the library root. To organize an asset, choose **Move**, open or create the destination and choose **Move here**. All versions and companion files travel together. **Remove empty folder** appears inside an empty folder. **New asset** uses the open folder. Imports and command-line starts appear at the root.
+- In Library, choose **New folder**, type a name and press Return. Click a folder to enter it, **Up** for its parent or the path for the library root. To organize an asset, choose **Move**, open or create the destination and choose **Move here**. All versions and companion files travel together. **Remove empty folder** appears inside an empty folder. **New asset** uses the open folder. What's imported or started from the command line appears at the root, or in its `--folder`.
 - Folders leave every source path and timeline placement intact. `library --json` lists the whole project and includes `folder` for filed assets, e.g. `Audio/Bells`. Keep using the returned `src` as-is.
 - **Import** (the arrow into a tray) brings files into the open folder. **Details** on a row opens that asset in Library, and **‹ Library** goes back. It has the request, the agent's reply and the text of a written answer. A question has a field and **Send answer**. A failed one has its whole error, **Change model** and **Try again**, and a running one **Stop this task**. **What should be different?** makes another version, and blocks that show the asset change over to it unless **Blocks keep the version they have** is chosen. The version buttons open earlier ones, which can be played and placed.
 - Details of a global asset from another project only show how it's doing. **Open it in …** goes to that project, where it can be answered, tried again or changed.

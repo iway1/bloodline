@@ -62,6 +62,25 @@ The meter decodes audio without opening video frames or generating timeline thum
 
 The server passes the pinned folder to the editor on every call. `timeline` combines the open editor's `task-state` snapshot with a Library listing. `apply` expands groups of clip IDs into one `task-apply` socket request. Neither command falls back to a closed project. In the editor loop, `app/quick.blood` checks the revision and a fingerprint of the snapshot, rejects active drags, and stages changes on a copy. Media replacements share the Library validator. Numeric and mute edits use Edit.set. A single Edit.commit publishes the checked project, flashes touched clips and preserves undo. An invalid batch leaves history alone.
 
+## Background tasks
+
+A larger job, such as finding clips and filing them, needs an agent that stays with it to the end, and nobody who asks it every minute how it's doing. In the window that's a **task**. In the code and as a command it's a `job`, because `task` was already one asset. It's not the library's: a job has no file that would be missing or arrive, no version that a block could show, and it's nothing to place. So its record lies in `.jobs/<id>/.task.json`, and only the reports beside it, as `vN/report.md`. `app/jobs.blood` has the command and the panel.
+
+Under that it is the same machine. A record with `job` goes through the same `reserve`, `launch`, `refresh`, lock and local receipt as an asset (`app/native/library.m`), so a start is as quick, a thread is bound to its folder on this Mac, and a cut-off launch is noticed. What differs:
+
+- **It edits by commands.** The message (`orders`) gives the agent the paths of this build's `bloodline`, the skill and the project, and nothing else to write to. The commands reach an open project through its socket and are steps of undo, like everybody's. An MCP server would have been a second way to do each of them, and New Task's is made for one batch of edits by a small model.
+- **Its thread has several runs in one round.** T3 begins a new run when something is finished that the agent waited for in the background. So a job goes on with whichever run is the latest, except for those in `past`, which were over before the last message. Without that a report from before would count as the answer to it.
+- **A failure has to be said.** There's no missing file, so the agent ends with `BLOODLINE FAILED:`. A question is `BLOODLINE QUESTION:`, as with assets.
+- **Stop means stop.** The agent of an asset may go on, because its folder is forgotten. The agent of a job could go on changing the video. So `stop` sends T3's `thread.stop` over the same connection as `thread.settle`, which also ends the run's background work and delegated tasks. If T3 doesn't confirm it, the error says so. A retry goes on in the same thread, because it knows what it did.
+
+The window's snapshot of the library has the jobs too, the latest 60. `hear_jobs` compares it with the one before and says what became of one. The bar and the tab count those that ended until somebody has had the panel open. `tasks-seen` in the caches remembers that. A copy of a project leaves `.jobs` behind, since those agents work on the original.
+
+### Several at once
+
+An agent that works in the background can't know what somebody does meanwhile, so the timeline has a `token`: a hash of the project as it would be written. It's the same in the open editor and in the file. Any edit with `--if` is refused if that's no longer the timeline. `do` runs several commands on the project and commits once, or puts everything back, so somebody who undoes an agent's work presses Command-Z once. A command from outside never changes what's selected in the window, except `select`. Otherwise somebody's next Backspace could hit a block that an agent just added.
+
+An open project does one command after the other. A closed one is read, changed and written by each command's own process, so `bl_hold` lets the second one wait. The library's folders are one file that everybody rewrites, and have a lock of their own (`gate`).
+
 ## Library and background tasks
 
 The library is the project's `library/` folder. Files at its top level appear automatically. Import copies to a hidden file and renames it exclusively, so simultaneous imports with the same name get separate files. An agent task has its own UUID folder with a `.task.json` record. Its ID is also the asset ID. Each version records its prompt, run, status, reply and final source path. The controller and thread ID belong to the whole history. Copies carry the files and history. A local receipt in Application Support binds the thread to the original project path, so opening a project from someone else cannot poll or resume one of this Mac's threads.
@@ -74,7 +93,7 @@ For ready media, Library sends the selected block ID, candidate path and optiona
 
 One project commit changes only the source and offset and clears obsolete source bindings and pending updates. Undo restores them. The editor returns to the start of the cut for review. Library scale buttons and dragging in the picture are separate undoable edits.
 
-The Library panel groups assets in nested folders. Each tab remembers its current path. New folder creates a child there. Move lets you browse to a destination and confirm with Move here. Only empty folders can be removed. A task started with New asset inherits the open folder.
+The Library panel groups assets in nested folders. Each tab remembers its current path. New folder creates a child there. Move lets you browse to a destination and confirm with Move here. Only empty folders can be removed. A task started with New asset inherits the open folder. `library folder`, `move` and `remove-folder` do the same for agents, and `--folder` makes a path that isn't there yet.
 
 The editor saves folder paths and membership atomically in `library/.folders.plist`, outside timeline undo. The key is a loose filename or a task UUID, so existing and future versions and companion files stay together. Labels never become filesystem paths. An absent index puts everything at the root. Catalog snapshots include empty folders and each filed row's `folder`. Listing from the command line still returns all versions across folders. Moving an asset leaves sources, pins, overrides and timeline references alone.
 
@@ -126,7 +145,7 @@ The library sits beside the picture. Command-L toggles it. **New asset** opens a
 
 `app/panel.blood` shows one asset in place of the list. `detail` in `library.m` reads its record about twice a second and never asks T3 Code. Retry, stop and another version only reserve something, so they run in the window's process. An answer, the list of models, an import and measuring the loudness can take seconds. Those are **errands**: this program once more, with a command, as job 6 of the tab, one after the other. If one fails, the words that somebody typed stay in the field.
 
-`stop` marks the version as failed and forgets its thread, because the T3 CLI can't interrupt one. The next try gets a new thread and its own inbox (`tries` in the version), so an agent that goes on can't publish into it.
+`stop` marks the version as failed and forgets its thread. The next try gets a new thread and its own inbox (`tries` in the version), so an agent that goes on can't publish into it.
 
 A global asset of another project is read from its owner. Its record, thread and inbox are over there, so the panel offers none of that here. It opens the owner's tab at the same asset instead.
 

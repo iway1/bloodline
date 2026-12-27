@@ -38,15 +38,16 @@ priv const FOR_AGENTS: str = r##"# A Bloodline video
 This folder is a video. `project.json` is its timeline, `clips/` has the blocks that are Blood scripts, and `media/` the footage and sound.
 
 - Edit a script in `clips/` and save it. An open editor shows the new version at once.
+- Do a tweak of a few seconds yourself. Anything longer goes to a background task: `bloodline job start "what to do" --project <folder>`. Its agent can use every command here, on the open video too. Then stop: don't wait, look or switch tabs. **Tasks** in the editor has its progress, its questions and its report. If you are the agent of such a task, do the work yourself, with one `task start` for each clip.
 - For simple bulk edits to the front tab, `bloodline new-task "edits" --json` starts a dedicated Haiku 5.5 T3 thread. Keep that video open. See the Bloodline skill for supported changes.
-- `bloodline library --json` lists this video's assets. `bloodline task start "instructions" --output name.mp4 --label Reaction --at 3 --length 2.5` starts a T3 task and puts its placeholder on the timeline at once. Go on editing around it, and don't wait. `task wait <id>` says when it's done and how long the file is. `task iterate <id> "changes" --swap` makes another version for the same blocks. If a task asks something, `task answer <id> "answer"` answers it. If no model is chosen, `task model` shows and sets one. For a background task, use the asset tools and output folder in the task message. Task starts and revisions read ~/.bloodline/AGENTS.md and library/AGENTS.md.
+- `bloodline library --json` lists this video's assets. `bloodline task start "instructions" --output name.mp4 --label Reaction --at 3 --length 2.5` starts a T3 task and puts its placeholder on the timeline at once. Go on editing around it, and don't wait. `task wait <id>` says when it's done and how long the file is. `task iterate <id> "changes" --swap` makes another version for the same blocks. If a task asks something, `task answer <id> "answer"` answers it. If no model is chosen, `task model` shows and sets one. If you make an asset for such a task, use the asset tools and output folder in its message. Task starts and revisions read ~/.bloodline/AGENTS.md and library/AGENTS.md.
 - For a library script, `bloodline library source <src>` gives the shared file. `add <src>` pins it and `add <src> --live` follows edits. To edit only one block run `bloodline override <clip>` and edit the returned file.
 - Change the timeline with the `bloodline` command, for example `bloodline move title --at 3`, and the size of the video with `bloodline set video width=1080 height=1920`. Never open or edit `project.json` directly. `bloodline state --json` shows what's in it.
 - The Bloodline skill has the commands, and its `scripts.md` says what a script can draw with. Read that before you write one: Blood is new, so don't guess. Only if you don't have the skill, use `bloodline help` and `bloodline help script`.
 - After every change to a script run `bloodline check`. It says what's wrong, and where.
 - One window holds several videos, each in a tab. `bloodline open <folder> --background` adds one without taking the person's tab away, `bloodline tabs` lists them, and `bloodline create <folder> --from <project>` starts a video as a copy of another. Commands work on tabs behind others too.
 - Look at what you made: `bloodline still look.png --at 2.5` writes a frame that you can open.
-- Somebody may be watching and editing in the open editor. Run `bloodline state` before you move things, and don't undo what isn't yours.
+- Somebody may be watching and editing in the open editor. Run `bloodline state --json` before you move things and give its `token` to the edit as `--if`, so that it's refused if somebody changed the timeline since. `bloodline do "edit" "edit"` makes one step of several. Don't undo what isn't yours.
 "##
 
 /// Was this double-clicked, and not typed?
@@ -96,6 +97,34 @@ priv fn check_snapshot(home: Home) -> (bool, str) needs { std.sys.Fs, std.sys.Cl
     let again = Mac.send(home.door, "task-state", mut buf)
     if again != n || buf[0] != '0' || (std.text.from_utf8_slice(buf[1..again.to_u64()]) ?? "") != text { fail oops("The timeline changed or closed during verification. Check again.") }
     u.mistakes(true)
+}
+
+/// `copy a b --to <project>`: the cuts as they are now, one after the other on a new track over there. Their files go along.
+priv fn copy_to(home: Home, w: Words, here: str) -> (bool, str) needs { std.sys.Fs, std.sys.Clock, std.sys.Env, std.sys.Stdio, std.sys.Process, Mac, ui.WindowHost, ui.MacUnsafeHost, bloodshot.Host } fails { Oops, bloodshot.Error } {
+    let there = find_project(w.option("to"), here)?
+    if there == home.dir { fail oops("That's the project they're in. Leave out --to.") }
+    if w.named.contains("track") { fail oops("With --to they always get a new track.") }
+    if w.named.contains("if") { fail oops("--if is about this project, and --to changes another one.") }
+    if w.all.len() < 2 { fail oops("Which clips? bloodline copy <clip>... --to <project>") }
+    let buf = Vec.filled<u8>(1000000, 0u8)
+    let n = Mac.send(home.door, "task-state", mut buf)
+    let said = (std.text.from_utf8_slice(buf[1..std.num.max<i64>(n, 1i64).to_u64()]) ?? "").clone()
+    if n > 0i64 && buf[0] != '0' { fail oops(said) }
+    let p = if n > 1i64 { (std.json.decode<CheckSnapshot>(said) catch { _ => fail oops("The timeline can't be read. Try again.") }).project } else { load(home, std.sys.Clock.now())?.e.p.clone() }
+    let cuts: Vec<Clip> = []
+    for i in 1..w.all.len() {
+        let .Some(k) = p.clip(w.all[i]) else { fail oops("There's no clip called ${w.all[i]} in ${home.name}.") }
+        let c = p.clips[k].clone()
+        if kind_of(c.src) is .Film { fail oops("${c.id} is a 3D film. Copy its script into the other project instead.") }
+        if Mac.stamp("${home.dir}/${c.src}") == 0i64 { fail oops("${c.id} has no file yet. Wait for its task first.") }
+        c.src = "${home.dir}/${c.src}"
+        cuts.push(move c)
+    }
+    let whole = std.json.encode<Vec<Clip>>(cuts)
+    if whole.len() > 60000 { fail oops("That's too much at once. Copy fewer clips at a time.") }
+    let args: Vec<str> = ["--project", there, "paste-cuts", whole]
+    if w.option("at").len() > 0 { args.push("--at"); args.push(w.option("at")) }
+    run(args, here)?
 }
 
 /// Does a command, with the open editor if there is one.
@@ -203,8 +232,11 @@ priv fn run(args: [str], here: str) -> (bool, str) needs { std.sys.Fs, std.sys.C
         let put: Vec<str> = ["--project", home.dir.clone()]
         if w.at(1) == "start" {
             for x in ["add", t.src.clone()] { put.push(x.clone()) }
-            for name in ["at", "length", "track", "id"] { if w.named.contains(name) { put.push("--$name"); put.push(w.option(name)) } }
-        } else { for x in ["swap", t.task.clone(), t.src.clone()] { put.push(x.clone()) } }
+            for name in ["at", "length", "track", "id", "if"] { if w.named.contains(name) { put.push("--$name"); put.push(w.option(name)) } }
+        } else {
+            for x in ["swap", t.task.clone(), t.src.clone()] { put.push(x.clone()) }
+            if w.named.contains("if") { put.push("--if"); put.push(w.option("if")) }
+        }
         let said = try {
             let (good, answer) = run(put, here)?
             if !good { fail oops(answer) }
@@ -218,6 +250,8 @@ priv fn run(args: [str], here: str) -> (bool, str) needs { std.sys.Fs, std.sys.C
         let started = t.go(clip)?
         return (true, if t.json { started } else { "$started\n$said" })
     }
+    if verb == "job" { return (true, job_command(home.dir, home.root, w)?) }
+    if verb == "copy" && w.named.contains("to") { return copy_to(home, w, here)? }
     if verb == "task" || verb == "library" { return (true, catalog_command(home.dir, home.root, here, w)?) }
     if verb == "export" { return (true, export(home, w)?) }
     if verb == "levels" || verb == "task-levels" {
@@ -243,7 +277,8 @@ priv fn run(args: [str], here: str) -> (bool, str) needs { std.sys.Fs, std.sys.C
 
     if n == 0i64 && (verb == "check" || verb == "task-check") { fail oops("The editor did not answer the check. Try bloodline check --snapshot.") }
     if verb == "task-check" || verb == "task-state" || verb == "task-apply" { fail oops("Keep the project open for New Task.") }
-    // Nobody has it open.
+    // Nobody has it open. Several agents may still change it at the same moment.
+    if edits(verb) && Mac.hold(home.dir) != 1i32 { fail oops("Another command is just changing ${home.name}. Try again.") }
     let u = load(home, std.sys.Clock.now())?
     let w2 = words_of(sent)
     if verb == "check" || verb == "still" || verb == "state" {
@@ -260,7 +295,7 @@ priv fn run(args: [str], here: str) -> (bool, str) needs { std.sys.Fs, std.sys.C
         return u.mistakes(true)
     }
     for x in ["seek", "play", "pause", "select", "shot", "close", "undo", "redo"] { if verb == x { fail oops("${home.name} isn't open in the editor. Open it with: bloodline open ${home.dir}") } }
-    if verb == "set" && u.names_a_control(w2) {
+    if (verb == "set" || verb == "do") && u.names_a_control(w2) {
         // Only the script itself knows which controls it has.
         let d = Desk.open(home.dir, u.e.p, "${home.work}/side", "${home.work}/films", home.root, false)?
         defer d.close()

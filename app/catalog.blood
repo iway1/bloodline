@@ -91,9 +91,20 @@ priv struct Request {
     /// Reserve only. `release` starts it and `drop` takes it back.
     hold: bool = false
     json: bool = false
+    /// It's about a background task and not about an asset.
+    job: bool = false
+}
+@derive(std.Json)
+priv struct Filed { folder: str = "" }
+
+/// Makes a folder in the library, with those around it, unless they're there. It answers how the library writes it.
+priv fn library_folder(dir: str, path: str) -> str needs { Mac } fails { Oops } {
+    let said = ask_library(dir, Request { root: "", action: "folder", folder: path.clone(), json: true })?
+    let at = try { std.json.decode<Filed>(said)? } catch { _ => fail oops("The library's reply isn't right.") }
+    at.folder.clone()
 }
 
-priv const ONLY_START: [str; 7] = ["output", "label", "size", "at", "length", "track", "id"]
+priv const ONLY_START: [str; 8] = ["output", "label", "size", "at", "length", "track", "id", "folder"]
 
 pub fn catalog_command(dir: str, root: str, here: str, w: Words) -> str needs { Mac } fails { Oops } {
     if Mac.stamp("$dir/project.json") == 0i64 { fail oops("There's no project.json in $dir.") }
@@ -104,9 +115,34 @@ pub fn catalog_command(dir: str, root: str, here: str, w: Words) -> str needs { 
             let src = asset_file(dir, w.at(2), 0u32)?
             return if q.json { "{\"source\":${std.json.encode<str>(src)}}" } else { src }
         }
+        if w.named.contains("folder") && op != "import" { fail oops("Only library import and task start take --folder.") }
+        if op == "folder" && w.all.len() == 3 {
+            let at = library_folder(dir, w.at(2))?
+            if at.len() == 0 { fail oops("Give the folder a name, such as Clips or Clips/Reactions.") }
+            return if q.json { "{\"folder\":${std.json.encode<str>(at)}}" } else { "The library has the folder $at." }
+        }
+        if op == "move" && w.all.len() == 4 {
+            q.action = "file"
+            q.id = w.at(2)
+            q.folder = library_folder(dir, w.at(3))?
+            let said = ask_library(dir, Request { root: "", action: "file", id: q.id.clone(), folder: q.folder.clone(), json: true })?
+            return if q.json { said } else if q.folder.len() > 0 { "${w.at(2)} is in ${q.folder}, with all its versions." } else { "${w.at(2)} is in no folder any more." }
+        }
+        if op == "remove-folder" && w.all.len() == 3 {
+            let said = ask_library(dir, Request { root: "", action: "removeFolder", folder: w.at(2), json: true })?
+            return if q.json { said } else { "The folder ${w.at(2)} is gone." }
+        }
+        if op == "global" && w.all.len() == 3 {
+            global_asset(dir, "promote", w.at(2))?
+            return if q.json { "{\"src\":${std.json.encode<str>(w.at(2))}}" } else { "Every project can use ${w.at(2)} now. They list it with: bloodline library global" }
+        }
         if (op == "" || op == "list") && w.all.len() <= 2 { q.action = "assets" }
-        else if op == "import" && w.all.len() == 3 { q.id = if w.at(2).starts_with("/") { w.at(2) } else { "$here/${w.at(2)}" } }
-        else { fail oops("Use bloodline library [list], library import <file>, library source <src> or library check <src>.") }
+        else if op == "global" && w.all.len() == 2 { q.action = "globals" }
+        else if op == "import" && w.all.len() == 3 {
+            q.id = if w.at(2).starts_with("/") { w.at(2) } else { "$here/${w.at(2)}" }
+            if w.named.contains("folder") { q.folder = library_folder(dir, w.option("folder"))? }
+        }
+        else { fail oops("Use bloodline library [list], library import <file> [--folder Clips], library folder <name>, library move <src or task id> <folder>, library remove-folder <name>, library global [<src>], library source <src> or library check <src>.") }
     } else {
         if w.named.contains("swap") && op != "iterate" { fail oops("Only task iterate takes --swap.") }
         for key in ONLY_START {
@@ -114,6 +150,7 @@ pub fn catalog_command(dir: str, root: str, here: str, w: Words) -> str needs { 
             if op != "start" { fail oops("Only task start takes --$key.") }
             if w.option(key).trim().len() == 0 { fail oops("Give --$key a value.") }
         }
+        if w.named.contains("if") && !w.named.contains("at") && !w.named.contains("swap") { fail oops("--if goes with --at or --swap, which change the timeline.") }
         for key in ["provider", "model"] { if w.named.contains(key) && op != "start" && op != "iterate" && op != "retry" { fail oops("Only task start, iterate and retry take --$key.") } }
         q.provider = w.option("provider").trim().clone()
         q.model = w.option("model").trim().clone()
@@ -125,6 +162,7 @@ pub fn catalog_command(dir: str, root: str, here: str, w: Words) -> str needs { 
             q.output = w.option("output")
             q.title = if q.output.len() > 0 { "${file_name(dir)} · ${q.output}" } else { file_name(dir) }
             q.label = w.option("label")
+            if w.named.contains("folder") { q.folder = library_folder(dir, w.option("folder"))? }
             if w.named.contains("size") {
                 let two = w.option("size").split("x")
                 q.w = (if two.len() == 2 { std.num.parse_u64(two[0]) ?? 0 } else { 0 }).to_u32()
@@ -263,7 +301,7 @@ pub fn file_length(dir: str, src: str) -> f64 needs { Mac } {
 }
 
 @derive(std.Json)
-priv struct Shelf { assets: Vec<Asset>, folders: Vec<str> }
+priv struct Shelf { assets: Vec<Asset>, folders: Vec<str>, jobs: Vec<Job> = [] }
 
 pub fn enclosing(path: str) -> str {
     let n = path.len() - file_name(path).len()
@@ -284,7 +322,10 @@ pub fn Ui.refresh_assets(mut u: Ui, mut buf: [u8]) -> bool needs { Mac } {
     let n = Mac.catalog_poll(u.dir, mut buf)
     if n <= 0i64 { return false }
     let next = std.json.decode<Shelf>(std.text.from_utf8_slice(buf[0..n.to_u64()]) ?? "") catch { _ => return false }
-    if next.assets == u.assets && next.folders == u.folders { return false }
+    let first = !u.tasks.known
+    if next.assets == u.assets && next.folders == u.folders && next.jobs == u.jobs && !first { return false }
+    u.hear_jobs(next.jobs)
+    u.jobs = move next.jobs
     u.assets = move next.assets
     u.folders = move next.folders
     true

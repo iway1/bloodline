@@ -25,6 +25,7 @@ A video editor for the Mac, in [Blood](https://blood-lang.org) 0.0.23, on top of
 | `app/cli.blood` | commands and help |
 | `app/state.blood`, `window.blood` | what the window knows, and what it looks like |
 | `app/panel.blood` | one asset in the library: its question, model, retry, stop and changes |
+| `app/jobs.blood` | background tasks of the whole video: `bloodline job`, their panel, and what the bar says |
 | `app/inspector.blood` | the values, controls and effects of a block, a track or the video |
 | `app/preview.blood` | watching an asset of the library in place of the video |
 | `app/project.blood`, `edit.blood` | `project.json`, and every change to it, with undo |
