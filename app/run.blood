@@ -423,6 +423,42 @@ priv fn Ui.paste_shots(mut u: Ui, shots: [Clip]) needs { Mac, std.sys.Fs } fails
     u.tell("Pasted ${shots.len()} on a new track.", false)
 }
 
+pub fn compatible(old: str, src: str) -> bool {
+    if kind_of(old) is .Sound { return kind_of(src) is .Sound }
+    (kind_of(old) is .Video | .Picture) && (kind_of(src) is .Video | .Picture)
+}
+
+/// Validate before committing. In particular a rejected preview point must leave undo alone.
+priv fn Ui.swap_media(mut u: Ui, id: str, src: str, from: Option<f64>) needs { Mac } fails { Oops } {
+    let .Some(i) = u.e.p.clip(id) else { fail oops("Select a media block.") }
+    let c = u.e.p.clips[i].clone()
+    if !compatible(c.src, src) { fail oops("Choose a matching media type.") }
+    if src.starts_with("library/.global/") { global_asset(u.dir, "take", src)? }
+    let path = "${u.dir}/$src"
+    let begin = from ?? c.from
+    if kind_of(src) is .Picture {
+        if Mac.size(path) == 0i64 { fail oops("Can't read $src.") }
+        begin = 0.0
+    } else {
+        let long = Mac.source_end(path, if kind_of(src) is .Sound { 1i32 } else { 0i32 })
+        let need = c.length * c.speed
+        if long <= 0.0 { fail oops("Can't read $src.") }
+        if long + 0.000001 < need { fail oops("Need ${short(need)}s at this speed. Source has ${short(long)}s.") }
+        if begin + need > long + 0.000001 {
+            if from.is_some() { fail oops("Choose an in-point at or before ${short(long - need)}s.") }
+            begin = 0.0
+        }
+    }
+    let p = u.e.p.clone()
+    if c.src != src { p.clips[i].src = src.clone(); p.clips[i].asset = ""; p.clips[i].next = "" }
+    p.clips[i].from = begin
+    u.e.commit(move p, "", u.now)?
+    u.preview = .None
+    u.playing = false
+    u.at = c.start
+    u.tell("$id · $src from ${short(begin)}s", false)
+}
+
 /// What a press asks for that needs files or other programs.
 priv fn Tab.grant(mut t: Tab, move x: Wish, hidden: bool) needs { std.sys.Fs, std.sys.Clock, std.sys.Env, Mac } {
     Mac.seat(t.seat)
@@ -472,6 +508,9 @@ priv fn Tab.grant(mut t: Tab, move x: Wish, hidden: bool) needs { std.sys.Fs, st
         .Promote { src } => {
             try { global_asset(t.u.dir, "promote", src)?; t.u.tell("Available in Global in every project.", false) }
             catch { Oops { said } => t.u.tell(said, true) }
+        }
+        .SwapMedia { id, src, from } => {
+            try { t.u.swap_media(id, src, from)? } catch { Oops { said } => t.u.tell(said, true) }
         }
         .UseAsset { src, replace } => {
             let cmd = if replace { Words { all: ["set", t.u.pick.clone(), "src=$src"] } } else { Words { all: ["add", src.clone()] } }

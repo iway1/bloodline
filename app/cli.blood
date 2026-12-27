@@ -558,6 +558,10 @@ These work with the editor open or closed. They find the project in this folder 
   try again, stop it, or ask for another version. Global assets of other projects lead to their project for that.
   Add at playhead places a version. Replace changes the selected block. The play button in a ready row (an eye for a picture) shows
   the asset in place of the video, with controls below it, and leaves the timeline alone. Space pauses it and Escape closes it.
+  Select a video or picture (even outside Library) and Replace with a ready video or picture. Sound replaces sound.
+  The cut and settings stay. Replace keeps a usable in-point or starts at zero. Pause preview and choose Replace at
+  the displayed time, or Set in for the current file. Too little media at this speed cancels the edit. Command-Z undoes it.
+  With preview closed, use Scale −/+ in Library and drag in the picture to reframe.
 
   new <name>                    write clips/<name>.blood and put it on the timeline. --from <clip> begins with that clip's code.
   new <name> --film             the same for 3D: films/<name>.blood, which renders in the background (bloodline help film)
