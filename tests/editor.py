@@ -1323,6 +1323,61 @@ def test_task_swap(e):
     e.open()
 
 
+def shade(i): return (i % 4 * 80, i // 4 % 4 * 80, i // 16 % 4 * 80)
+
+
+def footage(e, n, each=0.5, stacked=False):
+    """Puts `n` different videos on the timeline, one after the other, or all at once in a grid."""
+    os.makedirs(e.dir + "/media", exist_ok=True)
+    for i in range(n):
+        r, g, b = shade(i)
+        subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", f"color=0x{r:02x}{g:02x}{b:02x}:s=128x72:r=30:d={each}", "-pix_fmt", "yuv420p", f"{e.dir}/media/c{i}.mp4"], check=True)
+    e.do("remove", "title")
+    for i in range(n):
+        if not stacked: e.do("add", f"media/c{i}.mp4", "--at", i * each, "--id", f"c{i}", *(["--track", "T1"] if i else [])); continue
+        e.do("add", f"media/c{i}.mp4", "--at", 0, "--track", "front", "--id", f"c{i}")
+        e.do("set", f"c{i}", "scale=0.1", f"x={(i % 8 - 3.5) * 70}", f"y={(i // 8 - 2) * 45}")
+
+
+def test_many_videos(e):
+    """Any number of videos fits on a timeline. Only what's in the picture has to be open."""
+    n = 40; footage(e, n)
+    assert "All is well" in e.do("check")
+    for i in (0, n - 1, 20, 1, 33, 0): assert alike(pixel(e.still(i * 0.5 + 0.2), 300, 180), shade(i)), i
+    # Many moments in one picture, and an asset in place of the video.
+    e.do("still", e.dir + "/sheet.png", "--at", ",".join(str(i * 0.5 + 0.2) for i in range(n)))
+    os.makedirs(e.dir + "/library", exist_ok=True); shutil.copy(e.dir + "/media/c5.mp4", e.dir + "/library/other.mp4")
+    e.poke("key", "l", "cmd"); wait_for(lambda: shows(e, "Play library/other.mp4")); click_button(e, "Play library/other.mp4")
+    wait_for(lambda: (e.state()["preview"] or {}).get("ready")); assert not e.state()["preview"]["error"]; e.poke("key", "escape")
+    # It plays through all of them.
+    e.do("seek", 0); e.do("play"); wait_for(lambda: e.state()["playhead"] > 8, 20); e.do("pause")
+    assert e.state()["frames"]["shown"] > 60, e.state()["frames"]
+    # A video that changes while it's closed shows its new picture.
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "color=white:s=128x72:r=30:d=0.5", "-pix_fmt", "yuv420p", e.dir + "/media/c2.mp4"], check=True)
+    wait_for(lambda: alike(pixel(e.still(1.2), 300, 180), (255, 255, 255)))
+    e.do("undo"); e.do("redo"); assert "All is well" in e.do("check")
+    e.do("export", "all.mp4")
+    is_near("the movie", float(probe(e.dir + "/all.mp4")["format"]["duration"]), n * 0.5, 0.1)
+    for i in (0, 7, 31, 32, 33, n - 1):
+        subprocess.run(["ffmpeg", "-v", "error", "-y", "-ss", str(i * 0.5 + 0.2), "-i", e.dir + "/all.mp4", "-frames:v", "1", e.dir + "/f.png"], check=True)
+        assert alike(pixel(e.dir + "/f.png", 300, 180), shade(i)), i
+    # The same with the editor closed.
+    e.do("close"); e.window.wait(10); e.window.stdout.close()
+    assert "All is well" in e.do("check") and alike(pixel(e.still(16.7), 300, 180), shade(33)); e.open()
+
+
+def test_videos_at_once(e):
+    """32 different videos can be in one picture. With one more, check says when that is, and an export doesn't begin."""
+    footage(e, 32, stacked=True); assert "All is well" in e.do("check")
+    path = e.still(0.2)
+    for i in (1, 17, 31): assert alike(pixel(path, int(320 + (i % 8 - 3.5) * 70), int(180 + (i // 8 - 2) * 45)), shade(i)), i
+    shutil.copy(e.dir + "/media/c1.mp4", e.dir + "/media/more.mp4"); e.do("add", "media/more.mp4", "--at", 0.1, "--track", "front", "--id", "more", "--length", 0.2)
+    assert "At 0.1 there are 33 videos" in e.refuse("check") and "33 videos" in e.refuse("export", "no.mp4")
+    e.refuse("still", "--at", 0.2)
+    # The rest of the video still works, and so does everything after that's mended.
+    e.do("still", e.dir + "/still.png", "--at", 0.4); e.do("set", e.clip("more")["track"], "hidden=true"); assert "All is well" in e.do("check"); e.do("still", "--at", 0.2)
+
+
 def tasks(e): return json.loads(e.do("task", "list", "--json"))
 def shows(e, label): return e.ask("where", label)[0] == 0
 
@@ -2016,6 +2071,23 @@ def test_tabs_duplicate(w):
         a.do("task", "iterate", done["id"], "Three cats", "--project", c)
         a.refuse("create", c, "--from", a.dir); a.refuse("create", a.dir + "/inside", "--from", a.dir); a.refuse("create", c + "x", "--from", "/tmp")
     finally: shutil.rmtree(c, ignore_errors=True)
+
+def test_tabs_many_videos(w):
+    """Tabs share the room for open videos. Each has 19 of its own, and all of them can be checked, seen, played and exported."""
+    all = [w.project(name) for name in ("one", "two", "three")]
+    for e in all: w.open(e); footage(e, 19)
+    for e in all: assert "All is well" in e.do("check")
+    a, b, c = all
+    # From behind, while the one in front plays.
+    c.do("seek", 0); c.do("play")
+    for i in (0, 18, 9): assert alike(pixel(a.still(i * 0.5 + 0.2), 300, 180), shade(i)) and alike(pixel(b.still(i * 0.5 + 0.2), 300, 180), shade(i)), i
+    c.do("pause"); a.do("export", "a.mp4"); is_near("the movie", float(probe(a.dir + "/a.mp4")["format"]["duration"]), 9.5, 0.1)
+    for e in all * 2: w.open(e); w.shows(e); e.do("seek", 8.7); assert alike(pixel(e.still(8.7), 300, 180), shade(17)); assert "All is well" in e.do("check")
+    # One picture that needs all the room there is, while others have some of it.
+    d = w.project("four"); w.open(d); footage(d, 32, stacked=True); w.open(a); a.do("seek", 1); assert "All is well" in d.do("check")
+    path = d.still(0.2); assert alike(pixel(path, int(320 + 3.5 * 70), int(180 + 45)), shade(31)); a.do("seek", 4.2)
+    assert alike(pixel(a.still(4.2), 300, 180), shade(8)) and "All is well" in a.do("check")
+
 
 def test_tabs_rest(w):
     """Many tabs don't need many compilers. One that rested is there again at once."""

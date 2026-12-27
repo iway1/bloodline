@@ -18,6 +18,7 @@ This skill and [scripts.md](scripts.md) are kept up to date with Bloodline. Work
 1. `bloodline state` shows tracks, clips, times and mistakes. Do this first, and again before you move things, because somebody may be editing too. `--json` gives the same for programs.
 2. Change something: a script, or the timeline with a command.
 3. `bloodline check` waits until every script is compiled, runs a few moments of each and says what's wrong and where. It ends with 1 if anything is. A script usually takes 0.2 seconds.
+   A timeline can have any number of videos. Only at one and the same moment there can be at most 32 different ones, and `check` says when there are more.
 4. **Look at it.** `bloodline still look.png --at 2.5` waits for your last save and writes that frame. `--at 0.2,1.5,2.9` puts several frames into one picture, which shows how something moves: take a clip's beginning, its middle, and just before it ends. Open the picture. A script that compiles can still look wrong. If the answer says MISTAKE, the picture shows the version before yours.
 
 Times are seconds on the timeline, or `0:02.15` for minutes, seconds and frames. `+0.5` and `-0.5` are relative.

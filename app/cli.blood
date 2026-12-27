@@ -462,6 +462,8 @@ pub fn Ui.mistakes(u: Ui) -> (bool, str) {
     }
     for s in u.scripts { if u.ghost(s.src).is_some() { continue }; if s.state is .Wrong { o.push("${s.src}\n${s.full}\n\n") } else if kind_of(s.src) is .Film { if s.note.len() > 0 { still.push("\n${s.src} goes on rendering: ${s.note}.") } } else { n += 1; if s.took_ms > slow { slow = s.took_ms } } }
     for f in u.files { if !u.ghost(f.src).is_some() && f.bad.len() > 0 { o.push("${f.bad}\n\n") } }
+    let (most, at) = u.e.p.crowd()
+    if most > MOST_OPEN { o.push("At ${short(at)} there are $most videos in the picture at the same moment. $MOST_OPEN is the most. Move some, or hide a track.\n") }
     if o.len() > 0 { return (false, o.trim().clone()) }
     let well: str = if n == 0 { "All is well." } else { if n == 1 { "All is well: 1 script compiled in $slow ms." } else { "All is well: $n scripts compiled, the slowest in $slow ms." } }
     (true, "$well$still")
@@ -509,6 +511,7 @@ These work with the editor open or closed. They find the project in this folder 
 
   state [--json]                tracks, clips, playhead, mistakes
   check                         wait until every script is compiled, then say what's wrong. Ends with 1 if anything is.
+                                A timeline can have any number of videos, but at most 32 different ones at the same moment.
   still [file.png] [--at 2.5]   a picture of the video at that time. --at 0.5,2,3.5 puts several into one, and --width 960 makes it smaller.
   levels                        how loud each track and the whole video are, for whoever can't hear them
   export [file.mp4]             the finished movie, with sound. It refuses if anything is wrong.
