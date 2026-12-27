@@ -227,6 +227,7 @@ bloodline undo
 - The first track is in front. Clips on one track can't overlap: put something on top with `--track front`, or on another track.
 - A refusal says why and what would work. Nothing was changed then.
 - Change several values of one block, track or video with one `set`. If one of them is wrong, none is changed. For several blocks, run one command after the other.
+- To lower game sound, find the clip ID with `bloodline state`, then use `bloodline set game volume=-6` if its ID is `game`. This sets an absolute level in dB from -60 to 24. Use `bloodline set game volume=3` to boost it or `bloodline set game volume=0` to restore the original level. This works for sound files and audio embedded in footage. Other clips stay as they were. Mute is separate (`bloodline set game muted=false` to unmute). Check the mix with `bloodline levels`.
 - A block has the values `start`, `length`, `from` (where in the file it begins), `speed`, `x`, `y`, `scale`, `turn`, `opacity`, `fade_in`, `fade_out`, `volume` (dB), `muted`, `id`, `src`, `track` and `next`. At `scale=1` footage is as large as it fits into the video. A track has `volume`, `muted`, `hidden` and `id`: `bloodline set T1 volume=-6`.
 - `bloodline copy walk --at 6` makes a second one. `bloodline track add front --id titles`, `track move T2 1` (1 is in front) and `track remove T2` change the tracks.
 - With the project open, `bloodline seek 2.5`, `play`, `pause`, `select walk`, `undo 2` and `redo` work as in the window.
@@ -268,6 +269,7 @@ For agents who see the screen and use the mouse. Files and commands are faster a
 - Up recalls a command, Command-V pastes, and Control-C interrupts. Scroll to read earlier output. Drag the zsh bar to resize. Command-J hides the pane and leaves the shell running. After `exit`, press Return for a fresh shell.
 - Click the timeline before using editing keys. While the terminal has focus, keys go to the shell.
 - A press on a block chooses it. The keys below work on the chosen one.
+- Click a sound or video block, then use **Clip volume** above the timeline. Press Space to listen and click **−** or **+** for 1 dB per click. **Reset** returns to 0 dB. Click the speaker to mute or unmute without losing the level. Command-Z undoes one click.
 - Space plays. Left and Right go one frame, with Shift ten. S splits at the playhead. Backspace deletes, and Shift with it closes the gap too. Command and Z undoes. Command and D makes a second one, Command and N a new script, and Command and E exports.
 - A green flash means that a script reloaded, and a blue one that a clip was changed from outside. A red block has a mistake, which is written on it.
 

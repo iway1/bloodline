@@ -287,6 +287,37 @@ def test_many_shapes(e):
 
 # ── Hands ────────────────────────────────────────────────────────────────────────────────────
 
+def test_clip_volume(e):
+    """Click the game footage and adjust its embedded sound independently of a separate audio block."""
+    def click(label):
+        x, y, w, h = e.where(label)
+        e.poke("down", x + w / 2, y + h / 2); e.poke("up", x + w / 2, y + h / 2)
+    def pick(id):
+        x, _, y = e.place(id)
+        e.poke("down", x + 40, y); e.poke("up", x + 40, y)
+    def peak():
+        line = next(l for l in e.do("levels").splitlines() if l.startswith(track + ":"))
+        return float(line.split("loudest moment ")[1].split(" dB")[0])
+    os.makedirs(e.dir + "/media", exist_ok=True)
+    subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "color=blue:s=160x90:d=3",
+                    "-f", "lavfi", "-i", "sine=frequency=440:duration=3", e.dir + "/media/game.mp4"], check=True)
+    e.do("add", "media/game.mp4", "--id", "game", "--at", 0)
+    track = e.clip("game")["track"]
+    pick("game"); before = peak()
+    click("Lower clip volume"); is_near("game sound", peak(), before - 1, 0.2)
+    e.poke("key", "z", "cmd"); is_near("undo", peak(), before, 0.2)
+    click("Play"); click("Raise clip volume"); click("Pause")
+    is_near("boost", peak(), before + 1, 0.2)
+    click("Mute clip"); assert e.clip("game")["muted"]
+    click("Unmute clip"); click("Reset clip volume"); is_near("reset", peak(), before, 0.2)
+    e.do("set", "game", "volume=-6"); is_near("CLI", peak(), before - 6, 0.2)
+    e.sound("media/voice.wav", 3); e.do("add", "media/voice.wav", "--at", 0)
+    pick("voice"); click("Raise clip volume")
+    assert e.clip("voice")["volume"] == 1 and e.clip("game")["volume"] == -6
+    for value, button in ((24, "Raise"), (-60, "Lower")):
+        e.do("set", "voice", f"volume={value}"); click(button + " clip volume")
+        assert e.clip("voice")["volume"] == value
+
 def test_drag_moves(e):
     x0, x1, y = e.place("title"); s = e.state()["zoom"]
     e.drag(x0 + 60, y, 1.5 * s, 0)

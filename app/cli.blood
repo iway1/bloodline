@@ -553,6 +553,9 @@ These work with the editor open or closed. They find the project in this folder 
   split <clip> --at 2.5
   copy <clip> [--at 6]
   remove <clip>... [--close]    --close moves up what comes after it
+  set game volume=-6           set the clip named game to -6 dB. Range -60 to 24, original level 0.
+                                Select a sound or video block and use Clip volume above the timeline.
+                                Minus and plus change 1 dB per click. Reset restores 0 dB. Click the speaker to mute or unmute.
   set <clip> opacity=0.5 x=200 "Title=Hello"     values and script controls; also set T1 volume=-6, set video fps=60
   set video width=1080 height=1920     the size of the video, here portrait. Even numbers from 16 to 7680. Blocks keep their values.
   fx <clip|track|video> add compressor threshold=-24     and: set, on, off, remove, list
