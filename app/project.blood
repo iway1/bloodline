@@ -158,6 +158,10 @@ pub fn file_name(path: str) -> str {
 pub fn read_project(text: str) -> Project fails { Oops } {
     let p = try { std.json.decode<Project>(text)? } catch { std.json.Bad { .. } => fail oops("project.json isn't right. It has to be JSON as `bloodline help file` shows it.") }
     p.check()?
+    // Older projects omitted the former default of -3. Always write pitch explicitly below.
+    for c in mut p.clips { for e in mut c.effects {
+        if e.kind == "pitch" && e.set.lookup("semitones").is_none() { e.set.insert("semitones", -3.0) }
+    } }
     p.fill()
     p.to_frames()
     p
@@ -274,7 +278,7 @@ priv fn put_effects(mut o: std.bytes.Bytes, all: [Effect], indent: str) {
         if effect_kind(e.kind) is .Some(k) {
             for n in k.knobs {
                 if e.set.lookup(n.name) is .Some(x) {
-                    if x != n.usual { o.push_str(if first { ", \"set\": { " } else { ", " }); first = false; o.push_str("\"${n.name}\": ${short(x)}") }
+                    if x != n.usual || e.kind == "pitch" { o.push_str(if first { ", \"set\": { " } else { ", " }); first = false; o.push_str("\"${n.name}\": ${short(x)}") }
                 }
             }
         }

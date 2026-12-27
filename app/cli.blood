@@ -216,7 +216,7 @@ priv fn Ui.where_is(u: Ui, id: str) -> str {
 /// What isn't as usual about a clip: `  from=1 opacity=0.5 "Title=Hello"  +compressor`.
 priv fn details(c: Clip) -> str {
     let o: str = ""
-    for (name, now, usual) in [("from", c.from, 0.0f64), ("speed", c.speed, 1.0f64), ("x", c.x, 0.0f64), ("y", c.y, 0.0f64), ("scale", c.scale, 1.0f64), ("turn", c.turn, 0.0f64), ("opacity", c.opacity, 1.0f64), ("fade_in", c.fade_in, 0.0f64), ("fade_out", c.fade_out, 0.0f64), ("volume", c.volume, 0.0f64)] {
+    for (name, now, usual) in [("from", c.from, 0.0f64), ("speed", c.speed, 1.0f64), ("x", c.x, 0.0f64), ("y", c.y, 0.0f64), ("scale", c.scale, 1.0f64), ("turn", c.turn, 0.0f64), ("opacity", c.opacity, 1.0f64), ("fade_in", c.fade_in, 0.0f64), ("fade_out", c.fade_out, 0.0f64), ("volume", c.volume, 0.0f64), ("pitch", c.pitch(), 0.0f64)] {
         if now != usual { o.push(" $name=${short(now)}") }
     }
     if c.asset.len() > 0 { o.push(" ${c.binding()}") }
@@ -584,6 +584,9 @@ These work with the editor open or closed. They find the project in this folder 
   set game volume=-6           set the clip named game to -6 dB. Range -60 to 24, original level 0.
                                 Select a sound or video block and use Clip volume above the timeline.
                                 Minus and plus change 1 dB per click. Reset restores 0 dB. Click the speaker to mute or unmute.
+  set voice pitch=0.5          shift sound or embedded audio by semitones (-24 to 24, neutral 0). Timing stays fixed.
+                                Pitch above the timeline and in Inspector steps by 0.5. Reset returns to 0.
+                                This edits the first enabled pitch effect. JSON stores the value in its set.semitones.
   set <clip> opacity=0.5 x=200 "Title=Hello"     values and script controls; also set T1 volume=-6, set video fps=60
   set video width=1080 height=1920     the size of the video, here portrait. Even numbers from 16 to 7680. Blocks keep their values.
   fx <clip|track|video> add compressor threshold=-24     and: set, on, off, remove, list
@@ -593,7 +596,7 @@ These work with the editor open or closed. They find the project in this folder 
   seek 2.5, play [2.5], pause, select <clip>, undo [n], redo [n]     (with the editor open)
   shot [file.png]               a picture of the editor's window
 
-Values of a clip: start length from (where in the file it begins) speed x y scale turn opacity fade_in fade_out volume muted id src track next (the version to change over to, or next= for none).
+Values of a clip: start length from (where in the file it begins) speed x y scale turn opacity fade_in fade_out volume pitch muted id src track next (the version to change over to, or next= for none).
 At scale 1 footage is as large as it fits into the video. x and y are pixels from the middle, opacity goes from 0 to 1, volume is in dB. Times are in seconds, or 0:02.15 (minutes, seconds, frames).
 More: bloodline help script (what a script can draw with), bloodline help film (3D), bloodline help file (project.json)."#
 

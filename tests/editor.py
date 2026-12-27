@@ -288,6 +288,72 @@ def test_many_shapes(e):
 
 # ── Hands ────────────────────────────────────────────────────────────────────────────────────
 
+def test_clip_pitch(e):
+    """Three cuts of one source rise by half steps of a semitone, then embedded audio drops."""
+    e.sound("media/voice.wav", 2)
+    voice = e.dir + "/media/voice.wav"
+    movie = e.dir + "/media/game.mp4"
+    subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "color=blue:s=160x90:d=2",
+                    "-i", voice, movie], check=True)
+    def sources():
+        return [open(path, "rb").read() for path in (voice, movie)]
+    original = sources()
+    ids = ["one", "two", "three", "game"]
+    for i, name in enumerate(ids):
+        e.do("add", "media/game.mp4" if i == 3 else "media/voice.wav", "--at", i, "--id", name, "--length", 1)
+    before = [e.clip(name) for name in ids]
+    def pitch(name):
+        return next((x["set"]["semitones"] for x in e.clip(name).get("effects", []) if x["kind"] == "pitch"), 0)
+    e.do("select", "two")
+    click_button(e, "Raise clip pitch"); assert pitch("two") == 0.5
+    e.poke("key", "z", "cmd"); assert e.clip("two") == before[1]
+    e.poke("key", "z", "cmd", "shift"); assert pitch("two") == 0.5
+    click_button(e, "Reset clip pitch"); assert pitch("two") == 0
+    click_button(e, "Raise clip pitch")
+    e.do("select", "three"); e.poke("key", "i", "cmd")
+    scroll_to(e, "Pitch (st)"); fill_over(e, "Pitch (st)", "0.5"); e.poke("key", "enter")
+    click_button(e, "Pitch (st) up"); assert pitch("three") == 1
+    e.poke("key", "i", "cmd")
+    e.do("select", "game")
+    for x, action in [(-24, "Lower"), (24, "Raise")]:
+        e.do("set", "game", f"pitch={x}"); click_button(e, action + " clip pitch"); assert pitch("game") == x
+    e.do("set", "game", "pitch=-0.25"); click_button(e, "Lower clip pitch")
+    for x in ("-24.01", "24.01", "nan", "bad"): e.refuse("set", "game", "pitch=" + x)
+    assert [pitch(name) for name in ids] == [0, .5, 1, -.75]
+    for name, old in zip(ids, before):
+        clip = e.clip(name); assert len(clip.pop("effects", [])) == (name != "one") and clip == old
+    e.do("seek", 1); e.do("play"); e.do("pause")
+    e.do("export", "pitch.mp4")
+    raw = subprocess.check_output(["ffmpeg", "-v", "error", "-i", e.dir + "/pitch.mp4",
+                                   "-ar", "48000", "-ac", "1", "-f", "s16le", "-"])
+    samples = struct.unpack(f"<{len(raw)//2}h", raw)
+    is_near("duration", len(samples) / 48000, 4, .05)
+    for i, shift in enumerate((0, .5, 1, -.75)):
+        part = samples[i * 48000 + 4800:(i + 1) * 48000 - 4800]
+        hz = sum(a <= 0 < b for a, b in zip(part, part[1:])) / .8
+        is_near(ids[i], hz, 440 * 2 ** (shift / 12), 2)
+    assert sources() == original
+
+
+def test_pitch_compatibility(e):
+    """An omitted legacy pitch meant -3. A new or reset pitch must survive reopening at zero."""
+    e.sound("media/voice.wav", 1)
+    e.do("add", "media/voice.wav", "--id", "voice")
+    e.do("fx", "voice", "add", "pitch")
+    assert e.clip("voice")["effects"][0]["set"]["semitones"] == 0
+    e.do("close"); e.window.wait(10); e.window.stdout.close()
+    project = e.file()
+    next(c for c in project["clips"] if c["id"] == "voice")["effects"] = [{"kind": "pitch"}]
+    e.write("project.json", json.dumps(project)); e.open()
+    assert e.clip("voice")["effects"][0]["set"]["semitones"] == -3
+    e.do("set", "voice", "pitch=0")
+    e.do("close"); e.window.wait(10); e.window.stdout.close(); e.open()
+    assert e.clip("voice")["effects"][0]["set"]["semitones"] == 0
+    e.do("fx", "voice", "off", 1); e.do("set", "voice", "pitch=0.5")
+    first, second = e.clip("voice")["effects"]
+    assert not first["on"] and second["set"]["semitones"] == .5
+
+
 def test_clip_volume(e):
     """Click the game footage and adjust its embedded sound independently of a separate audio block."""
     def click(label):
@@ -2220,9 +2286,12 @@ else: assert args[:2] == ["project", "add"]
         assert apply(token, [dict(ids=["shot0"], field="src", value="media/../outside.mp4")])["isError"]
         assert b.state()["project"] == before
         edits.append(dict(ids=["shot2"], field="opacity", value="0.5"))
+        assert apply(token, edits + [dict(ids=["shot3"], field="pitch", value="25")])["isError"]
+        edits.append(dict(ids=["shot3"], field="pitch", value="0.5"))
         result = apply(token, edits)
         assert not result["isError"], result
         assert sum(c["src"] == "library/new.mp4" for c in b.state()["project"]["clips"]) == 20
+        assert b.clip("shot3")["effects"][0]["set"]["semitones"] == 0.5
         assert b.clip("shot1")["volume"] == -5 and b.clip("shot2")["opacity"] == 0.5
         b.do("undo"); assert b.state()["project"] == before
         assert w.front() == a.dir and len(a.state()["project"]["clips"]) == 1

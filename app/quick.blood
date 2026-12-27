@@ -39,13 +39,14 @@ pub fn Ui.task_apply(mut u: Ui, w: Words) -> str needs { Mac } fails { Oops } {
         let id = w.at(i)
         let key = w.at(i + 1)
         let value = w.at(i + 2)
-        if draft.p.clip(id).is_none() { fail oops("Unknown clip $id.") }
+        let .Some(index) = draft.p.clip(id) else { fail oops("Unknown clip $id.") }
+        if key == "pitch" && is_script(draft.p.clips[index].src) { fail oops("Pitch needs a sound or video clip.") }
         if key == "src" {
             if !(value.starts_with("library/") || value.starts_with("media/")) || value.contains("..") || value.starts_with("library/.global/") || !(real_of("${u.dir}/$value") ?? "").starts_with("${u.dir}/") { fail oops("Choose ready media inside this project.") }
             let _ = replace_media(mut draft.p, u.dir, id, value, .None)?
         } else {
             match key {
-                "volume" | "muted" | "opacity" | "scale" | "x" | "y" | "turn" | "fade_in" | "fade_out" => draft.set(id, key, value, "", "batch", u.now)?
+                "volume" | "pitch" | "muted" | "opacity" | "scale" | "x" | "y" | "turn" | "fade_in" | "fade_out" => draft.set(id, key, value, "", "batch", u.now)?
                 _ => fail oops("Unsupported task field $key.")
             }
         }

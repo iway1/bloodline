@@ -278,6 +278,17 @@ pub fn Edit.await_next(mut e: Edit, task: str, src: str, empty: Vec<str>, now: u
     n
 }
 
+/// Use the same first enabled pitch effect as the mixer. Leave bypassed effects alone.
+pub fn Clip.set_pitch(mut c: Clip, x: f64) {
+    for e in mut c.effects {
+        if e.on && e.kind == "pitch" { e.set.insert("semitones", x); return }
+    }
+    if x == 0.0 { return }
+    let e = Effect { kind: "pitch" }
+    e.set.insert("semitones", x)
+    c.effects.push(move e)
+}
+
 // ── Values ───────────────────────────────────────────────────────────────────────────────────
 
 priv fn number(name: str, value: str, from: f64, to: f64) -> f64 fails { Oops } {
@@ -298,7 +309,7 @@ priv fn yes(name: str, value: str) -> bool fails { Oops } {
     fail oops("$name is true or false, not \"$value\".")
 }
 
-pub const VALUES: [str; 17] = ["start", "length", "from", "speed", "x", "y", "scale", "turn", "opacity", "fade_in", "fade_out", "volume", "muted", "id", "src", "track", "next"]
+pub const VALUES: [str; 18] = ["start", "length", "from", "speed", "x", "y", "scale", "turn", "opacity", "fade_in", "fade_out", "volume", "pitch", "muted", "id", "src", "track", "next"]
 
 /// Sets one thing about a clip, a track or the video, by name. What isn't a value of the clip is a control of its script.
 pub fn Edit.set(mut e: Edit, who: str, name: str, value: str, asset: str, tag: str, now: u64) fails { Oops } {
@@ -343,6 +354,11 @@ pub fn Edit.set(mut e: Edit, who: str, name: str, value: str, asset: str, tag: s
     else if name == "opacity" { p.clips[i].opacity = number(name, value, 0.0, 1.0)? }
     else if name == "fade_in" { p.clips[i].fade_in = number(name, value, 0.0, 600.0)? }
     else if name == "fade_out" { p.clips[i].fade_out = number(name, value, 0.0, 600.0)? }
+    else if name == "pitch" && !is_script(p.clips[i].src) {
+        let kind = kind_of(p.clips[i].src)
+        if !(kind is .Sound || kind is .Video) { fail oops("Pitch needs a sound or video clip.") }
+        p.clips[i].set_pitch(number(name, value, -24.0, 24.0)?)
+    }
     else if name == "volume" { p.clips[i].volume = number(name, value, -60.0, 24.0)? }
     else if name == "muted" { p.clips[i].muted = yes(name, value)? }
     else if name == "src" { p.clips[i].src = value.clone(); p.clips[i].asset = asset.clone(); p.clips[i].next = "" }

@@ -144,6 +144,10 @@ The first time it opens, `app/native/terminal.m` starts macOS's interactive zsh 
 
 Select a video or sound block to see **Clip volume** above the timeline. Minus and plus change the selected clip by 1 dB per click, from -60 to 24 dB. Reset restores 0 dB. The speaker toggles mute independently. Each click commits one undo step. For a game recording with clip ID `game`, `bloodline set game volume=-6` sets the same field to -6 dB. The waveform and mixer both use that value, leaving other clips on the track alone.
 
+**Pitch** beside Clip volume and in Inspector → Sound changes the selected block by half a semitone per click. Type a fractional amount between −24 and 24 in the Inspector, use `bloodline set voice pitch=0.5`, or set `pitch` in a New Task batch. Reset returns to zero. Each control edits the first enabled pitch effect, leaving bypassed effects alone. Older files omitted the former −3 default, so the reader restores it and the writer now saves semitones explicitly.
+
+The mixer shifts the cut from decoded sound or video in memory with a phase vocoder. It caches the result by clip ID, source and audio revision, in-point, source span and semitones. Zero skips the shift. Reading the same number of frames at the original speed preserves timing and leaves the source untouched.
+
 The same mixer makes the sound for playback and for the export, so what you hear is what you get. Effects run in blocks of a few milliseconds, clip by clip, then track by track, then for the whole video. A track that ducks is mixed after all others, so it doesn't matter where it lies. Only pitch and loudness need a whole clip before they can start. During playback the sound is the clock, and pictures that come too late are skipped.
 
 ## What scripts may do
