@@ -189,7 +189,8 @@ static void follow(NSString *dir, NSMutableDictionary *t) {
 
 static void refresh(NSString *project, NSString *dir, NSMutableDictionary *t) {
     NSMutableDictionary *v = [t[@"versions"] lastObject];
-    if (!active(v)) return;
+    BOOL pending = [t[@"threadId"] length] && [v[@"status"] isEqual:@"completed"] && [v[@"settlementPending"] isEqual:@YES];
+    if (!active(v) && !pending) return;
     if (!local(dir, t)) { t[@"notice"] = @"This controller belongs to another project or computer."; return; }
     if ([t[@"follow"] isKindOfClass:NSString.class]) { follow(dir, t); return; }
     if (starting(v)) {
@@ -206,23 +207,52 @@ static void refresh(NSString *project, NSString *dir, NSMutableDictionary *t) {
         return;
     }
     NSString *error;
-    NSDictionary *update = [bl_controller(t[@"controller"], project) inspect:t[@"threadId"] run:v[@"runId"] error:&error];
+    id<BLController> controller = bl_controller(t[@"controller"], project);
+    NSDictionary *update = pending ? @{} : [controller inspect:t[@"threadId"] run:v[@"runId"] error:&error];
     if (!update) { t[@"notice"] = error ?: @"Unknown controller."; return; }
     // A simultaneous poll or iteration may already have advanced the record.
     int fd = lock(dir);
     if (fd < 0) return;
     NSDictionary *current = readTask(dir);
-    if ([current isEqual:t]) {
+    if (![current isEqual:t]) {
+        if (current) [t setDictionary:current];
+        close(fd);
+        return;
+    }
+    if (!pending) {
         NSString *status = update[@"status"];
         if ([update[@"link"] isKindOfClass:NSString.class]) t[@"link"] = update[@"link"];
+        // A decision can end a T3 turn without completing the asset. An
+        // answer sent directly in T3 continues this version in a new run.
+        if ([status isEqual:@"completed"] && [update[@"reply"] rangeOfString:@"(?m)^[ \\t*_#>`]*BLOODLINE QUESTION:"
+                options:NSRegularExpressionSearch].location != NSNotFound) {
+            status = @"waiting";
+            if ([update[@"latest"] length] && ![update[@"latest"] isEqual:v[@"runId"]]) {
+                v[@"runId"] = update[@"latest"];
+                status = @"running";
+            }
+        }
         if ([status isEqual:@"completed"]) {
             status = publish(dir, t, v, update[@"reply"]);
             if (!status) { t[@"notice"] = @"Couldn't publish the task output."; close(fd); return; }
         }
         v[@"status"] = status;
         if (!active(v)) v[@"reply"] = update[@"reply"];
-        if (![current isEqual:t] && !save(dir, t)) t[@"notice"] = @"Couldn't save task status.";
-    } else if (current) { [t setDictionary:current]; }
+        pending = [status isEqual:@"completed"] && [update[@"canSettle"] boolValue];
+        if (pending) v[@"settlementPending"] = @YES;
+        if (![current isEqual:t] && !save(dir, t)) {
+            t[@"notice"] = @"Couldn't save task status.";
+            pending = NO;
+        }
+    }
+    // The result must be durable before T3 files the thread away. Keep the
+    // version lock through settlement so an iteration can't race its own send.
+    if (pending) {
+        if ([controller settle:t[@"threadId"] run:v[@"runId"]]) {
+            [v removeObjectForKey:@"settlementPending"];
+            save(dir,t);
+        } else t[@"notice"] = @"Couldn't settle the T3 thread. Will try again on refresh.";
+    }
     close(fd);
 }
 
@@ -314,6 +344,7 @@ static NSMutableDictionary *reserve(NSString *project, NSDictionary *q, NSString
              (unsigned long)n, project, previous, stage, join(stage, t[@"name"]),
              [t[@"text"] boolValue] ? @"For a text answer simply reply in this thread." : @"Write the finished file there before replying.", [rules stringByAppendingString:prompt]];
         NSDictionary *v = @{@"runId":@"", @"prompt":prompt, @"status":@"starting", @"started":@((long long)NSDate.date.timeIntervalSince1970), @"src":source(t,n), @"version":@(n)};
+        [[t[@"versions"] lastObject] removeObjectForKey:@"settlementPending"];
         if (retry) [t[@"versions"] removeLastObject];
         [t[@"versions"] addObject:[v mutableCopy]];
         if (![message writeToFile:join(dir, @".message") atomically:YES encoding:NSUTF8StringEncoding error:nil] || !remember(dir, t) || !save(dir,t)) {
@@ -900,6 +931,7 @@ static NSString *copyProject(NSString *from, NSString *to) {
         [t removeObjectForKey:@"threadId"];
         [t removeObjectForKey:@"link"];
         NSMutableDictionary *v = [t[@"versions"] lastObject];
+        [v removeObjectForKey:@"settlementPending"];
         NSUInteger n = [t[@"versions"] count];
         BOOL missing = !file(join(join(dir, version(n)), t[@"name"]), NO);
         if (active(v) || ([v[@"status"] isEqual:@"completed"] && missing && [fm fileExistsAtPath:join(join(origin, version(n)), t[@"name"])])) {

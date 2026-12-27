@@ -1,4 +1,5 @@
 #import "controller.h"
+#include <signal.h>
 
 @interface BLT3 : NSObject <BLController>
 @property NSString *project;
@@ -90,13 +91,82 @@ id<BLController> bl_controller(NSString *name, NSString *project) {
         if ([m[@"role"] isEqual:@"assistant"] && [m[@"runId"] isEqual:run] && [m[@"text"] isKindOfClass:NSString.class]) reply = m[@"text"];
     }
     NSString *status = @"running";
+    BOOL canSettle = NO;
     if ([info[@"latestRunId"] isEqual:run]) {
         // T3 also waits on tools and renders. Only an outstanding request needs a person.
         NSNumber *requests = [info[@"pendingRequestCount"] isKindOfClass:NSNumber.class] ? info[@"pendingRequestCount"] : nil;
-        if ([@[@"completed", @"idle", @"success"] containsObject:state]) status = @"completed";
-        else if ([@[@"failed", @"error", @"cancelled", @"canceled", @"interrupted", @"stopped"] containsObject:state]) status = @"failed";
+        if ([@[@"failed", @"error", @"cancelled", @"canceled", @"interrupted", @"stopped", @"rolled_back"] containsObject:state]) status = @"failed";
         else if (requests.integerValue > 0) status = @"waiting";
+        else if ([@[@"completed", @"idle", @"success"] containsObject:state] &&
+                 (!info[@"activeRunId"] || info[@"activeRunId"] == NSNull.null) &&
+                 (!info[@"pendingBackgroundTasks"] || info[@"pendingBackgroundTasks"] == NSNull.null ||
+                  [info[@"pendingBackgroundTasks"] isEqual:@[]]) && ![info[@"blockedOnThreadWait"] isEqual:@YES]) {
+            status = @"completed";
+            canSettle = [requests isEqual:@0] && ![state isEqual:@"idle"] &&
+                ![info[@"settled"] isEqual:@YES] && ![info[@"archived"] isEqual:@YES] &&
+                ![info[@"pinned"] isEqual:@YES] && ![info[@"snoozed"] isEqual:@YES];
+        }
     } else if (reply.length) status = @"completed";
-    return @{@"status":status, @"reply":reply, @"link":info[@"link"] ?: @""};
+    NSMutableDictionary *answer = [@{@"status":status, @"reply":reply, @"link":info[@"link"] ?: @"", @"canSettle":@(canSettle)} mutableCopy];
+    if ([info[@"latestRunId"] isKindOfClass:NSString.class]) answer[@"latest"] = info[@"latestRunId"];
+    return answer;
+}
+
+// The desktop CLI exposes thread show and send, but settlement is a T3
+// orchestration command. Use the same live loopback server as the CLI.
+static NSURL *server(void) {
+    NSString *home = NSProcessInfo.processInfo.environment[@"T3CODE_HOME"] ?: [NSHomeDirectory() stringByAppendingPathComponent:@".t3"];
+    NSData *data = [NSData dataWithContentsOfFile:[home stringByAppendingPathComponent:@"userdata/server-runtime.json"]];
+    id state = data ? [NSJSONSerialization JSONObjectWithData:data options:0 error:nil] : nil;
+    if (![state isKindOfClass:NSDictionary.class] || ![state[@"origin"] isKindOfClass:NSString.class] ||
+        ![state[@"pid"] isKindOfClass:NSNumber.class]) return nil;
+    int pid = [state[@"pid"] intValue];
+    NSURL *origin = [NSURL URLWithString:state[@"origin"]];
+    if (pid <= 0 || kill(pid,0) || ![origin.scheme isEqual:@"http"] ||
+        ![origin.host isEqual:@"127.0.0.1"] || !origin.port) return nil;
+    return [NSURL URLWithString:[NSString stringWithFormat:@"ws://127.0.0.1:%@/ws?orchestrationProtocol=2", origin.port]];
+}
+
+static BOOL settleCommand(NSURL *url, NSString *token, NSString *thread) {
+    NSMutableURLRequest *request = [NSMutableURLRequest requestWithURL:url];
+    [request setValue:[@"Bearer " stringByAppendingString:token] forHTTPHeaderField:@"Authorization"];
+    NSURLSession *session = [NSURLSession sessionWithConfiguration:NSURLSessionConfiguration.ephemeralSessionConfiguration];
+    NSURLSessionWebSocketTask *socket = [session webSocketTaskWithRequest:request];
+    NSDictionary *command = @{@"type":@"thread.settle", @"threadId":thread, @"commandId":NSUUID.UUID.UUIDString};
+    NSDictionary *rpc = @{@"_tag":@"Request", @"tag":@"orchestration.dispatchCommand", @"id":@"1", @"headers":@[], @"payload":command};
+    NSData *data = [NSJSONSerialization dataWithJSONObject:rpc options:0 error:nil];
+    NSString *body = [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding];
+    dispatch_semaphore_t done = dispatch_semaphore_create(0);
+    __block BOOL ok = NO;
+    [socket resume];
+    [socket sendMessage:[[NSURLSessionWebSocketMessage alloc] initWithString:body] completionHandler:^(NSError *error) {
+        if (error) { dispatch_semaphore_signal(done); return; }
+        [socket receiveMessageWithCompletionHandler:^(NSURLSessionWebSocketMessage *message, NSError *why) {
+            NSData *bytes = message.string ? [message.string dataUsingEncoding:NSUTF8StringEncoding] : message.data;
+            id reply = bytes ? [NSJSONSerialization JSONObjectWithData:bytes options:0 error:nil] : nil;
+            ok = !why && [reply isKindOfClass:NSDictionary.class] && [reply[@"requestId"] isEqual:@"1"] &&
+                 [reply[@"exit"] isKindOfClass:NSDictionary.class] && [reply[@"exit"][@"_tag"] isEqual:@"Success"];
+            dispatch_semaphore_signal(done);
+        }];
+    }];
+    BOOL received = !dispatch_semaphore_wait(done, dispatch_time(DISPATCH_TIME_NOW, 4*NSEC_PER_SEC));
+    [session invalidateAndCancel];
+    return received && ok;
+}
+
+- (BOOL)settle:(NSString *)thread run:(NSString *)run {
+    NSURL *url = server();
+    if (!url) return NO;
+    NSString *why;
+    NSDictionary *auth = [self json:@[@"auth", @"session", @"issue", @"--scope", @"orchestration:read",
+        @"--scope", @"orchestration:operate", @"--ttl", @"30s", @"--label", @"Bloodline", @"--json"] error:&why];
+    NSString *token = auth[@"token"], *session = auth[@"sessionId"];
+    if (![session isKindOfClass:NSString.class] || !session.length) return NO;
+    // Another message may have arrived in T3 since publication.
+    NSDictionary *update = [self inspect:thread run:run error:&why];
+    BOOL ok = update && (![update[@"canSettle"] boolValue] ||
+        ([token isKindOfClass:NSString.class] && token.length && settleCommand(url,token,thread)));
+    [self call:@[@"auth", @"session", @"revoke", session] error:&why];
+    return ok;
 }
 @end

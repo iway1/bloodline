@@ -6,6 +6,7 @@
 - (NSDictionary *)start:(NSString *)message options:(NSDictionary *)options error:(NSString **)error;
 - (NSDictionary *)resume:(NSString *)thread message:(NSString *)message error:(NSString **)error;
 - (NSDictionary *)inspect:(NSString *)thread run:(NSString *)run error:(NSString **)error;
+- (BOOL)settle:(NSString *)thread run:(NSString *)run;
 @end
 
 id<BLController> bl_controller(NSString *name, NSString *project);
