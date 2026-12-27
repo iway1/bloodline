@@ -40,7 +40,8 @@ pub fn Words.check_options(w: Words) fails { Oops } {
         "still" => "at width"
         "export" => "progress"
         "create" => "from"
-        "tabs" => "json"
+        "tabs" | "new-task" => "json"
+        "task-state" | "task-apply" => ""
         "fx" | "effect" | "set" | "undo" | "redo" | "select" | "seek" | "play" | "pause" | "effects" | "check" | "shot" | "close" | "allow" | "levels" | "save" | "where" | "poke" | "swap" => ""
         _ => "background window hidden quiet"
     }
@@ -76,6 +77,7 @@ pub fn Ui.command(mut u: Ui, w: Words) -> str needs { Mac, std.sys.Fs } fails { 
     let fps = u.e.p.fps
     let at = w.option("at")
     let track = w.option("track")
+    if verb == "task-apply" { return u.task_apply(w)? }
     if verb == "link" || verb == "pin" || verb == "override" { return u.asset_edit(verb, w.need(1, "a block")?)? }
     if verb == "add" || verb == "new" || verb == "script" {
         let src: str = ""
@@ -531,6 +533,9 @@ These work with the editor open or closed. They find the project in this folder 
   Move, then Move here files all versions together. Remove empty folder works inside an empty folder.
   New asset uses the open folder. Library listings cover all folders. --json includes folder for filed assets. Use src unchanged.
   In Library, Edit asset opens the shared file. Add live follows it. Edit block opens a private override.
+  new-task "simple edits" [--json]    New Task in Library. Starts a separate T3 Code thread on Claude Haiku 5.5.
+                                Targets the front tab, or --project <open folder>. Returns threadId, not an asset.
+                                Read the timeline and Library via MCP, replace media or set clip properties in one undoable batch.
   task start "instructions" [--output name.png]    start a visible T3 Code thread. Answers at once with a task ID and version path;
                                 T3 gets the job in the background. The thread ID is in task show once it's running.
       --at 3 --length 2.5 --track front --id name    also put it on the timeline right away. A placeholder shows until the file is there.

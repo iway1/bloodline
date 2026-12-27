@@ -48,6 +48,12 @@ For placement the native library verifies the requested path against the owner c
 
 The shot queue holds clip snapshots with absolute media paths in the window loop. Paste clones each distinct file into a fresh media subfolder and assigns unique clip IDs on a new front track. The timeline is committed once after every file is present. Undo keeps those files for redo. Unpasted queues are temporary.
 
+## New Task
+
+Library sends `new-task` as an errand with the tab directory. The command without `--project` asks the shared window for its front directory once. The launcher in `native/quick.py` registers a local stdio MCP server with Claude in a dedicated T3 project under `~/.bloodline/edits` per video and build path. Each start explicitly selects `claudeAgent` and `claude-haiku-5-5`. T3 validates that selection. No asset controller or model preference participates. The workspace and local registration persist for reuse. The prompt directs the thread to use only MCP. This is not an OS sandbox.
+
+The server passes the pinned folder to the editor on every call. `timeline` combines the open editor's `task-state` snapshot with a Library listing. `apply` expands groups of clip IDs into one `task-apply` socket request. Neither command falls back to a closed project. In the editor loop, `app/quick.blood` checks the revision and a fingerprint of the snapshot, rejects active drags, and stages changes on a copy. Media replacements share the Library validator. Numeric and mute edits use Edit.set. A single Edit.commit publishes the checked project, flashes touched clips and preserves undo. An invalid batch leaves history alone.
+
 ## Library and background tasks
 
 The library is the project's `library/` folder. Files at its top level appear automatically. Import copies to a hidden file and renames it exclusively, so simultaneous imports with the same name get separate files. An agent task has its own UUID folder with a `.task.json` record. Its ID is also the asset ID. Each version records its prompt, run, status, reply and final source path. The controller and thread ID belong to the whole history. Copies carry the files and history. A local receipt in Application Support binds the thread to the original project path, so opening a project from someone else cannot poll or resume one of this Mac's threads.

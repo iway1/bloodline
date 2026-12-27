@@ -35,7 +35,7 @@ pub fn Asset.says(a: Asset) -> str {
 }
 
 /// What somebody writes under New asset. It stays until it's asked for, even if the form is closed.
-pub struct Order { open: bool = false, want_focus: bool = false, words: str = "", end: str = "png", place: bool = false }
+pub struct Order { quick: bool = false, draft: str = "", open: bool = false, want_focus: bool = false, words: str = "", end: str = "png", place: bool = false }
 
 /// Stands in for a file that a task hasn't delivered.
 @derive(std.Json, Eq)

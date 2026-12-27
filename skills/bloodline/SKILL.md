@@ -1,6 +1,6 @@
 ---
 name: bloodline
-description: Make and edit videos in Bloodline, a Mac video editor whose timeline blocks can be Blood scripts that reload the moment they are saved. Use when asked to make, cut, animate, title, score or export a video in a folder with a project.json from Bloodline, to generate, fetch, import or revise assets in a Bloodline project library, to manage background T3 Code tasks, answer their questions or choose their model, to put placeholders for assets on the timeline and edit around them, to place pending or ready assets, to play or view a library asset without placing it, to edit shared Blood assets, live links or local block overrides, to change a video's dimensions or make it portrait, to import a Bloodshot edit, to work on several videos at once in tabs or duplicate a project, to write or change a .blood clip, to fix or mix its sound, or to work in the open Bloodline window.
+description: Make and edit videos in Bloodline, a Mac video editor whose timeline blocks can be Blood scripts that reload the moment they are saved. Use when asked to make, cut, animate, title, score or export a video in a folder with a project.json from Bloodline, to generate, fetch, import or revise assets in a Bloodline project library, to launch a New Task for fast batch timeline edits with Haiku 5.5, to manage background T3 Code tasks, answer their questions or choose their model, to put placeholders for assets on the timeline and edit around them, to place pending or ready assets, to play or view a library asset without placing it, to edit shared Blood assets, live links or local block overrides, to change a video's dimensions or make it portrait, to import a Bloodshot edit, to work on several videos at once in tabs or duplicate a project, to write or change a .blood clip, to fix or mix its sound, or to work in the open Bloodline window.
 ---
 
 # Bloodline
@@ -101,6 +101,19 @@ Scripts draw flat pictures, and those reload at once. For real 3D with light and
 - `bloodline check` waits for a small draft, usually 10 to 20 seconds. `bloodline state` says how far the full picture is.
 - The block goes on with the old movie until there's a new one. Get the shapes, the camera and the timing right on drafts, and don't wait for the full picture in between.
 - Films of a project from somewhere else don't run before somebody allows it, because a film can do anything on this computer. Ask the person, and read the film first. They can press **Let its 3D films run**, or you run `bloodline allow` after they said yes. Never press it yourself without asking.
+
+## New Task for simple bulk edits
+
+Skydive can send one short request for many edits. In Library → This project, click **New Task**, describe the change, then press Return or **Start task**. From the terminal:
+
+```sh
+bloodline new-task "Replace every video on T1 with library/wide.mp4. Keep sound blocks and titles." --json
+bloodline new-task "Mute the video clips on T2 and set their opacity to 0.8." --project <open-folder>
+```
+
+The default is **the front tab**, even from another folder. Check `bloodline tabs --json` when in doubt. The task stays with that project as you switch tabs. Keep it open. Each request starts a fresh T3 Code thread with Claude Haiku 5.5 (`claudeAgent`, `claude-haiku-5-5`). It ignores asset model settings and fails if unavailable. It needs T3 Code and the Claude CLI. `--json` returns `threadId`, `projectId` and `runId` on launch. Follow progress in T3 Code and verify changes with `bloodline state --json --project <folder>`.
+
+The thread's Bloodline MCP tools read the timeline and Library and apply a batch as one undo step. Replace sound with sound or visuals with visuals using ready local `media/` or `library/` files. The cut stays intact and the in-point follows Library Replace. Other clip fields are `volume`, `muted`, `opacity`, `scale`, `x`, `y`, `turn`, `fade_in` and `fade_out`. A bad change cancels the whole batch. If the timeline changes, the thread must reread before applying. Use New asset or `task start` for generation. New Task creates no asset, placeholder or asset task ID.
 
 ## Generate and revise project assets
 

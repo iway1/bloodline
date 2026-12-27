@@ -2162,6 +2162,75 @@ def test_task_results(e):
 
 # ── Tabs ─────────────────────────────────────────────────────────────────────────────────────
 
+def test_tabs_new_task(w):
+    """New Task pins the front tab. Its server rejects stale and partial edits, and one undo restores all shots."""
+    from pathlib import Path
+    launcher = Path(w.caches) / "launcher"
+    launcher.write_text("""#!/usr/bin/env python3
+import json, os, sys
+from pathlib import Path
+args = sys.argv[1:]
+if args[:2] == ["mcp", "add"]:
+    assert args[2:5] == ["--scope", "local", "bloodline"]
+    Path("server").write_text(json.dumps(args[args.index("--")+1:]))
+elif args[:2] == ["thread", "start"]:
+    assert args[args.index("--provider")+1] == "claudeAgent"
+    assert args[args.index("--model")+1] == "claude-haiku-5-5"
+    assert Path(args[-2]).resolve() == Path.cwd()
+    if args[-1].endswith("unavailable"): sys.exit("Model is not advertised")
+    Path("sent").write_text(args[-1])
+    print(json.dumps(dict(threadId="quick")))
+else: assert args[:2] == ["project", "add"]
+""")
+    launcher.chmod(0o755)
+    w.env.update(BLOODLINE_CONFIG=w.caches, BLOODLINE_CLAUDE=str(launcher), BLOODLINE_T3=str(launcher))
+    a, b = w.project("first"), w.project("second")
+    w.open(a); w.open(b); w.shows(b)
+    movie(b, "media/old.mp4"); movie(b, "library/new.mp4", "green")
+    for i in range(20):
+        b.do("add", "media/old.mp4", "--length", 1, "--at", i, "--id", f"shot{i}")
+    assert json.loads(a.do("new-task", "replace shots", "--json"))["threadId"] == "quick"
+    home, = (Path(w.caches) / "edits").iterdir()
+    server = json.loads((home / "server").read_text())
+    assert server[-1] == b.dir
+    assert "not advertised" in a.refuse("new-task", "unavailable")
+    b.poke("key", "l", "cmd"); click_button(b, "New Task")
+    wait_for(lambda: shows(b, "Start task"))
+    time.sleep(0.2); b.poke("text", "mute the shots"); b.poke("key", "enter")
+    wait_for(lambda: "mute the shots" in (home / "sent").read_text())
+    assert not tasks(b)
+    w.open(a); w.shows(a)
+    with subprocess.Popen(server, env=w.env, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True) as proc:
+        def rpc(method, **params):
+            print(json.dumps(dict(jsonrpc="2.0", id=1, method=method, params=params)), file=proc.stdin, flush=True)
+            return json.loads(proc.stdout.readline())["result"]
+        def read():
+            return json.loads(rpc("tools/call", name="timeline", arguments={})["content"][0]["text"])
+        def apply(token, edits):
+            return rpc("tools/call", name="apply", arguments=dict(token=token, edits=edits))
+        assert rpc("initialize")["serverInfo"]["name"] == "bloodline"
+        assert [t["name"] for t in rpc("tools/list")["tools"]] == ["timeline", "apply"]
+        token = read()["token"]
+        edits = [dict(ids=[f"shot{i}" for i in range(20)], field="src", value="library/new.mp4")]
+        b.do("set", "shot1", "volume=-5")
+        before = b.state()["project"]
+        assert apply(token, edits)["isError"]
+        token = read()["token"]
+        assert apply(token, edits + [dict(ids=["shot0"], field="opacity", value="2")])["isError"]
+        assert apply(token, [dict(ids=["shot0"], field="src", value="media/../outside.mp4")])["isError"]
+        assert b.state()["project"] == before
+        edits.append(dict(ids=["shot2"], field="opacity", value="0.5"))
+        result = apply(token, edits)
+        assert not result["isError"], result
+        assert sum(c["src"] == "library/new.mp4" for c in b.state()["project"]["clips"]) == 20
+        assert b.clip("shot1")["volume"] == -5 and b.clip("shot2")["opacity"] == 0.5
+        b.do("undo"); assert b.state()["project"] == before
+        assert w.front() == a.dir and len(a.state()["project"]["clips"]) == 1
+        b.do("close"); wait_for(lambda: b.dir not in w.order())
+        assert apply(token, edits)["isError"]
+        proc.stdin.close()
+
+
 def test_tabs_apart(w):
     """Each tab is a video of its own. Agents work in one while somebody looks at another."""
     a, b = w.project("a"), w.project("b", "0x00ff00")

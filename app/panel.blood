@@ -244,6 +244,7 @@ pub const ERRAND: u32 = 6
 /// What came of an errand.
 priv fn Ui.returned(mut u: Ui, x: Errand, said: str, bad: bool) needs { Mac } {
     let line: str = said.lines().get(0) ?? said
+    if x.kind == "quick" { u.tell(line, bad); return }
     if x.kind == "models" {
         u.models.asking = false
         if bad { u.models.bad = said.clone(); return }

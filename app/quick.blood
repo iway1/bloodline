@@ -1,0 +1,56 @@
+namespace bloodline
+
+/// The launcher runs outside the window. Both the Library errand and Skydive come here.
+pub fn new_task(home: Home, w: Words) -> (bool, str) needs { Mac } fails { Oops } {
+    let prompt = w.at(1).trim().clone()
+    if w.all.len() != 2 || prompt.len() == 0 { fail oops("Give New Task one quoted request.") }
+    if home.dir.contains("\n") || home.root.contains("\n") { fail oops("A task path can't contain a newline.") }
+    let args = "/usr/bin/python3\n${home.root}/native/quick.py\nstart\n${home.dir}\n${w.named.contains("json")}\n${prompt.replace("\n", " ")}"
+    if Mac.job_start(ERRAND, home.dir, args) != 1i32 { fail oops("Can't start the New Task launcher.") }
+    let buf = Vec.filled<u8>(65536, 0u8)
+    loop {
+        let r = Mac.job_poll(ERRAND, mut buf)
+        if r == -1i64 { Mac.nap(10u32); continue }
+        if r < 0i64 { fail oops("The New Task launcher stopped.") }
+        return (r >> 32 == 0i64, (std.text.from_utf8_slice(buf[0..(r & 0xffffffffi64).to_u64()]) ?? "").trim().clone())
+    }
+}
+
+/// Include the contents as well as the revision, which can restart when a tab reopens.
+priv fn Ui.task_token(u: Ui, snapshot: str) -> str {
+    let hash: u64 = 14695981039346656037
+    for i in 0..snapshot.len() { hash = (hash ^ snapshot.byte(i).to_u64()).wrapping_mul(1099511628211) }
+    "${u.e.rev}-$hash"
+}
+
+pub fn Ui.task_state(u: Ui) -> str {
+    let snapshot = write_project(u.e.p)
+    "{\"token\":\"${u.task_token(snapshot)}\",\"project\":$snapshot}"
+}
+
+/// One turn through the editor's socket. No other command can interleave validation and commit.
+pub fn Ui.task_apply(mut u: Ui, w: Words) -> str needs { Mac } fails { Oops } {
+    if !u.open || u.e.holding || u.broken.len() > 0 { fail oops("Wait for the editor, then read the timeline again.") }
+    if w.at(1) != u.task_token(write_project(u.e.p)) { fail oops("Timeline changed. Read it again before editing.") }
+    if w.all.len() < 5 || (w.all.len() - 2) % 3 != 0 { fail oops("Expected clip, field and value for each edit.") }
+    let draft = Edit { p: u.e.p.clone() }
+    let i: u64 = 2
+    while i < w.all.len() {
+        let id = w.at(i)
+        let key = w.at(i + 1)
+        let value = w.at(i + 2)
+        if draft.p.clip(id).is_none() { fail oops("Unknown clip $id.") }
+        if key == "src" {
+            if !(value.starts_with("library/") || value.starts_with("media/")) || value.contains("..") || value.starts_with("library/.global/") || !(real_of("${u.dir}/$value") ?? "").starts_with("${u.dir}/") { fail oops("Choose ready media inside this project.") }
+            let _ = replace_media(mut draft.p, u.dir, id, value, .None)?
+        } else {
+            match key {
+                "volume" | "muted" | "opacity" | "scale" | "x" | "y" | "turn" | "fade_in" | "fade_out" => draft.set(id, key, value, "", "batch", u.now)?
+                _ => fail oops("Unsupported task field $key.")
+            }
+        }
+        i += 3
+    }
+    u.e.commit(move draft.p, "", u.now)?
+    "Applied ${(i - 2) / 3} edits."
+}

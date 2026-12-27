@@ -139,6 +139,7 @@ pub fn edit(home: Home, others: Session, shared: bool, quiet: bool, hidden: bool
             if verb == "come" && !hidden { Mac.come() }
             let answer: str = try {
                 if verb == "tabs" { "0${tab_list(tabs, w.named.contains("json"))}" }
+                else if verb == "front-dir" { "0${tabs[front].u.dir}" }
                 else if verb == "open" {
                     let (seat, fresh) = open_tab(mut tabs, w.at(1), 1u32)?
                     let behind = w.named.contains("background")
@@ -171,7 +172,8 @@ pub fn edit(home: Home, others: Session, shared: bool, quiet: bool, hidden: bool
                     // Controls are only known once their script has drawn something.
                     if verb == "check" || verb == "still" || (verb == "set" && (i != front || !ready) && tabs[i].u.names_a_control(w)) { tabs[i].waiting.push(Waiting { who, w: move w }); continue }
                     for x in IN_FRONT { if verb == x && i != front { fail oops("${tabs[i].home.name} is in a tab behind ${tabs[front].home.name}. Bring it to the front with: bloodline open ${tabs[i].home.dir}") } }
-                    if verb == "state" { tabs[i].u.behind = if i == front { "" } else { tabs[front].home.name.clone() }; "0${tabs[i].u.state(w.option("json").len() > 0)}" }
+                    if verb == "task-state" { "0${tabs[i].u.task_state()}" }
+                    else if verb == "state" { tabs[i].u.behind = if i == front { "" } else { tabs[front].home.name.clone() }; "0${tabs[i].u.state(w.option("json").len() > 0)}" }
                     else if verb == "shot" {
                         let to = if w.all.len() > 1 { w.at(1) } else { "${tabs[i].home.work}/shot.png" }
                         if !sh.screenshot(to) { fail oops("The window can't be written to $to.") }
@@ -430,11 +432,23 @@ pub fn compatible(old: str, src: str) -> bool {
 
 /// Validate before committing. In particular a rejected preview point must leave undo alone.
 priv fn Ui.swap_media(mut u: Ui, id: str, src: str, from: Option<f64>) needs { Mac } fails { Oops } {
-    let .Some(i) = u.e.p.clip(id) else { fail oops("Select a media block.") }
-    let c = u.e.p.clips[i].clone()
+    let p = u.e.p.clone()
+    let i = replace_media(mut p, u.dir, id, src, from)?
+    let begin = p.clips[i].from
+    let start = p.clips[i].start
+    u.e.commit(move p, "", u.now)?
+    u.preview = .None
+    u.playing = false
+    u.at = start
+    u.tell("$id · $src from ${short(begin)}s", false)
+}
+
+pub fn replace_media(mut p: Project, dir: str, id: str, src: str, from: Option<f64>) -> u64 needs { Mac } fails { Oops } {
+    let .Some(i) = p.clip(id) else { fail oops("Select a media block.") }
+    let c = p.clips[i].clone()
     if !compatible(c.src, src) { fail oops("Choose a matching media type.") }
-    if src.starts_with("library/.global/") { global_asset(u.dir, "take", src)? }
-    let path = "${u.dir}/$src"
+    if src.starts_with("library/.global/") { global_asset(dir, "take", src)? }
+    let path = "$dir/$src"
     let begin = from ?? c.from
     if kind_of(src) is .Picture {
         if Mac.size(path) == 0i64 { fail oops("Can't read $src.") }
@@ -449,14 +463,9 @@ priv fn Ui.swap_media(mut u: Ui, id: str, src: str, from: Option<f64>) needs { M
             begin = 0.0
         }
     }
-    let p = u.e.p.clone()
     if c.src != src { p.clips[i].src = src.clone(); p.clips[i].asset = ""; p.clips[i].next = "" }
     p.clips[i].from = begin
-    u.e.commit(move p, "", u.now)?
-    u.preview = .None
-    u.playing = false
-    u.at = c.start
-    u.tell("$id · $src from ${short(begin)}s", false)
+    i
 }
 
 /// What a press asks for that needs files or other programs.
@@ -479,7 +488,7 @@ priv fn Tab.grant(mut t: Tab, move x: Wish, hidden: bool) needs { std.sys.Fs, st
             try {
                 let place = t.u.order.place
                 let name = t.u.order_asset(t.home.root, words, end, place)?
-                t.u.order = Order { end: end.clone(), place }
+                t.u.order = Order { end: end.clone(), place, draft: t.u.order.draft.clone() }
                 t.looked_ns = 0
                 t.u.tell("An agent is making $name. ${if place { "Its block and its row say" } else { "Its row in the library says" }} how far it is.", false)
             } catch { Oops { said } => t.u.tell(said, true) }
