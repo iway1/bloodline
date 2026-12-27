@@ -90,10 +90,12 @@ id<BLController> bl_controller(NSString *name, NSString *project) {
         if ([m[@"role"] isEqual:@"assistant"] && [m[@"runId"] isEqual:run] && [m[@"text"] isKindOfClass:NSString.class]) reply = m[@"text"];
     }
     NSString *status = @"running";
-    if (([info[@"pendingRequestCount"] isKindOfClass:NSNumber.class] && [info[@"pendingRequestCount"] integerValue]) || [state containsString:@"waiting"]) status = @"waiting";
-    else if ([info[@"latestRunId"] isEqual:run]) {
+    if ([info[@"latestRunId"] isEqual:run]) {
+        // T3 also waits on tools and renders. Only an outstanding request needs a person.
+        NSNumber *requests = [info[@"pendingRequestCount"] isKindOfClass:NSNumber.class] ? info[@"pendingRequestCount"] : nil;
         if ([@[@"completed", @"idle", @"success"] containsObject:state]) status = @"completed";
         else if ([@[@"failed", @"error", @"cancelled", @"canceled", @"interrupted", @"stopped"] containsObject:state]) status = @"failed";
+        else if (requests.integerValue > 0) status = @"waiting";
     } else if (reply.length) status = @"completed";
     return @{@"status":status, @"reply":reply, @"link":info[@"link"] ?: @""};
 }

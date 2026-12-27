@@ -532,7 +532,7 @@ These work with the editor open or closed. They find the project in this folder 
                                 Without --output, a written reply goes into result.md.
   Starts and iterations read ~/.bloodline/AGENTS.md (or $BLOODLINE_CONFIG/AGENTS.md), then library/AGENTS.md.
   Asset threads get the path to asset.py for capture (Vibe Party), reaction (Seedance 2.5 Draft) and narrate (Turbo v2.5 via fal).
-  task list, task show <id>     refresh tasks and collect finished outputs. Answer waiting requests in T3 Code.
+  task list, task show <id>     refresh tasks and collect finished outputs. Tools and renders stay running. Answer waiting requests in T3 Code.
   task wait <id>...             wait until these are finished or need an answer, then say how long each file is and its blocks are
   task iterate <id> "changes"   resume the same thread for another version. Pinned blocks keep their version, or with --swap
                                 show the old one until the new one is there, then change over. Undo takes that back.
