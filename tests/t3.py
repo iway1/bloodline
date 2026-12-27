@@ -16,6 +16,10 @@ if args[:2] == ["project", "add"]:
     if args[-1] in was: sys.exit("ProjectAlreadyExistsError")
     known.write_text("\n".join(was + [args[-1]]))
     sys.exit(0)
+if args[:2] == ["auth", "session"]:
+    if args[2] == "issue": print(json.dumps(dict(token="fixture", sessionId="test")))
+    else: assert args[2:] == ["revoke", "test"]
+    sys.exit(0)
 assert args[0] == "thread" and "--json" in args and "--wait" not in args
 def thread_file(thread, name): return Path(f"{thread}.{name}")
 if args[1] == "list":
@@ -59,7 +63,13 @@ else:
     if status == "offline": sys.exit("T3 unavailable")
     provider, model = thread_file(thread, "model").read_text().split()
     info = dict(threadId=thread, latestRunId=run, status=status, link="https://app.t3.codes/threads/test/" + thread, providerInstanceId=provider, model=model)
+    if (project / "t3").is_dir(): info.update(pendingRequestCount=0, settled=False)
     said = "Done."
+    if status == "decision": info.update(status="completed"); said = "**BLOODLINE QUESTION:** Red or blue?"
+    if status == "active": info.update(status="completed", activeRunId=run)
+    if status == "settled": info.update(status="completed", settled=True)
+    if status == "completed-request": info.update(status="completed", pendingRequestCount=1)
+    if status == "background": info.update(status="completed", pendingBackgroundTasks=[dict(kind="command")])
     # T3 says `waiting` for tools and renders too. Only a number above 0 means that somebody has to do something.
     if status == "waiting": info["pendingRequestCount"] = 1
     if status == "render": info.update(status="waiting", pendingRequestCount=0)

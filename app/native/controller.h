@@ -12,6 +12,7 @@
 - (NSArray *)modelsUsedIn:(NSArray *)folders;
 /// What these providers offer: `provider`, `models` and how many `more` there are. One that isn't set up is left out.
 - (NSArray *)modelsOf:(NSArray *)providers in:(NSString *)home title:(NSString *)title error:(NSString **)error;
+- (BOOL)settle:(NSString *)thread run:(NSString *)run;
 @end
 
 id<BLController> bl_controller(NSString *name, NSString *project);

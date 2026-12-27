@@ -11,6 +11,7 @@ import atexit, concurrent.futures, json, math, os, shutil, signal, struct, subpr
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 CACHES = tempfile.mkdtemp(prefix="bl-caches-", dir="/tmp"); atexit.register(shutil.rmtree, CACHES, True)
 os.environ["BLOODLINE_CACHES"] = CACHES
+os.environ["T3CODE_HOME"] = CACHES
 os.environ["BLOODLINE_CONFIG"] = CACHES
 with open(os.path.join(CACHES, "AGENTS.md"), "w") as rules:
     rules.write("Global test preference")
@@ -1930,6 +1931,75 @@ def test_task_question_copied(e):
     finally: shutil.rmtree(copy, ignore_errors=True)
 
 
+def test_task_settlement(e):
+    """Only a published success settles. Retry, reopen and iterate keep the thread and its history."""
+    import t3_server
+    def stop():
+        e.do("close"); e.window.wait(10); e.window.stdout.close()
+    stop()
+    server = t3_server.start(e)
+    try:
+        job = e.task("start", "Draw", "--output", "card.png")
+        thread, key = job["threadId"], job["id"]
+        def show(): return json.loads(e.do("task", "show", key, "--json"))["versions"][-1]
+        run = job["versions"][0]["runId"]
+        for state in ("running", "render", "unknown-wait", "background", "active", "request", "decision", "completed-request", "stale", "failed"):
+            e.write(run, state)
+            expected = "failed" if state == "failed" else "waiting" if "request" in state or state == "decision" else "running"
+            assert show()["status"] == expected and not server.calls, state
+        job = e.task("retry", key)
+        assert job["threadId"] == thread
+        e.write(job["versions"][-1]["runId"], "completed")
+        assert show()["status"] == "failed" and not server.calls  # Missing primary output.
+        job = e.task("retry", key)
+        run = job["versions"][-1]["runId"]
+        paint(e, job)
+        e.write(run, "render")
+        assert show()["status"] == "running" and not server.calls  # File exists, tool still busy.
+        server.fail = True
+        e.write(run, "completed")
+        assert show()["status"] == "completed" and server.calls == [thread]
+        server.fail = False
+        e.open()
+        wait_for(lambda: len(server.calls) == 2, 10)
+        assert show()["status"] == "completed"
+        stop()
+        job = e.task("iterate", key, "Make it blue")
+        assert job["threadId"] == thread and len(job["versions"]) == 2
+        assert job["versions"][0]["status"] == "completed" and server.calls == [thread]*2
+        paint(e, job, "blue")
+        e.open()  # Finished while closed. The background collector alone should settle it.
+        wait_for(lambda: len(server.calls) == 3, 10)
+        assert show()["status"] == "completed" and server.calls == [thread]*3
+        stop()
+        job = e.task("start", "Write a summary")
+        key = job["id"]
+        e.write(job["versions"][0]["runId"], "settled")
+        assert show()["status"] == "completed" and server.calls == [thread]*3
+        # A delayed retry must leave a newer conversation alone.
+        server.fail = True
+        job = e.task("iterate", key, "Shorter")
+        run = job["versions"][-1]["runId"]
+        e.write(run, "completed")
+        assert show()["status"] == "completed" and server.calls[-1] == job["threadId"]
+        server.fail = False
+        e.write(run, "other-request")
+        assert show()["status"] == "completed" and len(server.calls) == 4
+        job = e.task("start", "Write a second summary")
+        key = job["id"]
+        run = job["versions"][0]["runId"]
+        e.write(run, "decision")
+        assert show()["status"] == "waiting" and len(server.calls) == 4
+        e.write(run, "answered")
+        answer = show()
+        assert answer["status"] == "running" and answer["runId"] != run and len(server.calls) == 4
+        e.write(answer["runId"], "completed")
+        assert show()["status"] == "completed" and server.calls[4:] == [job["threadId"]]
+        e.open()
+    finally:
+        server.shutdown(); server.server_close()
+
+
 def test_task_input(e):
     """A tool wait needs no answer. Only requests on this run stop task wait."""
     job = e.task("start", "Render a wide shot", "--output", "wide.mp4", "--at", 1, "--length", 2)
@@ -2082,6 +2152,127 @@ def test_tabs_terminal(w):
         except ProcessLookupError: return True
     wait_for(gone)
     a.poke("text", "pwd > still"); a.poke("key", "enter"); a.wait_for("still", a.dir)
+
+def test_tabs_shots(w):
+    """Edited media, in queue order, with one undo and no change in the source tab."""
+    a, b = w.project("cuts"), w.project("assembly")
+    w.open(a)
+    os.makedirs(a.dir + "/media", exist_ok=True)
+    subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "color=blue:s=640x360:d=4", "-f", "lavfi", "-i", "sine=d=4", "-c:v", "libx264", "-c:a", "aac", a.dir+"/media/game.mp4"], check=True)
+    a.do("add", "media/game.mp4", "--id", "game", "--at", 0, "--length", 1, "--from", 1, "--track", "front")
+    a.do("set", "game", "volume=-6", "scale=0.6", "x=12", "speed=1.2")
+    a.do("add", "media/game.mp4", "--id", "end", "--at", 2, "--length", 1, "--from", 2)
+    a.do("set", "end", "muted=yes")
+    before=a.state()["project"]
+    a.poke("key", "l", "cmd")
+    for name in ["end", "game"]:
+        a.do("select", name)
+        w.click(a, "Queue shot")
+    w.open(b); w.shows(b)
+    b.do("seek", 1)
+    b.poke("key", "l", "cmd")
+    w.click(b, "Paste 2 in a row")
+    wait_for(lambda: b.clip("game"))
+    for i, name in enumerate(["end", "game"]):
+        c=b.clip(name)
+        assert c["start"]==1+i and c["track"]==b.clip("end")["track"]
+        for key, value in a.clip(name).items():
+            if key not in ("src", "start", "track"): assert c[key]==value, (key, c)
+    assert b.clip("end")["src"]==b.clip("game")["src"]
+    b.do("check")
+    b.do("undo"); assert not b.clip("game") and not b.clip("end")
+    b.do("redo"); assert b.clip("game") and b.clip("end")
+    assert a.state()["project"]==before
+
+def test_tabs_global_ready(w):
+    """A loose script shares by explicit opt-in, pins locally and survives owner changes."""
+    w.env["BLOODLINE_CONFIG"] = w.caches
+    a, b = w.project("original"), w.project("another")
+    a.write("library/card.blood", SCRIPT.replace("0xff0000", "0x0000ff"))
+    b.write("library/card.blood", SCRIPT)
+    w.open(a)
+    a.poke("key", "l", "cmd")
+    wait_for(lambda: a.ask("where", "Make global")[0] == 0)
+    w.click(a, "Make global")
+    wait_for(lambda: a.ask("where", "Make global")[0] != 0)
+    w.open(b); w.shows(b)
+    a.do("close")
+    b.poke("key", "l", "cmd")
+    w.click(b, "Global")
+    wait_for(lambda: b.ask("where", "Add at playhead")[0] == 0)
+    assert b.ask("where", "Move")[0] and b.ask("where", "Edit asset")[0]
+    w.click(b, "Play global card.blood")
+    wait_for(lambda: preview(b) and preview(b)["ready"])
+    assert not b.clip("card")
+    b.poke("key", "escape")
+    w.click(b, "Add at playhead")
+    wait_for(lambda: b.clip("card"))
+    assert b.clip("card")["src"].startswith("library/.global/")
+    assert b.read("library/card.blood") == SCRIPT
+    a.write("library/card.blood", SCRIPT)
+    b.do("check")
+    assert alike(pixel(b.still(1), 300, 200), (0, 0, 255))
+
+def test_tabs_global(w):
+    """Share a running task, switch tabs, place, undo and resume after a restart."""
+    w.env["BLOODLINE_CONFIG"] = w.caches
+    a, b = w.project("owner"), w.project("receiver")
+    w.open(a)
+    t = a.task("start", "Blue reaction", "--output", "reaction.mp4", "--at", 0, "--length", 2)
+    before = a.state()["project"]
+    a.poke("key", "l", "cmd")
+    wait_for(lambda: a.ask("where", "Make global")[0] == 0)
+    w.click(a, "Make global")
+    wait_for(lambda: a.ask("where", "Make global")[0] != 0)
+    w.open(b); w.shows(b)
+    b.poke("key", "l", "cmd")
+    w.click(b, "Global")
+    wait_for(lambda: b.ask("where", "Add at playhead")[0] == 0)
+    w.click(b, "Add at playhead")
+    wait_for(lambda: b.clip("reaction"))
+    src = b.clip("reaction")["src"]
+    assert src.startswith("library/.global/") and b.state()["loading"] == [src]
+    b.do("undo"); assert not b.clip("reaction")
+    b.do("redo"); assert b.clip("reaction")["src"] == src
+    b.do("save")
+    w.window.kill(); w.window.wait(); w.window.stdout.close()
+    w.open(b); w.shows(b)
+    assert b.state()["loading"] == [src]
+    b.poke("key", "l", "cmd")
+    w.click(b, "Global")
+    paint(a, t, "blue", "640x360", 5)
+    wait_for(lambda: not b.state()["loading"], 12)
+    assert alike(pixel(b.still(1), 300, 200), (0, 0, 255))
+    assert a.state()["project"] == before and not tasks(b)
+    assert tasks(a)[0]["id"] == t["id"]
+    w.click(b, "Add at playhead")
+    wait_for(lambda: b.clip("reaction-2"))
+    assert b.clip("reaction-2")["src"] == src
+
+def test_tabs_global_question(w):
+    """What an asset of another project asks can be read here, and one press leads to where it's answered."""
+    w.env["BLOODLINE_CONFIG"] = w.caches
+    a, b = w.project("asks"), w.project("waits")
+    w.open(a); t = a.task("start", "Draw a boat", "--output", "card.png")
+    a.poke("key", "l", "cmd"); wait_for(lambda: shows(a, "Make global")); w.click(a, "Make global"); wait_for(lambda: not shows(a, "Make global"))
+    w.open(b); w.shows(b); b.do("seek", 0); b.poke("key", "l", "cmd"); w.click(b, "Global")
+    wait_for(lambda: shows(b, "Add at playhead")); w.click(b, "Add at playhead"); wait_for(lambda: b.clip("card"))
+    b.do("set", "card", "length=4"); a.write(t["versions"][0]["runId"], "question")
+    wait_for(lambda: shows(b, "Answer"), 12); w.click(b, "Answer")
+    there = "Open it in " + os.path.basename(a.dir); wait_for(lambda: shows(b, there))
+    # Nothing here pretends that it could be done here.
+    for x in ("Send answer", "Your answer", "Stop this task", "What should be different?"): assert not shows(b, x), x
+    w.click(b, there); w.shows(a); wait_for(lambda: shows(a, "Your answer")); time.sleep(0.3)
+    a.poke("text", "Blue"); w.click(a, "Send answer")
+    wait_for(lambda: tasks(a)[0]["versions"][0]["status"] == "running"); assert "Blue" in a.sent(t["threadId"], "message")
+    # It fails. The block has no retry of its own, and the way there is the same.
+    a.write(tasks(a)[0]["versions"][0]["runId"], "failed"); w.open(b); w.shows(b)
+    wait_for(lambda: "original project" in b.do("state"), 12); wait_for(lambda: shows(b, there)); assert not shows(b, "Retry") and not shows(b, "Try again")
+    w.click(b, there); w.shows(a); wait_for(lambda: shows(a, "Try again")); w.click(a, "Try again")
+    wait_for(lambda: tasks(a)[0]["versions"][0]["status"] == "running")
+    paint(a, tasks(a)[0]); w.open(b); w.shows(b); wait_for(lambda: not b.state()["loading"], 12)
+    assert alike(pixel(b.still(1), 300, 200), (0, 255, 255))
+
 
 def test_tabs_loading(w):
     """Whoever works in one tab sees how the assets of the others are doing."""

@@ -31,6 +31,9 @@ pub struct Facts {
     text: str = ""
     model: str = ""
     link: str = ""
+    /// A global asset of another project: its folder, and what the asset is called there.
+    owner: str = ""
+    there: str = ""
 }
 
 pub struct Detail {
@@ -65,7 +68,7 @@ pub struct Models {
 pub struct Errand { kind: str, about: str, args: Vec<str> }
 
 @derive(Copy, Eq)
-pub enum Sheet { Close, Send, Change, Retry, Stop, Swap, Models, Usual, NoUsual, Link }
+pub enum Sheet { Close, Send, Change, Retry, Stop, Swap, Models, Usual, NoUsual, Link, Owner }
 
 /// The words of a field in the library.
 @derive(Copy, Eq)
@@ -112,6 +115,7 @@ pub fn Ui.sheet(mut u: Ui, what: Sheet) {
             if u.models.open { u.models.bad = ""; if !u.models.asking { u.models.asking = true; u.errands.push(Errand { kind: "models", about: "", args: ["task", "model", "--json"] }) } }
         }
         .Usual => { if u.detail.model.len() > 0 { let m = u.detail.model.clone(); u.wishes.push(.Usual { model: move m }) } }
+        .Owner => { if u.detail.facts.owner.len() > 0 { let (dir, src) = (u.detail.facts.owner.clone(), u.detail.facts.there.clone()); u.wishes.push(.OpenOwner { dir: move dir, src: move src }) } }
         .NoUsual => u.wishes.push(.Usual { model: "" })
         .Send => {
             let words = u.detail.answer.trim().replace("\n", " ")
@@ -305,7 +309,7 @@ pub fn asset_sheet(mut v: ui.View<Msg>, u: Ui) {
                 // The last ones. More don't fit.
                 for n in (if f.versions > 7 { f.versions - 6 } else { 1 })..f.versions + 1 {
                     let st = if n == f.version { picked_chip(mut v) } else { chip(mut v) }
-                    v.button_box("v$n", "v$n", .Fixed { pt: 34.0 }, .Fill, st, .OpenAsset { src: "library/${f.id}/v$n/${f.name}" })
+                    v.button_box("v$n", "v$n", .Fixed { pt: 34.0 }, .Fill, st, .OpenAsset { src: if f.owner.len() > 0 { "library/.global/${f.src.split("/").get(2) ?? ""}/v$n/${f.name}" } else { "library/${f.id}/v$n/${f.name}" } })
                 }
             }
         }
@@ -314,13 +318,17 @@ pub fn asset_sheet(mut v: ui.View<Msg>, u: Ui) {
         if f.question.len() > 0 {
             v.col("ask", ui.Box { w: .Fill, h: .Hug, gap: 7.0, style: v.style(ui.Style { radius: 7.0, bg: .Some(hue(RAISED)), pad: ui.Insets.xy(9.0, 9.0) }) }) { mut v =>
                 passage(mut v, "question", "THE AGENT ASKS", f.question, TEXT)
-                writing(mut v, "Your answer", d.answer, .Answer, .Sheet { what: .Send })
-                if u.at_it(f.id) { say(mut v, "sending", "Sending…", 12.0, 0xffd23e, ui.FACE_MEDIUM) }
-                else { v.button_box("send", "Send answer", .Fill, .Fixed { pt: 26.0 }, main_chip(mut v), .Sheet { what: .Send }) }
+                if f.mine { writing(mut v, "Your answer", d.answer, .Answer, .Sheet { what: .Send }) }
+                if f.mine && u.at_it(f.id) { say(mut v, "sending", "Sending…", 12.0, 0xffd23e, ui.FACE_MEDIUM) }
+                else if f.mine { v.button_box("send", "Send answer", .Fill, .Fixed { pt: 26.0 }, main_chip(mut v), .Sheet { what: .Send }) }
             }
-        } else if f.state == "waiting" {
+        } else if f.state == "waiting" && f.owner.len() == 0 {
             passage(mut v, "elsewhere", "", "T3 Code wants a permission, or its agent asked with a tool of its own. Only T3 Code's window can answer that. You can also stop the task here and try again.", TEXT)
             if f.link.starts_with("https://") { v.button_box("link", "Open in T3 Code", .Fill, .Fixed { pt: 26.0 }, chip(mut v), .Sheet { what: .Link }) }
+        }
+        if f.owner.len() > 0 {
+            passage(mut v, "owner", "", "This belongs to ${file_name(f.owner)}. Answers, another try and changes happen there, and arrive here by themselves.", QUIET)
+            v.button_box("owner-open", "Open it in ${file_name(f.owner)}", .Fill, .Fixed { pt: 26.0 }, if f.question.len() > 0 || f.status == "failed" { main_chip(mut v) } else { chip(mut v) }, .Sheet { what: .Owner })
         }
         if f.status == "failed" && f.error.len() > 0 { passage(mut v, "error", "WHAT WENT WRONG", f.error, ALARM) }
         if f.notice.len() > 0 { passage(mut v, "notice", "", f.notice, 0xffd23e) }
