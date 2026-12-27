@@ -434,13 +434,14 @@ pub fn compatible(old: str, src: str) -> bool {
 priv fn Ui.swap_media(mut u: Ui, id: str, src: str, from: Option<f64>) needs { Mac } fails { Oops } {
     let p = u.e.p.clone()
     let i = replace_media(mut p, u.dir, id, src, from)?
+    let waiting = p.clips[i].next == src
     let begin = p.clips[i].from
     let start = p.clips[i].start
     u.e.commit(move p, "", u.now)?
     u.preview = .None
     u.playing = false
     u.at = start
-    u.tell("$id · $src from ${short(begin)}s", false)
+    u.tell(if waiting { "$id · Updating when $src is ready." } else { "$id · $src from ${short(begin)}s" }, false)
 }
 
 pub fn replace_media(mut p: Project, dir: str, id: str, src: str, from: Option<f64>) -> u64 needs { Mac } fails { Oops } {
@@ -448,7 +449,21 @@ pub fn replace_media(mut p: Project, dir: str, id: str, src: str, from: Option<f
     let c = p.clips[i].clone()
     if !compatible(c.src, src) { fail oops("Choose a matching media type.") }
     if src.starts_with("library/.global/") { global_asset(dir, "take", src)? }
+    if !from.is_some() && !src.starts_with("library/.global/") && can_wait_for(dir, src) {
+        if Mac.stamp("$dir/${c.src}") == 0i64 { fail oops("Choose a block with an existing source.") }
+        p.clips[i].next = src.clone()
+        return i
+    }
+    let begin = media_in(c, dir, src, from)?
+    if c.src != src { p.clips[i].src = src.clone(); p.clips[i].asset = ""; p.clips[i].next = "" }
+    p.clips[i].from = begin
+    i
+}
+
+/// Recheck the current cut on arrival. It may have been trimmed or retimed while waiting.
+pub fn media_in(c: Clip, dir: str, src: str, from: Option<f64>) -> f64 needs { Mac } fails { Oops } {
     let path = "$dir/$src"
+    if !(real_of(path) ?? "").starts_with("$dir/") { fail oops("Choose ready media or a loading Library task in this project.") }
     let begin = from ?? c.from
     if kind_of(src) is .Picture {
         if Mac.size(path) == 0i64 { fail oops("Can't read $src.") }
@@ -463,9 +478,7 @@ pub fn replace_media(mut p: Project, dir: str, id: str, src: str, from: Option<f
             begin = 0.0
         }
     }
-    if c.src != src { p.clips[i].src = src.clone(); p.clips[i].asset = ""; p.clips[i].next = "" }
-    p.clips[i].from = begin
-    i
+    begin
 }
 
 /// What a press asks for that needs files or other programs.

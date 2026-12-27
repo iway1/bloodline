@@ -10,7 +10,7 @@ import sys
 SCRIPT = Path(__file__).resolve()
 BIN = SCRIPT.parents[1] / "target/bloodline"
 MODEL = "claude-haiku-5-5"
-FIELDS = ["src", "volume", "pitch", "muted", "opacity", "scale", "x", "y", "turn", "fade_in", "fade_out"]
+FIELDS = ["src", "cancel_replace", "volume", "pitch", "muted", "opacity", "scale", "x", "y", "turn", "fade_in", "fade_out"]
 
 
 def run(args, cwd, already=()):
@@ -60,9 +60,9 @@ def schema(**properties):
 
 
 TOOLS = [
-    dict(name="timeline", description="Read this video's current project, token and Library. Use exact clip ids and ready src paths.",
+    dict(name="timeline", description="Read this video's current project, token and Library. Use exact clip ids and ready or loading src paths. A clip’s next is its reserved replacement.",
          inputSchema=schema()),
-    dict(name="apply", description="One undoable batch. Group clip ids with the same change in ids. Use a ready local library/ or media/ src for compatible replacements. "
+    dict(name="apply", description="One undoable batch. Group clip ids with the same change in ids. Set src to compatible ready local media/ or library/ media or the exact loading Library src. Loading reserves next on the existing clip until delivery. cancel_replace=yes clears next without stopping the task. "
          "Other values are strings: volume in dB, pitch in semitones (-24 to 24, first enabled pitch effect, absent means 0), muted yes/no, opacity 0–1, scale multiplier, x/y pixels, turn degrees, fades seconds.",
          inputSchema=schema(token=dict(type="string"), edits=dict(type="array", minItems=1, items=schema(
              ids=dict(type="array", items=dict(type="string"), minItems=1),

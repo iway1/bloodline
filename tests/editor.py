@@ -1525,6 +1525,135 @@ def open_library(e, label):
     wait_for(lambda: shows(e, label))
 
 
+def test_replace_pending(e):
+    """Library reserves the existing block. Cancellation and undo detach it from late delivery."""
+    movie(e, "media/old.mp4")
+    e.do("add", "media/old.mp4", "--at", 0, "--length", 2, "--track", "front")
+    e.do("select", "old")
+    task = e.task("start", "Still", "--output", "new.png")
+    src = task["versions"][0]["src"]
+    before = e.state()["project"]
+    open_library(e, "Replace")
+    click_button(e, "Replace")
+    assert e.clip("old")["next"] == src and "still shows" in e.do("check")
+    assert alike(pixel(e.still(1), 300, 180), (0, 0, 255))
+    e.do("undo")
+    assert e.state()["project"] == before
+    e.do("redo")
+    click_button(e, "Cancel replacement")
+    assert e.state()["project"] == before
+    paint(e, task)
+    wait_for(lambda: json.loads(e.do("library", "--json"))[0]["status"] == "ready")
+    time.sleep(0.7)
+    assert e.state()["project"] == before
+
+
+def test_replace_pending_mcp(e):
+    """Use the project server. A stale or invalid batch never reserves a block. Delivery respects later edits."""
+    movie(e, "media/old.mp4", seconds=6)
+    e.do("add", "media/old.mp4", "--at", 1, "--from", 2, "--length", 2, "--track", "front")
+    e.do("set", "old", "speed=1.5", "muted=yes", "x=12", "y=-8", "scale=1.2", "turn=4", "volume=-4")
+    e.do("fx", "old", "add", "blur", "radius=2")
+    task = e.task("start", "New shot", "--output", "new.mp4")
+    with subprocess.Popen([sys.executable, ROOT + "/native/quick.py", "serve", e.dir], env=e.env,
+                          stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True) as proc:
+        def call(name, fail=False, **arguments):
+            msg = dict(jsonrpc="2.0", id=1, method="tools/call", params=dict(name=name, arguments=arguments))
+            print(json.dumps(msg), file=proc.stdin, flush=True)
+            result = json.loads(proc.stdout.readline())["result"]
+            assert result["isError"] == fail, result
+            return result["content"][0]["text"]
+        def read(): return json.loads(call("timeline"))
+        state = read()
+        row, = state["library"]
+        assert row["status"] == "loading"
+        src = row["src"]
+        edit = dict(ids=["old"], field="src", value=src)
+        e.do("set", "title", "opacity=0.7")
+        before = e.state()["project"]
+        assert "changed" in call("apply", True, token=state["token"], edits=[edit])
+        token = read()["token"]
+        for bad in (dict(edit, value="library/missing.mp4"), dict(edit, ids=["title"]), dict(edit, value="library/.global/x/v1/test.mp4")):
+            call("apply", True, token=token, edits=[edit, bad])
+        assert e.state()["project"] == before
+        call("apply", token=token, edits=[edit])
+        assert e.clip("old")["next"] == src
+        call("apply", token=read()["token"], edits=[dict(edit, field="cancel_replace", value="yes")])
+        assert e.state()["project"] == before
+        call("apply", token=read()["token"], edits=[edit])
+        e.do("trim", "old", "--length", 1.5)
+        e.do("set", "title", "opacity=0.3")
+        e.do("set", "old", "y=18")
+        pending = read()
+        original = pending["project"]
+        shot = next(c for c in original["clips"] if c["id"] == "old")
+        assert shot.pop("next") == src
+        paint(e, task, seconds=3)
+        wait_for(lambda: e.clip("old")["src"] == src)
+        call("apply", True, token=pending["token"], edits=[edit])
+        delivered = e.state()["project"]
+        new = next(c for c in delivered["clips"] if c["id"] == "old")
+        assert new.get("from", 0) == 0 and "next" not in new
+        new.update(src=shot["src"], **{"from": shot["from"]})
+        assert delivered == original
+        e.do("undo")
+        time.sleep(0.8)
+        assert e.state()["project"] == original
+        e.do("redo")
+        assert e.clip("old")["src"] == src
+
+
+def test_replace_pending_group(e):
+    """Delivery of one asset respects later edits to individual cuts and never resurrects a removed block."""
+    movie(e, "media/old.mp4", seconds=5)
+    movie(e, "media/other.mp4", "yellow")
+    for i in range(4):
+        e.do("add", "media/old.mp4", "--at", 3 * i, "--length", 1, "--id", f"cut{i}", "--track", "front")
+    task = e.task("start", "Shared take", "--output", "take.mp4")
+    src = task["versions"][0]["src"]
+    edits = [word for i in range(4) for word in (f"cut{i}", "src", src)]
+    e.do("task-apply", json.loads(e.do("task-state"))["token"], *edits)
+    e.do("trim", "cut1", "--length", 3)
+    e.do("remove", "cut2")
+    e.do("set", "cut3", "src=media/other.mp4")
+    expected = e.state()["project"]
+    for c in expected["clips"]: c.pop("next", None)
+    paint(e, task, seconds=2)
+    wait_for(lambda: e.clip("cut0")["src"] == src)
+    delivered = e.state()["project"]
+    next(c for c in delivered["clips"] if c["id"] == "cut0")["src"] = "media/old.mp4"
+    assert delivered == expected
+    e.do("undo")
+    assert e.state()["project"] == expected
+
+
+def test_replace_pending_failure(e):
+    """Failure and stop retain the original. A retry can deliver but a short file cannot break the cut."""
+    movie(e, "media/old.mp4")
+    e.do("add", "media/old.mp4", "--at", 0, "--length", 2, "--track", "front")
+    before = e.state()["project"]
+    for status in ("failed", "stop", "short"):
+        task = e.task("start", "Shot", "--output", status + ".mp4")
+        v = task["versions"][0]
+        e.do("task-apply", json.loads(e.do("task-state"))["token"], "old", "src", v["src"])
+        if status == "short":
+            paint(e, task, seconds=1)
+            wait_for(lambda: "next" not in e.clip("old"))
+        else:
+            if status == "stop": e.do("task", "stop", task["id"])
+            else: e.write(v["runId"], "failed")
+            wait_for(lambda: "UPDATE FAILED" in e.do("state"))
+            assert e.clip("old")["src"] == "media/old.mp4"
+            if status == "failed":
+                e.do("task", "retry", task["id"])
+                wait_for(lambda: e.state()["placeholders"][0]["status"] == "running")
+                paint(e, json.loads(e.do("task", "show", task["id"], "--json")), seconds=3)
+                wait_for(lambda: e.clip("old")["src"] == v["src"])
+                e.do("undo")
+            else: e.do("set", "old", "next=")
+        assert e.state()["project"] == before
+
+
 def test_replace_media(e):
     """Replace a non-Library shot, preserve the entire cut, then choose an exact source frame."""
     movie(e, "media/stomp.mp4", "green", 7)

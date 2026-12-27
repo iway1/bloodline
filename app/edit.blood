@@ -252,12 +252,25 @@ pub fn Edit.close_gap(mut e: Edit, id: str, now: u64) fails { Oops } {
 
 /// Puts a delivered version where its blocks waited for it, as one step back. No step before or after it
 /// waits any more, or taking one back would bring the new version again.
-pub fn Edit.arrive(mut e: Edit, next: str, src: str, asset: str, now: u64) fails { Oops } {
+pub fn Edit.arrive(mut e: Edit, dir: str, next: str, src: str, asset: str, now: u64) -> str needs { Mac } fails { Oops } {
     let p = e.p.clone()
-    for c in mut p.clips { if c.next == next { c.src = src.clone(); c.asset = asset.clone(); c.next = "" } }
-    e.p.forget(next)
-    for q in mut e.undo { q.forget(next) }
+    let skipped: str = ""
+    for c in mut p.clips {
+        if c.next != next { continue }
+        c.next = ""
+        if !is_script(c.src) || !is_script(src) {
+            try {
+                if !compatible(c.src, src) { fail oops("Choose a matching media type.") }
+                let begin = media_in(c, dir, src, .None)?
+                c.from = begin
+            } catch { Oops { said } => { skipped.push("${c.id} kept its source. $said "); continue } }
+        }
+        c.src = src.clone()
+        c.asset = asset.clone()
+    }
     e.commit(move p, "", now)?
+    for q in mut e.undo { q.forget(next) }
+    skipped
 }
 priv fn Project.forget(mut p: Project, next: str) { for c in mut p.clips { if c.next == next { c.next = "" } } }
 
