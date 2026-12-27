@@ -247,6 +247,18 @@ priv fn tools(mut v: ui.View<Msg>, u: Ui) {
         v.rect("grip", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { bg: .Some(hue(SURFACE)) }) })
         v.on_drag { ev => .Some(.Tall { ev }) }
         v.row("row", ui.Box { w: .Fill, h: .Fill, align: .Center, gap: 2.0, style: v.style(ui.Style { pad: ui.Insets.xy(10.0, 0.0) }) }) { mut v =>
+            if u.e.p.clip(u.pick) is .Some(i) {
+                let c = u.e.p.clips[i]
+                if kind_of(c.src) is .Sound || kind_of(c.src) is .Video {
+                    press(mut v, "mute", if c.muted { "Unmute clip" } else { "Mute clip" }, if c.muted { "speaker.slash.fill" } else { "speaker.wave.2.fill" }, if c.muted { "Muted" } else { "Clip volume" }, c.muted, .MuteClip)
+                    press(mut v, "quieter", "Lower clip volume", "minus", "", false, .Quieter)
+                    v.row("level", ui.Box { w: .Fixed { pt: 94.0 }, h: .Fill, align: .Center, justify: .Center }) { mut v =>
+                        say(mut v, "db", "${short(c.volume)} dB", 12.0, TEXT, ui.FACE_MONO)
+                    }
+                    press(mut v, "louder", "Raise clip volume", "plus", "", false, .Louder)
+                    press(mut v, "reset", "Reset clip volume", "arrow.counterclockwise", "Reset", false, .ResetVolume)
+                }
+            }
             v.row("news", ui.Box { w: .Fill, h: .Fill, align: .Center, pad: ui.Insets.xy(14.0, 0.0) }) { mut v =>
                 if u.said.len() > 0 && u.now - u.said_ns < 9000000000 { say(mut v, "said", u.said, 12.5, if u.bad { ALARM } else { QUIET }, ui.FACE_REGULAR) }
                 // An agent that only sees the screen finds the way from here.

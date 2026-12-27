@@ -88,6 +88,8 @@ The first time it opens, `app/native/terminal.m` starts macOS's interactive zsh 
 
 ## Sound
 
+Select a video or sound block to see **Clip volume** above the timeline. Minus and plus change the selected clip by 1 dB per click, from -60 to 24 dB. Reset restores 0 dB. The speaker toggles mute independently. Each click commits one undo step. For a game recording with clip ID `game`, `bloodline set game volume=-6` sets the same field to -6 dB. The waveform and mixer both use that value, leaving other clips on the track alone.
+
 The same mixer makes the sound for playback and for the export, so what you hear is what you get. Effects run in blocks of a few milliseconds, clip by clip, then track by track, then for the whole video. A track that ducks is mixed after all others, so it doesn't matter where it lies. Only pitch and loudness need a whole clip before they can start. During playback the sound is the clock, and pictures that come too late are skipped.
 
 ## What scripts may do

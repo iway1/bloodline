@@ -28,7 +28,7 @@ pub enum Msg {
 }
 
 @derive(Copy, Eq)
-pub enum Act { Play, First, Last, Back, On, BackMore, OnMore, Split, Delete, CloseGap, Twice, Undo, Redo, In, Out, Fit, New, Export, Nothing, Snap, Allow, Catalog, Folder, Terminal, NewTab, CopyTab, EndTab, NextTab, TabBefore, Order, SendOrder }
+pub enum Act { Play, First, Last, Back, On, BackMore, OnMore, Quieter, Louder, ResetVolume, MuteClip, Split, Delete, CloseGap, Twice, Undo, Redo, In, Out, Fit, New, Export, Nothing, Snap, Allow, Catalog, Folder, Terminal, NewTab, CopyTab, EndTab, NextTab, TabBefore, Order, SendOrder }
 
 /// What the window asks of the part that can reach files and other programs.
 pub enum Wish { Allow, New, Export, Seek, Folder, CopyBlock { id: str, split: bool }, BloodAction { src: str, what: str }, Reveal { src: str }, UseAsset { src: str, replace: bool }, Retry { task: str }, Order { words: str, end: str }, Tab { i: u64 }, CloseTab { i: u64 }, OpenTab, CopyTab }
@@ -211,6 +211,18 @@ pub fn Ui.act(mut u: Ui, what: Act) {
         .On => u.step(step)
         .BackMore => u.step(-1.0)
         .OnMore => u.step(1.0)
+        .Quieter | .Louder | .ResetVolume | .MuteClip => {
+            if u.e.p.clip(u.pick) is .Some(i) {
+                let p = u.e.p.clone()
+                if what is .MuteClip { p.clips[i].muted = !p.clips[i].muted }
+                else if what is .ResetVolume { p.clips[i].volume = 0.0 }
+                else {
+                    let by: f64 = if what is .Quieter { -1.0 } else { 1.0 }
+                    p.clips[i].volume = std.num.clamp<f64>(p.clips[i].volume + by, -60.0, 24.0)
+                }
+                u.commit(move p, "")
+            }
+        }
         .Split => {
             // The chosen clip if the playhead is over it, otherwise everything below the playhead on any track.
             let all: Vec<str> = []
