@@ -644,7 +644,7 @@ priv fn watch(mut v: ui.View<Msg>, u: Ui, src: str) {
     let still = kind_of(src) is .Picture
     v.stack("watch", ui.Box { w: .Fixed { pt: 28.0 }, h: .Fill }) { mut v =>
         let st = v.style(ui.Style { font: ui.Font.sized(0.0, 0u8), radius: 5.0, bg: .Some(if on { faint(BLOOD, 0.28) } else { faint(0xffffff, 0.07) }), hover_bg: .Some(if on { faint(BLOOD, 0.36) } else { faint(0xffffff, 0.15) }) })
-        v.button_box("go", "${if still { "View" } else if plays { "Pause" } else { "Play" }} $src", .Fill, .Fill, st, .Preview { src: src.clone() })
+        v.button_box("go", "${if still { "View" } else if plays { "Pause" } else { "Play" }} ${if src.starts_with("library/.global/") { "global ${file_name(src)}" } else { src.clone() }}", .Fill, .Fill, st, .Preview { src: src.clone() })
         v.describe(if on { ui.SELECTED } else { 0u8 }, "")
         v.col("face", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }) { mut v => v.decorative(); v.system_symbol("s", if still { "eye.fill" } else if plays { "pause.fill" } else { "play.fill" }, 14.0, 10.5, ui.FACE_MEDIUM, ui.IconTint.Color { color: hue(TEXT) }) }
     }

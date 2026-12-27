@@ -1772,6 +1772,10 @@ def test_tabs_global_ready(w):
     w.click(b, "Global")
     wait_for(lambda: b.ask("where", "Add at playhead")[0] == 0)
     assert b.ask("where", "Move")[0] and b.ask("where", "Edit asset")[0]
+    w.click(b, "Play global card.blood")
+    wait_for(lambda: preview(b) and preview(b)["ready"])
+    assert not b.clip("card")
+    b.poke("key", "escape")
     w.click(b, "Add at playhead")
     wait_for(lambda: b.clip("card"))
     assert b.clip("card")["src"].startswith("library/.global/")
