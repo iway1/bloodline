@@ -1573,8 +1573,8 @@ def test_task_question(e):
     e.write(now["versions"][0]["runId"], "answered"); wait_for(lambda: "running" in e.do("task", "show", key))
     now = json.loads(e.do("task", "show", key, "--json"))
     assert now["versions"][0]["runId"] == f"{thread}:4"
-    # A run that winds down is still running, and what only T3 Code can answer says so.
-    e.write(now["versions"][0]["runId"], "winding"); assert "running" in e.do("task", "show", key)
+    # A run that waits for a tool is still running, and what only T3 Code can answer says so.
+    e.write(now["versions"][0]["runId"], "render"); assert "running" in e.do("task", "show", key)
     e.write(now["versions"][0]["runId"], "waiting"); assert "only its window" in e.do("task", "show", key)
     assert "https://" in e.refuse("task", "answer", key, "Yes")
     paint(e, now); wait_for(lambda: not e.state()["placeholders"]); e.do("check")
@@ -1595,6 +1595,22 @@ def test_task_question_copied(e):
         e.do("task", "answer", key, "Blue"); paint(e, json.loads(e.do("task", "show", key, "--json")))
         wait_for(lambda: "completed" in e.do("task", "show", key, "--project", copy)); assert os.path.exists(f"{copy}/{task['versions'][0]['src']}")
     finally: shutil.rmtree(copy, ignore_errors=True)
+
+
+def test_task_input(e):
+    """A tool wait needs no answer. Only requests on this run stop task wait."""
+    job = e.task("start", "Render a wide shot", "--output", "wide.mp4", "--at", 1, "--length", 2)
+    run = job["versions"][0]["runId"]
+    for flag, expected in [("render", "running"), ("unknown-wait", "running"),
+                           ("other-request", "running"), ("request", "waiting"),
+                           ("render", "running"), ("waiting", "waiting")]:
+        e.write(run, flag)
+        # The window can already be polling the previous state when the flag changes.
+        wait_for(lambda: json.loads(e.do("task", "show", job["id"], "--json"))["versions"][0]["status"] == expected)
+        row = json.loads(e.do("library", "--json"))[0]
+        assert row["status"] == "loading" and row["state"] == expected, row
+        wait_for(lambda: any(g["status"] == expected for g in e.state()["placeholders"]))
+    assert "waiting" in e.do("task", "wait", job["id"])
 
 
 def test_task_results(e):

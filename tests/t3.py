@@ -58,9 +58,12 @@ else:
     provider, model = thread_file(thread, "model").read_text().split()
     info = dict(threadId=thread, latestRunId=run, status=status, link="https://app.t3.codes/threads/test/" + thread, providerInstanceId=provider, model=model)
     said = "Done."
-    # T3 says `waiting` for both. Only a number above 0 means that somebody has to do something.
-    info["pendingRequestCount"] = int(status == "waiting")
-    if status == "winding": info["status"] = "waiting"
+    # T3 says `waiting` for tools and renders too. Only a number above 0 means that somebody has to do something.
+    if status == "waiting": info["pendingRequestCount"] = 1
+    if status == "render": info.update(status="waiting", pendingRequestCount=0)
+    if status == "unknown-wait": info.update(status="waiting")
+    if status == "other-request": info.update(status="waiting", pendingRequestCount=1, latestRunId="other")
+    if status == "request": info.update(status="running", pendingRequestCount=1)
     if status == "stale": info.update(status="completed", latestRunId="earlier")
     # The agent asks as it was told to. `answered` is when somebody replied in T3 Code itself, so there's a newer run.
     if status in ("question", "answered"):

@@ -91,12 +91,12 @@ id<BLController> bl_controller(NSString *name, NSString *project) {
         if ([m[@"role"] isEqual:@"assistant"] && [m[@"runId"] isEqual:run] && [m[@"text"] isKindOfClass:NSString.class]) reply = m[@"text"];
     }
     NSString *status = @"running";
-    // T3 also calls a run `waiting` while it winds down and nobody is asked anything. The count tells them apart.
-    NSNumber *requests = [info[@"pendingRequestCount"] isKindOfClass:NSNumber.class] ? info[@"pendingRequestCount"] : nil;
-    if (requests ? requests.integerValue > 0 : [state containsString:@"waiting"]) status = @"waiting";
-    else if ([info[@"latestRunId"] isEqual:run]) {
+    if ([info[@"latestRunId"] isEqual:run]) {
+        // T3 also waits on tools and renders. Only an outstanding request needs a person.
+        NSNumber *requests = [info[@"pendingRequestCount"] isKindOfClass:NSNumber.class] ? info[@"pendingRequestCount"] : nil;
         if ([@[@"completed", @"idle", @"success"] containsObject:state]) status = @"completed";
         else if ([@[@"failed", @"error", @"cancelled", @"canceled", @"interrupted", @"stopped"] containsObject:state]) status = @"failed";
+        else if (requests.integerValue > 0) status = @"waiting";
     } else if (reply.length) status = @"completed";
     NSMutableDictionary *answer = [@{@"status":status, @"reply":reply, @"link":info[@"link"] ?: @""} mutableCopy];
     if ([info[@"latestRunId"] isKindOfClass:NSString.class]) answer[@"latest"] = info[@"latestRunId"];
