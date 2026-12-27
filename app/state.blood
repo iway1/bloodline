@@ -53,10 +53,10 @@ pub enum Msg {
 }
 
 @derive(Copy, Eq)
-pub enum Act { QueueShot, PasteShots, ClearShots, Play, First, Last, Back, On, BackMore, OnMore, Quieter, Louder, ResetVolume, LowerPitch, RaisePitch, ResetPitch, MuteClip, Split, Delete, CloseGap, Twice, Undo, Redo, In, Out, Fit, New, Export, Nothing, Snap, Allow, LocalAssets, GlobalAssets, Catalog, Folder, Terminal, NewTab, CopyTab, EndTab, NextTab, TabBefore, NewTask, CancelTask, Order, SendOrder, NewFolder, SaveFolder, RemoveFolder, PreviewPlay, PreviewEnd, Inspector, Effects, CheckProject, Measure, ChangeBlock, Import, StopExport, Watch, PlaceOrder }
+pub enum Act { QueueShot, PasteShots, ClearShots, Play, First, Last, Back, On, BackMore, OnMore, Quieter, Louder, ResetVolume, LowerPitch, RaisePitch, ResetPitch, MuteClip, Split, Delete, CloseGap, Twice, Undo, Redo, In, Out, Fit, New, Export, Nothing, Snap, Allow, LocalAssets, GlobalAssets, Catalog, Folder, Terminal, NewTab, CopyTab, EndTab, NextTab, TabBefore, NewTask, CancelTask, Order, SendOrder, NewFolder, SaveFolder, RemoveFolder, PreviewPlay, PreviewEnd, Inspector, Effects, CheckProject, Measure, StopMeasure, ChangeBlock, Import, StopExport, Watch, PlaceOrder }
 
 /// What the window asks of the part that can reach files and other programs.
-pub enum Wish { SwapMedia { id: str, src: str, from: Option<f64> }, OpenOwner { dir: str, src: str }, PreviewGlobal { src: str }, QueueShot, PasteShots, ClearShots, Promote { src: str }, Organize { remove: bool }, Allow, New, Export, Seek, Folder, CopyBlock { id: str, split: bool }, BloodAction { src: str, what: str }, Reveal { src: str }, UseAsset { src: str, replace: bool }, Retry { task: str }, Order { words: str, end: str }, Tab { i: u64 }, CloseTab { i: u64 }, OpenTab, CopyTab, Look, Asset { what: Sheet }, Usual { model: str }, Run { words: Vec<str> }, ChangeBlock { id: str, words: str }, Import, StopExport }
+pub enum Wish { SwapMedia { id: str, src: str, from: Option<f64> }, OpenOwner { dir: str, src: str }, PreviewGlobal { src: str }, QueueShot, PasteShots, ClearShots, Promote { src: str }, Organize { remove: bool }, Allow, New, Export, Seek, Folder, CopyBlock { id: str, split: bool }, BloodAction { src: str, what: str }, Reveal { src: str }, UseAsset { src: str, replace: bool }, Retry { task: str }, Order { words: str, end: str }, Tab { i: u64 }, CloseTab { i: u64 }, OpenTab, CopyTab, Look, Asset { what: Sheet }, Usual { model: str }, Run { words: Vec<str> }, ChangeBlock { id: str, words: str }, Import, StopMeasure, StopExport }
 
 @derive(Copy, Eq)
 pub enum Part { All, Start, End }
@@ -364,7 +364,8 @@ pub fn Ui.act(mut u: Ui, what: Act) {
         .Inspector => u.look_at.open = !u.look_at.open
         .Effects => u.look_at.adding = !u.look_at.adding
         .CheckProject => { if !u.at_it("check") { u.errands.push(Errand { kind: "check", about: "check", args: ["task-check"] }) } }
-        .Measure => { if !u.at_it("levels") { u.errands.push(Errand { kind: "levels", about: "levels", args: ["task-levels"] }) } }
+        .StopMeasure => u.wishes.push(.StopMeasure)
+        .Measure => { if !u.at_it("levels") { u.look_at.started = 0; u.errands.push(Errand { kind: "levels", about: "levels", args: ["task-levels"] }) } }
         .ChangeBlock => u.wishes.push(.ChangeBlock { id: u.pick.clone(), words: u.look_at.change.clone() })
         .Import => u.wishes.push(.Import)
         .StopExport => u.wishes.push(.StopExport)

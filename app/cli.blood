@@ -524,6 +524,7 @@ These work with the editor open or closed. They find the project in this folder 
                                 A timeline can have any number of videos, but at most 32 different ones at the same moment.
   still [file.png] [--at 2.5]   a picture of the video at that time. --at 0.5,2,3.5 puts several into one, and --width 960 makes it smaller.
   levels                        Measure loudness in the video Inspector. Integrated LUFS and peak dBFS per track and overall.
+                                Stop measuring cancels the report. New Task levels times out after three minutes.
   export [file.mp4]             the finished movie, with sound. A source overrun alone does not block export.
 
   library [list]                assets, versions and loading states in this project. All library and task commands take --json.

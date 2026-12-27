@@ -552,6 +552,16 @@ priv fn Tab.grant(mut t: Tab, move x: Wish, hidden: bool) needs { std.sys.Fs, st
             if t.u.refresh_pending() { t.drawn = -1i64 }
         }
         .Import => { if !hidden { Mac.pick_files() } }
+        .StopMeasure => {
+            for i in 0..t.u.errands.len() {
+                if t.u.errands[i].kind != "levels" { continue }
+                if i == 0 && t.errand { Mac.job_stop(ERRAND); t.errand = false }
+                let _ = t.u.errands.remove(i) catch { _ => return }
+                t.u.look_at.levels = "Measurement stopped. Measure again to retry."
+                t.u.look_at.measure_failed = false
+                break
+            }
+        }
         .StopExport => { if t.u.exporting.is_some() { Mac.job_stop(1u32); t.u.exporting = .None; t.u.tell("The export was stopped, so its movie isn't complete.", false) } }
         .Allow => t.u.allow()
         .New => {
@@ -649,10 +659,13 @@ pub fn still(mut d: Desk, u: Ui, w: Words, home: Home) -> str needs { std.sys.Fs
 /// Where the button or the field is that VoiceOver calls this: left, top, width and height.
 priv fn where_label(scene: ui.Scene<Msg>, label: str) -> str fails { Oops } {
     let d = scene.slab.v.decl
+    // Tests can also locate a report without confusing it with a control of the same name.
+    let report = label.starts_with("text:")
+    let wanted = if report { label[5..label.len()].clone() } else { label.clone() }
     for i in 0..d.id.len() {
         let (at, len) = (d.text_at[i].to_u64(), d.text_len[i].to_u64())
         for m in d.marks { if m.node.to_u64() == i { if m.field_label is .Some((a, n)) { at = a.to_u64(); len = n.to_u64() } } }
-        if len == 0 || d.kind[i] is .Text || (std.text.from_utf8_slice(d.bytes[at..at + len]) ?? "") != label { continue }
+        if len == 0 || (d.kind[i] is .Text) != report || (std.text.from_utf8_slice(d.bytes[at..at + len]) ?? "") != wanted { continue }
         if scene.rect_of(d.id[i]) is .Some(r) { return "${r.x} ${r.y} ${r.w} ${r.h}" }
     }
     fail oops("Nothing here is called $label.")
@@ -740,8 +753,9 @@ pub fn levels(home: Home, collect: bool) -> str needs { std.sys.Fs, std.sys.Cloc
     if collect { u.collect_assets() }
     let lib = Library.open(home.dir)
     defer lib.close()
-    for c in u.e.p.clips { if !is_script(c.src) && !(kind_of(c.src) is .Film) { let _ = lib.find(c.src) } }
+    for c in u.e.p.clips { if !c.muted { lib.load_sound(c.src)? } }
     while lib.busy() { let _ = lib.tick(); Mac.nap(1u32) }
+    for f in lib.files { if f.bad.len() > 0 { fail oops(f.bad.clone()) } }
     let m = Mixer {}
     m.seek(u.e.p, lib, 0)
     m.tap = true

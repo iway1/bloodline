@@ -78,6 +78,18 @@ pub fn Library.close(move l: Library) needs { bloodshot.Host } {
     Vec.drain_with(move sources) { move s => s.close() }
 }
 
+/// The offline meter needs only decoded sound. Avoid opening video sources and waiting on thumbnail strips.
+pub fn Library.load_sound(mut l: Library, src: str) needs { Mac } fails { Oops } {
+    if !(kind_of(src) is .Sound | .Video) || l.get(src).is_some() { return }
+    let path = l.path(src)
+    if Mac.stamp(path) == 0i64 { fail oops("There's no file $src.") }
+    if kind_of(src) is .Video && Mac.media(path) >> 40 == 1i64 { return }
+    let task = Mac.decode(path)
+    if task < 0i32 { fail oops("Can't start reading sound from $src.") }
+    l.files.push(File { src: src.clone(), kind: .Sound, task })
+    l.placed.push(Placed {})
+}
+
 /// Which file it is, opening it if this is the first time. Its number plus one, as `Look.file` has it.
 pub fn Library.find(mut l: Library, src: str) -> u64 needs { Mac, bloodshot.Host } {
     for i in 0..l.files.len() { if l.files[i].src == src { if l.files[i].guest != 0u32 { l.files[i].guest = l.guest }; return i + 1 } }

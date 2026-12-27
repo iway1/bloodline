@@ -15,6 +15,9 @@ pub struct Inspector {
     change: str = ""
     /// What the last measuring of the loudness said.
     levels: str = ""
+    measure_failed: bool = false
+    started: u64 = 0
+    elapsed: u64 = 0
     checked: str = ""
     failed: bool = false
 }
@@ -253,10 +256,16 @@ priv fn of_video(mut v: ui.View<Msg>, u: Ui) {
     heading(mut v, "verify", "VERIFY VIDEO")
     if u.at_it("check") { say(mut v, "checking", "Checking…", 12.0, 0xffd23e, ui.FACE_MEDIUM) }
     else { v.button_box("check", "Check project", .Fill, .Fixed { pt: 24.0 }, chip(mut v), .Do { what: .CheckProject }) }
-    if u.at_it("levels") { say(mut v, "wait", "Measuring…", 12.0, 0xffd23e, ui.FACE_MEDIUM) }
+    if u.at_it("levels") {
+        let seconds = u.look_at.elapsed
+        let queued = u.look_at.started == 0
+        say(mut v, "wait", if queued { "Measurement queued" } else { "Measuring… $seconds s" }, 12.0, 0xffd23e, ui.FACE_MEDIUM)
+        if !queued && seconds >= 10 { passage(mut v, "slow", "", "Long sources and effects can take time. You can keep editing or stop and retry.", QUIET) }
+        v.button_box("stopMeasure", "Stop measuring", .Fill, .Fixed { pt: 24.0 }, chip(mut v), .Do { what: .StopMeasure })
+    }
     else { v.button_box("measure", "Measure loudness", .Fill, .Fixed { pt: 24.0 }, chip(mut v), .Do { what: .Measure }) }
     if !u.at_it("check") && u.look_at.checked.len() > 0 { passage(mut v, "checked", "LAST CHECK", u.look_at.checked, if u.look_at.failed { ALARM } else { TEXT }) }
-    if !u.at_it("levels") && u.look_at.levels.len() > 0 { passage(mut v, "levels", "LAST MEASUREMENT", u.look_at.levels, TEXT) }
+    if !u.at_it("levels") && u.look_at.levels.len() > 0 { passage(mut v, "levels", if u.look_at.measure_failed { "MEASUREMENT FAILED" } else { "LAST MEASUREMENT" }, u.look_at.levels, if u.look_at.measure_failed { ALARM } else { TEXT }) }
     heading(mut v, "size", "SIZE")
     for (label, w, h) in [("Landscape 1920 × 1080", 1920u32, 1080u32), ("Portrait 1080 × 1920", 1080u32, 1920u32), ("Square 1080 × 1080", 1080u32, 1080u32)] {
         does(mut v, label, label, p.width == w && p.height == h, ["set", "video", "width=$w", "height=$h"])

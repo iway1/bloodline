@@ -13,8 +13,8 @@ MODEL = "claude-haiku-5-5"
 FIELDS = ["src", "cancel_replace", "volume", "pitch", "muted", "opacity", "scale", "x", "y", "turn", "fade_in", "fade_out"]
 
 
-def run(args, cwd, already=()):
-    p = subprocess.run(args, cwd=cwd, capture_output=True, text=True, timeout=25)
+def run(args, cwd, already=(), timeout=25):
+    p = subprocess.run(args, cwd=cwd, capture_output=True, text=True, timeout=timeout)
     if p.returncode:
         detail = (p.stderr or p.stdout).strip()
         if not any(msg in detail for msg in already):
@@ -23,7 +23,13 @@ def run(args, cwd, already=()):
 
 
 def editor(project, *args):
-    return run([BIN, *args, "--project", project], project)
+    command = [BIN, *args, "--project", project]
+    if args[0] == "task-levels":
+        try:
+            return run(command, project, timeout=180)
+        except subprocess.TimeoutExpired:
+            raise ValueError("Measurement exceeded three minutes. Check media and retry in the video Inspector.") from None
+    return run(command, project)
 
 
 def launch(project, as_json, prompt):

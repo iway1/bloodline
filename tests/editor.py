@@ -890,17 +890,56 @@ def test_verify_video(e):
     assert "loudest moment -12 dB" in e.do("levels")
     e.poke("key", "i", "cmd")
     wait_for(lambda: shows(e, "Check project"))
-    def height(): return e.where("Portrait 1080 × 1920")[1]
-    y = height()
     click_button(e, "Check project")
-    wait_for(lambda: shows(e, "Check project") and height() > y + 20)
-    y = height()
+    wait_for(lambda: shows(e, "text:tone (media/tone.wav): source ends 1 s early."))
     click_button(e, "Measure loudness")
-    wait_for(lambda: shows(e, "Measure loudness") and height() > y + 20)
+    measured = e.do("levels")
+    wait_for(lambda: shows(e, "text:" + measured))
     assert e.state()["project"] == before
     e.do("set", "tone", "length=2", "muted=true")
     assert "All is well" in e.do("check")
     assert "Whole video: silent" in e.do("levels")
+
+
+def test_measure_feedback(e):
+    """A stalled meter gives elapsed time, can be stopped and retries after a source error."""
+    subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "sine=440:duration=60", e.dir + "/tone.wav"], check=True)
+    e.do("add", "tone.wav", "--at", 0)
+    e.poke("key", "escape"); e.poke("key", "i", "cmd")
+    wait_for(lambda: shows(e, "Measure loudness"))
+    click_button(e, "Measure loudness")
+    # Pause only the meter spawned by this test's private editor.
+    def meter():
+        r = subprocess.run(["pgrep", "-P", str(e.window.pid), "-f", "task-levels"], capture_output=True, text=True)
+        return r.stdout.strip()
+    wait_for(meter)
+    pid = int(meter())
+    os.kill(pid, signal.SIGSTOP)
+    wait_for(lambda: shows(e, "text:Measuring… 1 s"))
+    wait_for(lambda: shows(e, "text:Long sources and effects can take time. You can keep editing or stop and retry."), 13)
+    click_button(e, "Stop measuring")
+    wait_for(lambda: shows(e, "text:Measurement stopped. Measure again to retry."))
+    assert not meter()
+    os.rename(e.dir + "/tone.wav", e.dir + "/away.wav")
+    click_button(e, "Measure loudness")
+    wait_for(lambda: shows(e, "text:MEASUREMENT FAILED"))
+    assert shows(e, "text:There's no file tone.wav.")
+    os.rename(e.dir + "/away.wav", e.dir + "/tone.wav")
+    click_button(e, "Measure loudness")
+    measured = e.do("levels")
+    wait_for(lambda: shows(e, "text:" + measured), 10)
+    assert "LUFS" in measured and not shows(e, "text:MEASUREMENT FAILED")
+
+
+def test_measure_silent_video(e):
+    """A video-only file is silence, while unreadable audio must not masquerade as silence."""
+    subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "color=blue:s=64x64:d=1", e.dir + "/quiet.mp4"], check=True)
+    e.do("add", "quiet.mp4", "--at", 0)
+    assert "Whole video: silent" in e.do("levels")
+    e.sound("tone.wav", 1)
+    e.do("add", "tone.wav", "--at", 0)
+    e.write("tone.wav", "unreadable")
+    assert "tone.wav has no sound" in e.refuse("task-levels")
 
 
 def test_levels(e):
