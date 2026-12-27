@@ -32,7 +32,7 @@ pub struct TabInfo {
 priv struct Seen { rev: u64 = 0, zoom: f64 = 0.0, left: f64 = 0.0, down: f32 = 0.0, tall: f32 = 0.0, w: f32 = 0.0, films: u64 = 0 }
 
 /// An agent that waits for scripts to be compiled: to hear whether all is well, for a picture, or to set a control.
-pub struct Waiting { who: u32, w: Words }
+pub struct Waiting { who: u32, w: Words, again: bool = false }
 
 pub struct Tab {
     home: Home
@@ -151,6 +151,7 @@ pub fn go_to(mut tabs: Vec<Tab>, mut desks: Vec<Desk>, front: u64, to: u64) need
     let typing = tabs[front].u.term.active
     tabs[front].u.term.active = false
     tabs[front].front = false
+    if tabs[front].desk is .Some(k) { desks[k].lib.shut_all() }
     tabs[front].used_ns = std.sys.Clock.now()
     // The window is as it was. Only the video in it is another one.
     let (w, h, tall, term) = (tabs[front].u.w, tabs[front].u.h, tabs[front].u.tall, tabs[front].u.term.height)
@@ -171,6 +172,14 @@ pub fn Tab.tend(mut t: Tab, mut desks: Vec<Desk>, hidden: bool, mut ask: [u8], m
     t.u.now = std.sys.Clock.now()
     t.served_ns = t.u.now
     let news = false
+    // It had no room for a video. The other tabs open theirs again when they draw.
+    if t.desk is .Some(k) {
+        if desks[k].lib.starved {
+            for j in 0..desks.len_linear() { if j != k { desks[j].lib.shut_all() } }
+            desks[k].lib.starved = false
+            t.looked_ns = 0
+        }
+    }
 
     // The disk.
     if !t.u.e.holding { t.u.watch() }
@@ -201,7 +210,11 @@ pub fn Tab.tend(mut t: Tab, mut desks: Vec<Desk>, hidden: bool, mut ask: [u8], m
         let why: Option<str> = try { t.u.save()?; .None } catch { Oops { said } => .Some(said.clone()) }
         if why is .Some(w) { t.u.tell(w, true) }
     }
-    if t.desk is .Some(k) { if t.compiled(mut desks[k]) { news = true } }
+    if t.desk is .Some(k) {
+        if t.compiled(mut desks[k]) { news = true }
+        // Behind others it draws only for agents, and the tab in front needs the room.
+        if !t.front { desks[k].lib.shut_all() }
+    }
 
     if t.u.exporting.is_some() {
         let r = Mac.job_poll(1u32, mut ask)
@@ -275,7 +288,14 @@ priv fn Tab.compiled(mut t: Tab, mut d: Desk) -> bool needs { std.sys.Fs, std.sy
             continue
         }
         let answer: str = try {
-            if verb == "still" { "0${still(mut d, t.u, x.w, t.home)?}" }
+            if verb == "still" {
+                let said = still(mut d, t.u, x.w, t.home) catch { Oops { said } => fail oops(said), bloodshot.Error { kind, detail } => {
+                    // The next turn begins with more room.
+                    if d.lib.starved && !x.again { later.push(Waiting { who: x.who, w: x.w.clone(), again: true }); continue }
+                    fail bloodshot.Error { kind, detail: detail.clone() }
+                } }
+                "0$said"
+            }
             else {
                 d.prove(t.u.e.p)
                 d.meet(mut t.u.e)
@@ -336,6 +356,7 @@ pub fn Tab.paint(mut t: Tab, mut d: Desk, mut sh: ui.Window, mut b: Board) -> bo
         d.turned = (t.u.now % 1000000000000).to_f64() / 1000000000.0
         d.draw(t.u.e.p, std.num.min<f64>(n.to_f64() / fps, last)) catch { bloodshot.Error { detail, .. } => t.u.tell(detail, true) }
         show_picture(mut sh, 1u32, d.px, d.scene.rig.w.to_u32(), d.scene.rig.h.to_u32())
+        if t.u.playing { d.look_ahead(t.u.e.p, t.u.at) }
         if t.u.playing { t.u.slowest = std.num.max<f64>(t.u.slowest, (std.sys.Clock.now() - began).to_f64() / 1000000.0) }
         news = true
     } else if !t.u.playing && !t.u.e.holding && d.film(t.u.e.p) { t.films += 1 }

@@ -141,7 +141,7 @@ priv fn draw_file(mut stage: bloodshot.Stage, f: Frame, file: u64, at_ns: u64, x
     if !(m.w > 0.0 && m.h > 0.0) { return }
     let fit = std.num.min<f32>(f.w / m.w, f.h / m.h) * scale
     let r = ui.Rect.new(x - m.w * fit * 0.5, y - m.h * fit * 0.5, m.w * fit, m.h * fit)
-    if m.plate is .Some(plate) { stage.video(plate, at_ns, r, alpha) } else { stage.image(m.slot, r, alpha) }
+    if m.plate is .Some(plate) { stage.video(plate, at_ns, r, alpha) } else if m.slot > 0u32 { stage.image(m.slot, r, alpha) }
 }
 
 priv fn draw_script(mut stage: bloodshot.Stage, mut v: ui.View<bloodshot.PreviewMsg>, f: Frame, l: Look, whole: Move, nth: u64) {
@@ -232,7 +232,7 @@ priv fn draw_script(mut stage: bloodshot.Stage, mut v: ui.View<bloodshot.Preview
                 let (w, h) = if s.w <= 0.0 && s.h <= 0.0 { (f.w, f.h) } else if s.w <= 0.0 { (s.h * p.w / p.h, s.h) } else if s.h <= 0.0 { (s.w, s.w * p.h / p.w) } else { (s.w, s.h) }
                 let at = ui.Rect.new(s.x, s.y, w, h)
                 let n = stage.images.len()
-                if p.plate is .Some(plate) { stage.video(plate, (std.num.max<f32>(s.e, 0.0).to_f64() * 1000000000.0).to_u64(), at, s.a) } else { stage.image(p.slot, at, s.a) }
+                if p.plate is .Some(plate) { stage.video(plate, (std.num.max<f32>(s.e, 0.0).to_f64() * 1000000000.0).to_u64(), at, s.a) } else if p.slot > 0u32 { stage.image(p.slot, at, s.a) }
                 if stage.images.len() > n { stage.images[n].flags = stage.images[n].flags | bits }
             }
         }

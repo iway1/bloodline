@@ -1,4 +1,7 @@
-/// The videos, pictures and sounds of a project, opened once and kept open.
+/// The videos, pictures and sounds of a project.
+///
+/// What's known about a file stays: its size, its length, its sound. A video itself is only open while it's in the picture
+/// or was a moment ago, because Bloodshot can have `MOST_OPEN` open in all tabs together.
 namespace bloodline
 
 pub struct File {
@@ -11,8 +14,11 @@ pub struct File {
     long: f64 = 0.0
     /// Why it can't be shown, or nothing.
     bad: str = ""
-    /// Which of the open videos it is.
+    /// Which of the open videos it is, if it's open, and when it was last in the picture.
     source: Option<u64> = .None
+    used: u64 = 0
+    /// Other tabs had every video open that there can be, so it hasn't been looked at yet.
+    unread: bool = false
     /// Its sound, 48 kHz, left and right in turn. `task` fetches it, and `heard` goes up when there's a new one.
     samples: Vec<f32> = []
     task: i32 = -1i32
@@ -30,6 +36,11 @@ pub struct File {
 /// Small pictures side by side, `n` of them, evenly over `long` seconds.
 pub struct Film { n: u64 = 0, w: u64 = 0, h: u64 = 0, long: f64 = 0.0, px: Vec<u8> = [], task: i32 = -1i32 }
 
+/// How many videos Bloodshot has room for (`BS_VIDEO_SLOTS`), and how many the tab in front keeps open. The rest is for
+/// tabs behind it, which only open some while an agent asks for a picture.
+pub const MOST_OPEN: u64 = 32
+priv const KEEP: u64 = 24
+
 pub const STEP: u64 = 240
 /// How high the small pictures are, in pixels.
 pub const FILM_H: u64 = 104
@@ -44,6 +55,10 @@ pub linear struct Library {
     stale: bool
     /// What films play: a movie that was rendered in the background.
     movies: Map<str, str>
+    /// Goes up with every picture that's drawn.
+    turn: u64 = 0
+    /// Other tabs have so many videos open that there was no room for one. `Tab.tend` makes them close some.
+    starved: bool = false
     /// Set while a preview asks for files: its number.
     guest: u32 = 0u32
 }
@@ -79,17 +94,84 @@ pub fn Library.forget(mut l: Library, now: u32) needs { bloodshot.Host } {
     while i < l.files.len() {
         // What's being read can't be stopped, so that goes when it's done.
         if l.files[i].guest == 0u32 || l.files[i].guest == now || l.files[i].task >= 0i32 || l.files[i].next.task >= 0i32 { i += 1; continue }
-        if l.files[i].source is .Some(k) {
-            // The last one takes its place.
-            let last = l.sources.len_linear() - 1
-            l.sources.swap(k, last)
-            for f in mut l.files { if f.source == .Some(last) { f.source = .Some(k) } }
-            let old = try { l.sources.pop_linear()? } catch { std.NotFound { .. } => return }
-            old.close()
-        }
+        l.shut(i)
         if l.placed[i].slot > 0u32 { l.stale = true }
         try { let _ = l.files.remove(i)?; let _ = l.placed.remove(i)? } catch { _ => return }
     }
+}
+
+// ── Which videos are open ────────────────────────────────────────────────────────────────────
+
+/// Closes a video. What's known about it stays.
+priv fn Library.shut(mut l: Library, i: u64) needs { bloodshot.Host } {
+    let .Some(k) = l.files[i].source else { return }
+    l.files[i].source = .None
+    l.placed[i].plate = .None
+    // The last one takes its place.
+    let last = l.sources.len_linear() - 1
+    l.sources.swap(k, last)
+    for f in mut l.files { if f.source == .Some(last) { f.source = .Some(k) } }
+    let old = try { l.sources.pop_linear()? } catch { std.NotFound { .. } => return }
+    old.close()
+}
+
+/// Closes the one that hasn't been in the picture for longest. `shown`: also one that's in it now. False if there's none.
+priv fn Library.shut_oldest(mut l: Library, shown: bool) -> bool needs { bloodshot.Host } {
+    let oldest: Option<u64> = .None
+    for i in 0..l.files.len() {
+        if !l.files[i].source.is_some() || (!shown && l.files[i].used == l.turn) { continue }
+        if oldest is .Some(o) { if l.files[i].used < l.files[o].used { oldest = .Some(i) } } else { oldest = .Some(i) }
+    }
+    let .Some(o) = oldest else { return false }
+    l.shut(o)
+    true
+}
+
+/// Closes all of them, for other tabs. They open again when they're drawn.
+pub fn Library.shut_all(mut l: Library) needs { bloodshot.Host } { while l.shut_oldest(true) { } }
+
+/// Opens the video of a file, with whatever has to be closed for it.
+priv fn Library.open_video(mut l: Library, i: u64, path: str, shown: bool) needs { bloodshot.Host } fails { bloodshot.Error } {
+    loop {
+        let full = try {
+            let s = bloodshot.VideoSource.open(path)?
+            let plate: Option<bloodshot.VideoPlate> = try { .Some(s.oriented_plate()?) } catch { bloodshot.Error { .. } => .None }
+            l.files[i].long = s.info.duration_ns.to_f64() / 1000000000.0
+            if plate is .Some(up) { l.placed[i] = Placed { plate: .Some(up), w: s.info.display_width.to_f32(), h: s.info.display_height.to_f32() } }
+            else { l.placed[i] = Placed { plate: .Some(s.plate()), w: s.info.width.to_f32(), h: s.info.height.to_f32() } }
+            if l.files[i].source is .Some(k) { let old = std.mem.replace(mut l.sources[k], move s); old.close() }
+            else { l.files[i].source = .Some(l.sources.len_linear()); l.sources.push_linear(move s) }
+            false
+        } catch { bloodshot.Error { kind, detail } => { if !detail.contains("too many open video sources") { fail bloodshot.Error { kind, detail: detail.clone() } }; true } }
+        if !full { return }
+        if !l.shut_oldest(shown) { l.starved = true; fail bloodshot.Error { kind: bloodshot.ErrorKind.Io, detail: "At most $MOST_OPEN videos can be in the picture at the same moment." } }
+    }
+}
+
+/// Opens those of the videos in `list` that aren't open, for a picture that shows all of them. Files are counted like `Look.file`.
+pub fn Library.need(mut l: Library, list: Vec<u64>) needs { bloodshot.Host } fails { bloodshot.Error } {
+    l.turn += 1
+    for x in list { if x > 0 && x <= l.files.len() { l.files[x - 1].used = l.turn } }
+    for x in list { if x > 0 && x <= l.files.len() { l.open_again(x - 1)? } }
+}
+
+/// Opens a video that will be in the picture soon, so that nobody has to wait for it then. False if there was nothing to do.
+pub fn Library.soon(mut l: Library, i: u64) -> bool needs { bloodshot.Host } {
+    if i >= l.files.len() || l.files[i].source.is_some() || !(l.files[i].kind is .Video | .Film) { return false }
+    l.files[i].used = l.turn
+    l.open_again(i) catch { _ => () }
+    true
+}
+
+priv fn Library.open_again(mut l: Library, i: u64) needs { bloodshot.Host } fails { bloodshot.Error } {
+    if !(l.files[i].kind is .Video | .Film) || l.files[i].source.is_some() || l.files[i].path.len() == 0 || l.files[i].bad.len() > 0 { return }
+    while l.sources.len_linear() >= KEEP { if !l.shut_oldest(false) { break } }
+    let path = l.files[i].path.clone()
+    l.open_video(i, path, false) catch { bloodshot.Error { kind, detail } => {
+        if l.starved { fail bloodshot.Error { kind, detail: detail.clone() } }
+        // The other videos of this picture can still be shown.
+        l.files[i].bad = "${l.files[i].src} can't be played: ${detail.replace(path, file_name(l.files[i].src))}"
+    } }
 }
 
 /// Opens a file, or opens it again. What was there before stays until there's something new.
@@ -100,19 +182,19 @@ priv fn Library.read(mut l: Library, i: u64) needs { Mac, bloodshot.Host } {
     l.files[i].path = path.clone()
     l.files[i].stamp = if path.len() > 0 { Mac.stamp(path) } else { 0i64 }
     l.files[i].bad = ""
+    l.files[i].unread = false
     let (w, h, long) = (0u32, 0u32, 0.0f64)
     if l.files[i].stamp == 0i64 { if !(kind is .Film) { l.files[i].bad = "There's no file $src." }; return }
     if kind is .Video | .Film {
         try {
-            let s = bloodshot.VideoSource.open(path)?
-            w = s.info.display_width; h = s.info.display_height
-            long = s.info.duration_ns.to_f64() / 1000000000.0
-            let plate: Option<bloodshot.VideoPlate> = try { .Some(s.oriented_plate()?) } catch { bloodshot.Error { .. } => .None }
-            if plate is .Some(up) { l.placed[i] = Placed { plate: .Some(up), w: w.to_f32(), h: h.to_f32() } }
-            else { w = s.info.width; h = s.info.height; l.placed[i] = Placed { plate: .Some(s.plate()), w: w.to_f32(), h: h.to_f32() } }
-            if l.files[i].source is .Some(k) { let old = std.mem.replace(mut l.sources[k], move s); old.close() }
-            else { l.files[i].source = .Some(l.sources.len()); l.sources.push_linear(move s) }
-        } catch { bloodshot.Error { detail, .. } => { l.files[i].bad = "$src can't be played: ${detail.replace(path, file_name(src))}"; return } }
+            l.open_video(i, path, true)?
+            w = l.placed[i].w.to_u32(); h = l.placed[i].h.to_u32(); long = l.files[i].long
+            // Now it's known. The first ones stay open, and the others open again when they're drawn.
+            if l.sources.len_linear() > KEEP { l.shut(i) }
+        } catch { bloodshot.Error { detail, .. } => {
+            if l.starved { l.files[i].unread = true } else { l.files[i].bad = "$src can't be played: ${detail.replace(path, file_name(src))}" }
+            return
+        } }
         l.files[i].task = Mac.decode(path)
     } else if kind is .Picture {
         let size = Mac.size(path)
@@ -194,7 +276,7 @@ pub fn Library.tick(mut l: Library) -> bool needs { Mac } {
 }
 
 /// Is anything still being read?
-pub fn Library.busy(l: Library) -> bool { for f in l.files { if f.task >= 0i32 || f.next.task >= 0i32 { return true } }; false }
+pub fn Library.busy(l: Library) -> bool { for f in l.files { if f.unread || f.task >= 0i32 || f.next.task >= 0i32 { return true } }; false }
 
 /// Opens again whatever has changed on disk, or has come or gone. True if there was anything.
 pub fn Library.fresh(mut l: Library) -> bool needs { Mac, bloodshot.Host } {
@@ -203,7 +285,7 @@ pub fn Library.fresh(mut l: Library) -> bool needs { Mac, bloodshot.Host } {
         // What's being read can't be stopped.
         if l.files[i].task >= 0i32 || l.files[i].next.task >= 0i32 { continue }
         let path = l.path(l.files[i].src)
-        if path == l.files[i].path && (path.len() == 0 || Mac.stamp(path) == l.files[i].stamp) { continue }
+        if !l.files[i].unread && path == l.files[i].path && (path.len() == 0 || Mac.stamp(path) == l.files[i].stamp) { continue }
         l.read(i)
         new = true
     }
