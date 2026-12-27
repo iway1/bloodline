@@ -68,6 +68,12 @@ Agents work in any tab without taking yours away. Only the few tabs used last ke
 | Backspace | delete, and close the gap with Shift |
 | ⌘Z, ⌘D | undo, duplicate |
 
+## Share between tabs
+
+Open **Library** (⌘L) and click **Make global** beside a file or a generating asset in **This project**. In another tab, open **Library → Global**, find the original project and version, and click **Add at playhead**. All versions of that task appear together. A pending block fills in when ready. Keep the original project in place for browsing and unfinished work. Finished placements have their own local copies.
+
+For edited gameplay, select each timeline block in the desired order and click **Queue shot** in Library. Switch tabs, set the playhead, open Library and click **Paste N in a row**. One undo removes the whole new track.
+
 ## Project library
 
 Press **⌘L** to browse this video's assets. **New asset** makes one: say what it should be, choose picture, video, sound or script, and an agent makes it in the background while you go on editing. Its row shows the time so far, then the finished file, or why it failed and a button to try again.

@@ -11,6 +11,7 @@ pub enum Msg {
     Place { ev: ui.DragEvent, per: f32 }
     Scroll { dx: f32, dy: f32, zoom: bool, x: f32 }
     Choose { id: str }
+    Promote { src: str }
     AssetAction { src: str, replace: bool }
     /// An asset is watched, and somebody goes to another moment of it.
     Preview { src: str }
@@ -35,10 +36,10 @@ pub enum Msg {
 }
 
 @derive(Copy, Eq)
-pub enum Act { Play, First, Last, Back, On, BackMore, OnMore, Quieter, Louder, ResetVolume, MuteClip, Split, Delete, CloseGap, Twice, Undo, Redo, In, Out, Fit, New, Export, Nothing, Snap, Allow, Catalog, Folder, Terminal, NewTab, CopyTab, EndTab, NextTab, TabBefore, Order, SendOrder, NewFolder, SaveFolder, RemoveFolder, PreviewPlay, PreviewEnd }
+pub enum Act { QueueShot, PasteShots, ClearShots, Play, First, Last, Back, On, BackMore, OnMore, Quieter, Louder, ResetVolume, MuteClip, Split, Delete, CloseGap, Twice, Undo, Redo, In, Out, Fit, New, Export, Nothing, Snap, Allow, LocalAssets, GlobalAssets, Catalog, Folder, Terminal, NewTab, CopyTab, EndTab, NextTab, TabBefore, Order, SendOrder, NewFolder, SaveFolder, RemoveFolder, PreviewPlay, PreviewEnd }
 
 /// What the window asks of the part that can reach files and other programs.
-pub enum Wish { Organize { remove: bool }, Allow, New, Export, Seek, Folder, CopyBlock { id: str, split: bool }, BloodAction { src: str, what: str }, Reveal { src: str }, UseAsset { src: str, replace: bool }, Retry { task: str }, Order { words: str, end: str }, Tab { i: u64 }, CloseTab { i: u64 }, OpenTab, CopyTab }
+pub enum Wish { PreviewGlobal { src: str }, QueueShot, PasteShots, ClearShots, Promote { src: str }, Organize { remove: bool }, Allow, New, Export, Seek, Folder, CopyBlock { id: str, split: bool }, BloodAction { src: str, what: str }, Reveal { src: str }, UseAsset { src: str, replace: bool }, Retry { task: str }, Order { words: str, end: str }, Tab { i: u64 }, CloseTab { i: u64 }, OpenTab, CopyTab }
 
 @derive(Copy, Eq)
 pub enum Part { All, Start, End }
@@ -80,6 +81,8 @@ pub struct Ui {
     flashes: Map<str, Flash> = Map.new<str, Flash>()
     scripts: Vec<Script> = []
     files: Vec<FileNote> = []
+    shots: u64 = 0
+    globals: bool = false
     catalog: bool = false
     folders: Vec<str> = []
     folder: str = ""
@@ -198,8 +201,12 @@ pub fn Ui.on(mut u: Ui, move m: Msg) {
         .OrderWords { words } => u.order.words = words.clone()
         .OrderKind { end } => u.order.end = end.clone()
         .BloodAction { src, what } => u.wishes.push(.BloodAction { src: src.clone(), what: what.clone() })
+        .Promote { src } => u.wishes.push(.Promote { src: src.clone() })
         .AssetAction { src, replace } => u.wishes.push(.UseAsset { src: src.clone(), replace })
-        .Preview { src } => u.preview_open(src)
+        .Preview { src } => {
+            if src.starts_with("library/.global/") { u.wishes.push(.PreviewGlobal { src: src.clone() }) }
+            else { u.preview_open(src) }
+        }
         .PreviewAt { ev } => {
             if ev.kind is .Cancel { return }
             let part = (ev.x - ev.rect.x) / std.num.max<f32>(ev.rect.w, 1.0)
@@ -286,6 +293,11 @@ pub fn Ui.act(mut u: Ui, what: Act) {
             u.pick = ""
         }
         .Snap => u.snap = !u.snap
+        .QueueShot => u.wishes.push(.QueueShot)
+        .PasteShots => u.wishes.push(.PasteShots)
+        .ClearShots => u.wishes.push(.ClearShots)
+        .LocalAssets => u.globals = false
+        .GlobalAssets => u.globals = true
         .PreviewPlay => u.preview_play()
         .PreviewEnd => u.preview = .None
         .Catalog => u.catalog = !u.catalog

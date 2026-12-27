@@ -252,6 +252,7 @@ priv fn Ui.effect_command(mut u: Ui, w: Words) -> str fails { Oops } {
 
 /// Puts a file into the project's folder, unless it's there already, and answers what the project calls it.
 pub fn Ui.bring(u: Ui, path: str) -> str needs { Mac, std.sys.Fs } fails { Oops } {
+    if path.starts_with("library/.global/") { global_asset(u.dir, "take", path)? }
     let here: str = if path.starts_with("/") { path.clone() } else { "${u.dir}/$path" }
     let room: Vec<u8> = Vec.filled<u8>(4096, 0u8)
     let n = Mac.real(here, mut room)
@@ -421,7 +422,7 @@ pub fn Ui.state(u: Ui, json: bool) -> str {
             let c = p.clips[i]
             o.push("  ${c.id}  ${short(c.start)} to ${short(c.start + c.length)}  ${c.src}")
             o.push(details(c))
-            if u.ghost(c.src) is .Some(g) { o.push("  ${if g.failed() { "FAILED: ${g.error} Retry: bloodline task retry ${g.task}" } else { "loading: ${g.says()}" }}\n"); continue }
+            if u.ghost(c.src) is .Some(g) { o.push("  ${if g.failed() && g.src.starts_with("library/.global/") { "FAILED: ${g.error} Retry in the original project." } else if g.failed() { "FAILED: ${g.error} Retry: bloodline task retry ${g.task}" } else { "loading: ${g.says()}" }}\n"); continue }
             if u.ghost(c.next) is .Some(g) { o.push("  ${if g.failed() { "UPDATE FAILED: ${g.error} Retry: bloodline task retry ${g.task}" } else { "updating, ${lower(g.says())}" }}") }
             if u.falls_short(c) is .Some(by) { o.push("  its file ends ${short(by)} s before the block does") }
             for s in u.scripts { if s.src == c.src { if s.state is .Wrong { o.push("  MISTAKE: ${s.said}") } else if s.note.len() > 0 { o.push("  rendering: ${s.note}") } else if s.state is .Waiting | .Building { o.push("  compiling") } } }
@@ -456,7 +457,7 @@ pub fn Ui.mistakes(u: Ui) -> (bool, str) {
     for g in u.pending {
         if !uses(u.e.p, g.src) {
             for c in u.e.p.clips { if c.next == g.src { still.push("\n${c.id} still shows ${c.src}. ${if g.failed() { "Its update failed: ${g.error}" } else { "Its update is on the way." }}") } }
-        } else if g.failed() { o.push("${g.label} failed: ${g.error} Retry with: bloodline task retry ${g.task} (${g.src})\n") }
+        } else if g.failed() && g.src.starts_with("library/.global/") { o.push("${g.label} failed: ${g.error} Retry in the original project.\n") } else if g.failed() { o.push("${g.label} failed: ${g.error} Retry with: bloodline task retry ${g.task} (${g.src})\n") }
         else { o.push("Loading ${g.src}. Wait for its task to finish.\n") }
     }
     for s in u.scripts { if u.ghost(s.src).is_some() { continue }; if s.state is .Wrong { o.push("${s.src}\n${s.full}\n\n") } else if kind_of(s.src) is .Film { if s.note.len() > 0 { still.push("\n${s.src} goes on rendering: ${s.note}.") } } else { n += 1; if s.took_ms > slow { slow = s.took_ms } } }
@@ -513,6 +514,8 @@ These work with the editor open or closed. They find the project in this folder 
   export [file.mp4]             the finished movie, with sound. It refuses if anything is wrong.
 
   library [list]                assets, versions and loading states in this project. All library and task commands take --json.
+  Select media blocks and click Queue shot in Library. Paste N in a row in another tab copies the cuts to one new track.
+  In Library, Make global shares a file or all versions of a task. Global > Add at playhead pins a local copy when ready.
   library import <file>         copy a file into library/ without placing it
   library source <src>         print the editable .blood path for an asset. Save here to update all its live blocks.
   library check <src>          compile and try the shared Blood source separately, even without a placement
