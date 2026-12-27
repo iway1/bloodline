@@ -155,6 +155,7 @@ pub fn go_to(mut tabs: Vec<Tab>, mut desks: Vec<Desk>, front: u64, to: u64) need
     tabs[front].used_ns = std.sys.Clock.now()
     // The window is as it was. Only the video in it is another one.
     let (w, h, tall, term) = (tabs[front].u.w, tabs[front].u.h, tabs[front].u.tall, tabs[front].u.term.height)
+    tabs[to].u.monitor = tabs[front].u.monitor
     tabs[to].u.w = w; tabs[to].u.h = h; tabs[to].u.tall = tall; tabs[to].u.term.height = term
     tabs[to].u.term.active = typing && tabs[to].u.term.open
     tabs[to].u.term.want_focus = tabs[to].u.term.active

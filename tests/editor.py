@@ -717,6 +717,37 @@ def test_saved_after_kill(e):
 
 # ── Playing and exporting ────────────────────────────────────────────────────────────────────
 
+def monitor(e, before, after):
+    x, y, w, h = e.where(f"Playback volume {before}%")
+    e.drag(x + w / 2, y + h / 2, (w - 10) * (after / 100 - .5), 0)
+    e.where(f"Playback volume {max(0, min(100, after))}%")
+
+
+def test_monitor(e):
+    """Listening quietly leaves the mix, the file and undo alone."""
+    e.sound("library/tone.wav", 4)
+    e.do("add", "library/tone.wav", "--at", 0, "--id", "tone")
+    levels = e.do("levels")
+    before = e.read("project.json")
+    e.do("play", 0)
+    monitor(e, 100, 25)
+    monitor(e, 25, -10)
+    at = e.state()["playhead"]
+    wait_for(lambda: e.state()["playhead"] > at)
+    e.do("pause")
+    assert e.do("levels") == levels
+    open_library(e, "Play library/tone.wav")
+    click_button(e, "Play library/tone.wav")
+    wait_for(lambda: preview(e)["at"] > 0)
+    monitor(e, 0, 50)
+    assert preview(e)["playing"]
+    monitor(e, 50, 110)
+    click_button(e, "Close preview")
+    assert e.read("project.json") == before
+    e.do("undo")
+    assert e.clip("tone") is None
+
+
 def test_play(e):
     """A second of playing takes a second, and it stops at the end."""
     e.sound("media/tone.wav", 3); e.do("add", "media/tone.wav", "--at", 0)
@@ -732,6 +763,7 @@ def test_reload_while_playing(e):
 def test_export(e):
     """The movie is as long as the timeline, shows what the editor showed, and has the sound at the right moment."""
     e.sound("media/tone.wav", 1, hz=1000); e.do("add", "media/tone.wav", "--at", 2, "--id", "tone"); e.do("set", "title", "length=3")
+    monitor(e, 100, 0)  # Export must still contain the full-level tone.
     out = e.do("export", "out.mp4"); path = e.dir + "/out.mp4"; assert path in out, out
     p = probe(path); kinds = {s["codec_type"]: s for s in p["streams"]}
     assert (kinds["video"]["width"], kinds["video"]["height"], kinds["video"]["nb_frames"]) == (640, 360, "90"), kinds["video"]
@@ -2331,7 +2363,9 @@ def test_tabs_switch(w):
         w.shows(e)
         wait_for(lambda: alike(pixel(e.shot(), 1440, 654), color))
     looks(c, (0, 0, 255))
+    monitor(c, 100, 25)
     w.click(c, "Tab " + name(a)); looks(a, (255, 0, 0))
+    a.where("Playback volume 25%")
     a.poke("key", "tab", "ctrl"); looks(b, (0, 255, 0))
     b.poke("key", "3", "cmd"); looks(c, (0, 0, 255))
     c.poke("key", "tab", "ctrl"); w.shows(a)

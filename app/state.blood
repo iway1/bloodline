@@ -5,6 +5,7 @@ namespace bloodline
 pub enum Msg {
     /// A block is dragged: moved, or made longer or shorter if it was taken by an end.
     Block { id: str, ev: ui.DragEvent }
+    Monitor { ev: ui.DragEvent }
     /// The playhead is dragged along the ruler.
     Scrub { ev: ui.DragEvent }
     /// The clip is dragged in the picture itself.
@@ -119,6 +120,7 @@ pub struct Ui {
     focus: str = ""
     /// What tasks haven't delivered yet, for blocks that show it or wait for it.
     pending: Vec<Ghost> = []
+    monitor: f32 = 1.0
     peak: f32 = 0.0
     levels: Map<str, f32> = Map.new<str, f32>()
     /// A line of news, and since when.
@@ -192,6 +194,11 @@ pub fn Ui.on(mut u: Ui, move m: Msg) {
     defer { if grip is .Some(k) { if k is .End | .Cancel { u.e.holding = false; u.e.tag = "" } } }
     match move m {
         .Block { id, ev } => u.drag(id, ev)
+        .Monitor { ev } => {
+            if ev.kind is .Cancel { return }
+            let part = (ev.x - ev.rect.x - 5.0) / std.num.max<f32>(ev.rect.w - 10.0, 1.0)
+            u.monitor = std.num.clamp<f32>(part, 0.0, 1.0)
+        }
         .Scrub { ev } => {
             let t = u.left + ((ev.x - ev.rect.x).to_f64()) / u.zoom
             u.at = u.e.p.frame_at(std.num.clamp<f64>(t, 0.0, std.num.max<f64>(u.e.p.long(), 0.0)))
