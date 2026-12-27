@@ -489,6 +489,7 @@ priv fn asset_list(mut v: ui.View<Msg>, u: Ui) {
         v.row("scope", ui.Box { w: .Fill, h: .Fixed { pt: 28.0 }, gap: 6.0 }) { mut v =>
             press(mut v, "local", "This project", "folder", "This project", !u.globals, .LocalAssets)
             press(mut v, "global", "Global", "globe", "Global", u.globals, .GlobalAssets)
+        }
         if !u.globals {
         v.row("path", ui.Box { w: .Fill, h: .Fixed { pt: 26.0 }, gap: 5.0, align: .Center }) { mut v =>
             if u.folder.len() > 0 {

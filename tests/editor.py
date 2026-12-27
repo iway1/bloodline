@@ -1581,6 +1581,36 @@ def test_tabs_terminal(w):
     wait_for(gone)
     a.poke("text", "pwd > still"); a.poke("key", "enter"); a.wait_for("still", a.dir)
 
+def test_tabs_global(w):
+    """Share a running task, switch tabs, place, undo and resume after a restart."""
+    w.env["BLOODLINE_CONFIG"] = w.caches
+    a, b = w.project("owner"), w.project("receiver")
+    w.open(a)
+    t = a.task("start", "Blue reaction", "--output", "reaction.mp4", "--at", 0, "--length", 2)
+    before = a.state()["project"]
+    a.poke("key", "l", "cmd")
+    wait_for(lambda: a.ask("where", "Make global")[0] == 0)
+    w.click(a, "Make global")
+    wait_for(lambda: a.ask("where", "Make global")[0] != 0)
+    w.open(b); w.shows(b)
+    b.poke("key", "l", "cmd")
+    w.click(b, "Global")
+    wait_for(lambda: b.ask("where", "Add at playhead")[0] == 0)
+    w.click(b, "Add at playhead")
+    wait_for(lambda: b.clip("reaction"))
+    src = b.clip("reaction")["src"]
+    assert src.startswith("library/.global/") and b.state()["loading"] == [src]
+    b.do("undo"); assert not b.clip("reaction")
+    b.do("redo"); assert b.clip("reaction")["src"] == src
+    paint(a,t,"blue","640x360",5)
+    wait_for(lambda: not b.state()["loading"], 12)
+    assert alike(pixel(b.still(1),300,200), (0,0,255))
+    assert a.state()["project"] == before and not tasks(b)
+    assert tasks(a)[0]["id"] == t["id"]
+    w.click(b, "Add at playhead")
+    wait_for(lambda: b.clip("reaction-2"))
+    assert b.clip("reaction-2")["src"] == src
+
 def test_tabs_loading(w):
     """Whoever works in one tab sees how the assets of the others are doing."""
     a, b = w.project("a"), w.project("b")
