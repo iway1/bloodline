@@ -62,15 +62,28 @@ priv fn keys(mut v: ui.View<Msg>, u: Ui) {
     let cmd = ui.Mods { cmd: true }
     let shift = ui.Mods { shift: true }
     v.key(letter("j"), cmd, .Do { what: .Terminal })
-    v.key(.Space, no, .Do { what: .Play })
-    v.key(.Left, no, .Do { what: .Back })
-    v.key(.Right, no, .Do { what: .On })
-    v.key(.Left, shift, .Do { what: .BackMore })
-    v.key(.Right, shift, .Do { what: .OnMore })
-    v.key(.Home, no, .Do { what: .First })
-    v.key(.End, no, .Do { what: .Last })
-    v.key(.Up, no, .Do { what: .First })
-    v.key(.Down, no, .Do { what: .Last })
+    // They're for what's shown: the video, or an asset in its place.
+    if u.preview.is_some() {
+        let step = 1.0 / u.e.p.fps.to_f64()
+        let far: f64 = 1000000.0
+        v.key(.Space, no, .Do { what: .PreviewPlay })
+        v.key(.Left, no, .PreviewStep { by: 0.0 - step })
+        v.key(.Right, no, .PreviewStep { by: step })
+        v.key(.Left, shift, .PreviewStep { by: -1.0 })
+        v.key(.Right, shift, .PreviewStep { by: 1.0 })
+        for k in [ui.KeyIn.Home, ui.KeyIn.Up] { v.key(k, no, .PreviewStep { by: 0.0 - far }) }
+        for k in [ui.KeyIn.End, ui.KeyIn.Down] { v.key(k, no, .PreviewStep { by: far }) }
+    } else {
+        v.key(.Space, no, .Do { what: .Play })
+        v.key(.Left, no, .Do { what: .Back })
+        v.key(.Right, no, .Do { what: .On })
+        v.key(.Left, shift, .Do { what: .BackMore })
+        v.key(.Right, shift, .Do { what: .OnMore })
+        v.key(.Home, no, .Do { what: .First })
+        v.key(.End, no, .Do { what: .Last })
+        v.key(.Up, no, .Do { what: .First })
+        v.key(.Down, no, .Do { what: .Last })
+    }
     v.key(letter("s"), no, .Do { what: .Split })
     v.key(letter("b"), cmd, .Do { what: .Split })
     v.key(.Backspace, no, .Do { what: .Delete })
@@ -86,7 +99,8 @@ priv fn keys(mut v: ui.View<Msg>, u: Ui) {
     v.key(letter("l"), cmd, .Do { what: .Catalog })
     v.key(letter("e"), cmd, .Do { what: .Export })
     v.key(letter("n"), cmd, .Do { what: .New })
-    v.key(.Escape, no, .Do { what: .Nothing })
+    // A block in somebody's hand goes back first.
+    v.key(.Escape, no, .Do { what: if u.preview.is_some() && !u.held.is_some() { .PreviewEnd } else { .Nothing } })
     // Those for tabs are also in `tab_key`, for the terminal, which gets every key.
     v.key(letter("t"), cmd, .Do { what: .NewTab })
     v.key(letter("d"), ui.Mods { cmd: true, shift: true }, .Do { what: .CopyTab })
@@ -190,6 +204,7 @@ priv fn bar(mut v: ui.View<Msg>, u: Ui) {
 priv fn picture(mut v: ui.View<Msg>, u: Ui) {
     let room_w = std.num.max<f32>(u.w - 36.0 - (if u.catalog { 300.0 } else { 0.0 }), 80.0)
     let room_h = std.num.max<f32>(u.h - TABS - BAR - u.timeline_h() - u.panel_h() - 28.0, 60.0)
+    if u.preview is .Some(q) { preview_pane(mut v, u, q, room_w, room_h); return }
     let (pw, ph) = (u.e.p.width.to_f32(), u.e.p.height.to_f32())
     let fit = std.num.min<f32>(room_w / pw, room_h / ph)
     let (w, h) = (pw * fit, ph * fit)
@@ -568,6 +583,7 @@ priv fn asset_list(mut v: ui.View<Msg>, u: Ui) {
                         say(mut v, "status", a.says(), 11.5, if loading { 0xffd23e } else if ready { FRESH } else { ALARM }, ui.FACE_MEDIUM)
                         v.spacer("gap", .Fill, .Fill)
                         if a.retry { v.button_box("retry", "Retry task", .Fixed { pt: 76.0 }, .Fill, small, .Retry { task: a.id.clone() }) }
+                        if ready && !(kind_of(a.src) is .Unknown) { watch(mut v, u, a.src) }
                         if (ready || loading) && !(kind_of(a.src) is .Unknown) {
                             let button = small
                             if u.e.p.clip(u.pick) is .Some(k) {
@@ -590,6 +606,18 @@ priv fn asset_list(mut v: ui.View<Msg>, u: Ui) {
                 }
             }
         }
+    }
+}
+
+/// Plays an asset where the video is, or shows it if it's a picture.
+priv fn watch(mut v: ui.View<Msg>, u: Ui, src: str) {
+    let (on, plays) = if u.preview is .Some(q) { (q.src == src, q.src == src && q.playing) } else { (false, false) }
+    let still = kind_of(src) is .Picture
+    v.stack("watch", ui.Box { w: .Fixed { pt: 28.0 }, h: .Fill }) { mut v =>
+        let st = v.style(ui.Style { font: ui.Font.sized(0.0, 0u8), radius: 5.0, bg: .Some(if on { faint(BLOOD, 0.28) } else { faint(0xffffff, 0.07) }), hover_bg: .Some(if on { faint(BLOOD, 0.36) } else { faint(0xffffff, 0.15) }) })
+        v.button_box("go", "${if still { "View" } else if plays { "Pause" } else { "Play" }} $src", .Fill, .Fill, st, .Preview { src: src.clone() })
+        v.describe(if on { ui.SELECTED } else { 0u8 }, "")
+        v.col("face", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }) { mut v => v.decorative(); v.system_symbol("s", if still { "eye.fill" } else if plays { "pause.fill" } else { "play.fill" }, 14.0, 10.5, ui.FACE_MEDIUM, ui.IconTint.Color { color: hue(TEXT) }) }
     }
 }
 
