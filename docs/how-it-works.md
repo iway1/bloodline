@@ -18,7 +18,11 @@ Films compile in a second copy of Bloodshot, `vendor/films`, because Blood can't
 
 ## The project
 
-`project.json` is small and made to be written by hand or by an agent. The editor takes over what somebody else writes there, as one step that can be undone, and flashes what changed. If the file is broken, the editor keeps what it had and says where the mistake is.
+`project.json` is small and easy to compare, and Bloodline writes it. People and agents change it with the window or with commands, which check every value and can be undone. That goes for the video's size and fps too: `set video width=1080 height=1920` is one step, and leaves the values of all blocks alone. The picture, stills and small pictures open again in the new size, and films are rendered again. If something else does write the file, such as Git, the editor takes that over, as one step that can be undone, and flashes what changed. If the file is broken, the editor keeps what it had and says where the mistake is.
+
+Times are seconds. The file has them with six digits, and whatever is within a tenth of a millisecond of a frame is put on it when the file is read. Otherwise a block could lose its first frame at 60 fps, or leave a black one before the next. Footage is asked for a tenth of a millisecond later than the frame begins, so a rounding error never shows the frame before.
+
+`create --from <edit.json>` takes over an edit of `bloodshot project`. `app/native/import.m` reads the JSON and answers in Bloodline's words: seconds for frames, a place from the middle and a scale for a rectangle and how it's filled. `app/import.blood` copies the media into a hidden folder and gives that its name when the project in it is complete. Mono sound gets 3 dB less, because Bloodshot spreads it over both sides and Bloodline gives all of it to each. Only files with video, pictures or sound are copied. Whatever has no counterpart is said and never dropped in silence. The usual zoom on a cut, two scale keys that ease out, is the effect `punch`. It only changes place and size while a frame is put together, so it costs no layer.
 
 What can be made again lies in `~/Library/Caches/Bloodline`, never in the project's folder.
 

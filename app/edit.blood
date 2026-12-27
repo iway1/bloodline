@@ -201,6 +201,10 @@ pub fn Edit.split(mut e: Edit, id: str, at: f64, fork: str, now: u64) -> str fai
     two.from = two.from + c.length * c.speed
     two.length = two.length - c.length
     two.fade_in = 0.0
+    // The hit is on the first cut, not on this one.
+    let kept: Vec<Effect> = []
+    for x in two.effects { if x.kind != "punch" { kept.push(x.clone()) } }
+    two.effects = move kept
     let name = two.id.clone()
     p.clips[i] = move c
     try { p.clips.insert(i + 1, move two)? } catch { _ => () }
@@ -282,6 +286,12 @@ priv fn number(name: str, value: str, from: f64, to: f64) -> f64 fails { Oops } 
     if !(x >= from && x <= to) { fail oops("$name goes from ${short(from)} to ${short(to)}, not $value.") }
     x
 }
+/// Half a pixel would be dropped, and nobody would notice.
+priv fn whole(name: str, value: str, from: f64, to: f64) -> u32 fails { Oops } {
+    let x = number(name, value, from, to)?
+    if std.f64.round(x) != x { fail oops("$name needs a whole number, not $value.") }
+    x.to_u32()
+}
 priv fn yes(name: str, value: str) -> bool fails { Oops } {
     for w in ["true", "yes", "on", "1"] { if value == w { return true } }
     for w in ["false", "no", "off", "0"] { if value == w { return false } }
@@ -294,9 +304,9 @@ pub const VALUES: [str; 17] = ["start", "length", "from", "speed", "x", "y", "sc
 pub fn Edit.set(mut e: Edit, who: str, name: str, value: str, asset: str, tag: str, now: u64) fails { Oops } {
     let p = e.p.clone()
     if who == "video" {
-        if name == "width" { p.width = number(name, value, 16.0, 7680.0)?.to_u32() }
-        else if name == "height" { p.height = number(name, value, 16.0, 7680.0)?.to_u32() }
-        else if name == "fps" { p.fps = number(name, value, 24.0, 60.0)?.to_u32() }
+        if name == "width" { p.width = whole(name, value, 16.0, 7680.0)? }
+        else if name == "height" { p.height = whole(name, value, 16.0, 7680.0)? }
+        else if name == "fps" { p.fps = whole(name, value, 24.0, 60.0)? }
         else { fail oops("The video has a width, a height and fps, but no $name.") }
         e.commit(move p, tag, now)?
         return

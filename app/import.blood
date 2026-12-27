@@ -1,0 +1,90 @@
+/// Makes a project of an edit from somewhere else. `native/import.m` reads the file and says what it is in Bloodline's
+/// words. The media are copied, so the original stays as it is, and nothing of it is run.
+namespace bloodline
+
+@derive(std.Json)
+priv struct PlanClip {
+    id: str, track: u64, file: str, start: f64, length: f64, from: f64, speed: f64, volume: f64, muted: bool, fade_in: f64, fade_out: f64
+    x: f64 = 0.0
+    y: f64 = 0.0
+    scale: f64 = 1.0
+    turn: f64 = 0.0
+    opacity: f64 = 1.0
+    /// How much larger it begins. 0: it doesn't.
+    punch: f64 = 0.0
+    punch_seconds: f64 = 0.0
+    punch_x: f64 = 0.0
+    punch_y: f64 = 0.0
+}
+@derive(std.Json)
+priv struct Plan { fps: u32, width: u32, height: u32, tracks: Vec<u64>, clips: Vec<PlanClip>, notes: Vec<str> }
+
+/// A project in `wish` with the timeline and the media of the edit in `file`. Answers what was made, and what's missing.
+pub fn import_edit(file: str, wish: str) -> str needs { Mac, std.sys.Fs } fails { Oops } {
+    let buf = Vec.filled<u8>(16777216, 0u8)
+    let n = Mac.read_edit(file, mut buf)
+    if n == 0i64 { fail oops("${file_name(file)} is too large.") }
+    if n < 0i64 { fail oops(std.text.from_utf8_slice(buf[0..(0i64 - n).to_u64()]) ?? "The edit can't be read.") }
+    let plan = std.json.decode<Plan>(std.text.from_utf8_slice(buf[0..n.to_u64()]) ?? "") catch { _ => fail oops("${file_name(file)} has something in it that Bloodline can't read.") }
+
+    let p = Project { width: plan.width, height: plan.height, fps: plan.fps }
+    for t in plan.tracks { p.tracks.push(Track { id: "T$t" }) }
+    // Which file of the project each original is.
+    let files: Map<str, str> = Map.new<str, str>()
+    let order: Vec<str> = []
+    for c in plan.clips {
+        if !files.contains(c.file) {
+            if !(kind_of(c.file) is .Video | .Picture | .Sound) { fail oops("${c.id} shows ${c.file}. Only video, pictures and sound can be taken over.") }
+            let name = stem(c.file)
+            let end = file_name(c.file)[name.len()..file_name(c.file).len()].clone()
+            let to: str = "media/$name$end"
+            let k: u64 = 2
+            loop {
+                let taken = false
+                for x in order { if lower(files.lookup(x) ?? "") == lower(to) { taken = true } }
+                if !taken { break }
+                to = "media/$name-$k$end"; k += 1
+            }
+            files.insert(c.file.clone(), move to)
+            order.push(c.file.clone())
+        }
+        let track: str = "T${c.track}"
+        if !p.room(track, c.start, c.length, "") { fail oops("${c.id} lies on another clip of its track in the edit.") }
+        let q = Clip {
+            id: p.free_id(c.id), track: track.clone(), src: files.lookup(c.file) ?? "", start: c.start, length: c.length, from: c.from, speed: c.speed
+            x: c.x, y: c.y, scale: c.scale, turn: c.turn, opacity: c.opacity, fade_in: c.fade_in, fade_out: c.fade_out, volume: c.volume, muted: c.muted
+        }
+        if c.punch != 0.0 {
+            let e = Effect { kind: "punch" }
+            for (name, x) in [("amount", c.punch), ("seconds", c.punch_seconds), ("x", c.punch_x), ("y", c.punch_y)] { e.set.insert(name.clone(), x) }
+            q.effects.push(filled(e))
+        }
+        p.clips.push(move q)
+    }
+    p.check()?
+
+    let to = wish.clone()
+    while to.len() > 1 && to.ends_with("/") { to = to[0..to.len() - 1].clone() }
+    if Mac.stamp(to) != 0i64 { fail oops("$to is there already.") }
+    let parent = std.path.parent(to) catch { _ => fail oops("The project needs a folder.") }
+    std.sys.Fs.make_dir_all(parent) catch { _ => fail oops("Can't make the folder $parent.") }
+    to = "${real_of(parent) ?? parent}/${file_name(to)}"
+    // It gets its name when it's complete.
+    let part: str = "${real_of(parent) ?? parent}/.${file_name(to)}.part"
+    if Mac.stamp(part) != 0i64 { fail oops("$part is left over from an import that was cut off, or one is running. Remove it if not.") }
+    let why: Option<str> = try {
+        try { std.sys.Fs.make_dir_all("$part/media")?; std.sys.Fs.make_dir_all("$part/library")? } catch { _ => fail oops("Can't write to $parent.") }
+        for x in order { if Mac.clone(x, "$part/${files.lookup(x) ?? ""}") != 1i32 { fail oops("$x can't be copied.") } }
+        for_agents(part)
+        let u = Ui { dir: part.clone(), name: file_name(to), e: Edit { p: p.clone() }, now: 1 }
+        u.save()?
+        if Mac.place(part, to) != 1i32 { fail oops("Can't make $to.") }
+        .None
+    } catch { Oops { said } => .Some(said.clone()) }
+    if why is .Some(said) { Mac.discard(part); fail oops(said) }
+
+    let o: str = "Made $to from ${file_name(file)}: ${p.width}x${p.height}, ${p.fps} fps, ${short(p.long())} seconds, ${p.clips.len()} clips on ${p.tracks.len()} tracks, ${order.len()} files copied. Open it with: bloodline open $to"
+    if plan.notes.len() == 0 { o.push("\nEverything in the edit was carried over.") } else { o.push("\nNot as in the original:") }
+    for x in plan.notes { o.push("\n  $x") }
+    o
+}

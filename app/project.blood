@@ -159,8 +159,17 @@ pub fn read_project(text: str) -> Project fails { Oops } {
     let p = try { std.json.decode<Project>(text)? } catch { std.json.Bad { .. } => fail oops("project.json isn't right. It has to be JSON as `bloodline help file` shows it.") }
     p.check()?
     p.fill()
+    p.to_frames()
     p
 }
+
+/// A file has times with a few digits, and frames don't begin at such times. Without this, a block could lose its first
+/// frame or leave a hole before the next one. What was never on a frame stays where it is.
+priv fn Project.to_frames(mut p: Project) {
+    let fps = p.fps.to_f64()
+    for c in mut p.clips { c.start = on_frame(c.start, fps); c.length = on_frame(c.length, fps); c.from = on_frame(c.from, fps); c.whole = on_frame(c.whole, fps) }
+}
+priv fn on_frame(t: f64, fps: f64) -> f64 { let x = std.f64.round(t * fps) / fps; if (x - t).abs() < 0.0001 { x } else { t } }
 
 /// Gives every knob of every effect a place, so that nobody has to look up the usual ones while it plays.
 pub fn Project.fill(mut p: Project) {
@@ -215,7 +224,7 @@ pub fn write_project(p: Project) -> str {
     for i in 0..p.clips.len() {
         let c = p.clips[i]
         o.push_str(if i > 0 { ",\n    { " } else { "\n    { " })
-        o.push_str("\"id\": ${std.json.encode<str>(c.id)}, \"track\": ${std.json.encode<str>(c.track)}, \"src\": ${std.json.encode<str>(c.src)}, \"start\": ${short(c.start)}, \"length\": ${short(c.length)}")
+        o.push_str("\"id\": ${std.json.encode<str>(c.id)}, \"track\": ${std.json.encode<str>(c.track)}, \"src\": ${std.json.encode<str>(c.src)}, \"start\": ${exact(c.start)}, \"length\": ${exact(c.length)}")
         if c.asset.len() > 0 { o.push_str(", \"asset\": ${std.json.encode<str>(c.asset)}") }
         if c.next.len() > 0 { o.push_str(", \"next\": ${std.json.encode<str>(c.next)}") }
         put_number(mut o, "from", c.from, 0.0)
@@ -250,7 +259,7 @@ pub fn write_project(p: Project) -> str {
 }
 
 priv fn put_number(mut o: std.bytes.Bytes, name: str, x: f64, usual: f64) {
-    if x != usual { o.push_str(", \"$name\": ${short(x)}") }
+    if x != usual { o.push_str(", \"$name\": ${exact(x)}") }
 }
 
 priv fn put_effects(mut o: std.bytes.Bytes, all: [Effect], indent: str) {
@@ -276,15 +285,18 @@ priv fn put_effects(mut o: std.bytes.Bytes, all: [Effect], indent: str) {
 }
 
 /// A number with at most four digits after the point, and none that aren't needed.
-pub fn short(x: f64) -> str {
+pub fn short(x: f64) -> str { digits(x, 10000) }
+/// The same with six, for the file: a 60th of a second with four is already a tenth of a millisecond off.
+priv fn exact(x: f64) -> str { digits(x, 1000000) }
+priv fn digits(x: f64, one: u64) -> str {
     if !std.f64.is_finite(x) { return "0" }
-    let n = std.f64.round(x.abs() * 10000.0).to_u64()
+    let n = std.f64.round(x.abs() * one.to_f64()).to_u64()
     let s: str = if x < 0.0 && n > 0 { "-" } else { "" }
-    std.text.push_u64(mut s, n / 10000)
-    let part = n % 10000
+    std.text.push_u64(mut s, n / one)
+    let part = n % one
     if part > 0 {
         s.push(".")
-        let place: u64 = 1000
+        let place = one / 10
         while part > 0 { std.text.push_u64(mut s, part / place); part = part % place; place = place / 10 }
     }
     s

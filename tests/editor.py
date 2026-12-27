@@ -453,6 +453,104 @@ def test_commands(e):
         e.do("set", "title", "start=0", "length=4", "from=0")
     e.window = None
 
+def test_video_size(e):
+    """The video gets another size with a command, open and closed: the picture, the window, the movie and the file have it, and the blocks stay."""
+    def size(): p = e.state()["project"]; return p["width"], p["height"]
+    def still(at=1): path = e.still(at); s = probe(path)["streams"][0]; return path, (s["width"], s["height"])
+    # Something at the bottom right shows that scripts are told the new size, and that nothing is stretched or cut off.
+    e.write("clips/title.blood", SCRIPT.replace("p.box(x: 0.0", "p.box(x: p.w - 40.0, y: p.h - 40.0, w: 40.0, h: 40.0, color: bl.rgb(0x00ff00))\n    p.box(x: 0.0").replace("h: p.h,", "h: p.h - 40.0,"))
+    subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "color=blue:s=640x360", "-frames:v", "1", e.dir + "/wide.png"], check=True)
+    e.do("add", "wide.png", "--at", 0, "--length", 1, "--track", "front", "--id", "wide"); e.do("set", "wide", "y=100", "scale=0.5"); e.do("set", "title", "Wide=1")
+    e.do("check"); blocks = e.state()["project"]["clips"]
+    for opened in (True, False):
+        if not opened: e.do("close"); e.window.wait(10); e.do("set", "video", "width=640", "height=360")
+        said = e.do("set", "video", "width=1080", "height=1920"); assert "1080x1920" in said and "30 fps" in said, said
+        assert size() == (1080, 1920) and e.state()["project"]["clips"] == blocks, "a block changed with the video"
+        path, got = still(2); assert got == (1080, 1920), got
+        assert alike(pixel(path, 1070, 1910), (0, 255, 0)) and alike(pixel(path, 1070, 1800), (255, 0, 0)) and alike(pixel(path, 5, 5), (255, 0, 0)), "the script isn't drawn in the new size"
+        # As wide as the video at scale 1, so half of that here: 540 by 304 pixels, 100 below the middle.
+        path, _ = still(0.5); inside, above, beside = pixel(path, 540, 1060), pixel(path, 540, 890), pixel(path, 200, 1060)
+        assert inside[2] > 200 and above[0] > 200 and beside[0] > 200, f"the picture doesn't fit: {inside}, {above}, {beside}"
+        assert e.do("check").startswith("All is well")
+        # None of these changes anything, not even the half that would have been right.
+        for bad, why in ((("width=720", "height=1281"), "even"), (("width=720", "height=9"), "16 to 7680"), (("width=7682",), "7680"), (("width=720.5",), "whole number"), (("fps=29.97",), "whole number"), (("width=720", "size=9"), "no size"), (("height=tall",), "needs a number")):
+            assert why in e.refuse("set", "video", *bad); assert size() == (1080, 1920), f"{bad} changed something"
+        if opened:
+            e.poke("move", 1, 1); assert e.shot()
+            e.do("undo"); assert size() == (640, 360), "width and height aren't one step"; assert still(2)[1] == (640, 360)
+            e.do("redo"); assert size() == (1080, 1920) and still(2)[1] == (1080, 1920)
+            wait_for(lambda: (e.file()["width"], e.file()["height"]) == (1080, 1920))
+    e.window = None; assert (e.file()["width"], e.file()["height"]) == (1080, 1920)
+    e.do("set", "title", "length=1"); e.do("export", "out.mp4"); v = next(s for s in probe(e.dir + "/out.mp4")["streams"] if s["codec_type"] == "video")
+    assert (v["width"], v["height"]) == (1080, 1920) and "rotation" not in str(v), v
+
+def test_frames(e):
+    """At 60 frames a second every block shows the right pictures, also after the file was written and read again, and no frame is empty."""
+    subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "color=black:s=64x64:r=60:d=1", "-vf", "geq=lum='16+N*3':cb=128:cr=128", "-pix_fmt", "yuv420p", "-crf", "0", "-preset", "ultrafast", e.dir + "/count.mp4"], check=True)
+    e.do("close"); e.window.wait(10); e.window = None
+    e.do("set", "video", "width=64", "height=64", "fps=60"); e.do("remove", "title")
+    e.do("add", "count.mp4", "--at", 7 / 60, "--from", 5 / 60, "--length", 10 / 60, "--id", "a"); e.do("add", "count.mp4", "--at", 17 / 60, "--from", 20 / 60, "--length", 10 / 60, "--id", "b", "--track", e.clip("a")["track"])
+    def shown(): return [round(pixel(e.still(repr(f / 60)), 30, 30)[0] * 219 / 255 / 3) for f in range(7, 27)]
+    want = [*range(5, 15), *range(20, 30)]; got = shown(); assert got == want, got
+    # Files from before had four digits.
+    p = e.file()
+    for c in p["clips"]: c.update({k: round(c[k], 4) for k in ("start", "length", "from")})
+    e.write("project.json", json.dumps(p)); got = shown(); assert got == want, f"with four digits: {got}"
+
+def test_punch(e):
+    """A punch-in begins larger around its point, slows down and stops, and the second half of a split doesn't do it again."""
+    e.write("clips/title.blood", "namespace title\npub fn draw(mut p: bl.Pen) { p.box(x: p.w * 0.5 - 50.0, y: p.h * 0.5 - 50.0, w: 100.0, h: 100.0, color: bl.rgb(0x00ff00)) }\n"); e.do("check")
+    e.do("fx", "title", "add", "punch", "amount=1", "seconds=1", "y=50")
+    def box(at):
+        path = e.still(at); green = lambda x, y: pixel(path, x, y)[1] > 128
+        return sum(green(x, 180) for x in range(160, 480, 4)) * 4, next(y for y in range(359, 0, -2) if green(320, y))
+    # The bottom edge is the point that stays: 50 below the middle of 360.
+    for at, wide in ((0, 200), (0.5, 125), (1, 100), (2, 100)): got = box(at); is_near(f"the width at {at}", got[0], wide, 6); is_near(f"the bottom at {at}", got[1], 230, 3)
+    assert "amount" in e.refuse("fx", "title", "set", "punch", "amount=9")
+    e.do("split", "title", "--at", 2); second = next(c for c in e.state()["project"]["clips"] if c["id"] != "title")
+    assert not second.get("effects") and e.clip("title")["effects"][0]["kind"] == "punch"
+
+def test_import(e):
+    """An edit made for Bloodshot becomes a project: the media copied, everything in its place, and what's missing is said."""
+    src = tempfile.mkdtemp(prefix="bloodline-edit-"); to = src + "/made/video"
+    try:
+        for d in ("game", "see", "bs"): os.mkdir(f"{src}/{d}")
+        for path, color, size in (("game/a.mp4", "red", "108x116"), ("see/a.mp4", "blue", "120x80")): subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", f"color={color}:s={size}:r=60:d=2", "-pix_fmt", "yuv420p", f"{src}/{path}"], check=True)
+        e.sound("tone.wav", 1); shutil.move(e.dir + "/tone.wav", src + "/bs/tone.wav")
+        ease = lambda a: [{"at": 0, "value": 1 + a, "ease": "bezier", "bezier": [.33, .67, .67, 1]}, {"at": 9, "value": 1}]
+        edit = {"version": 1, "rate": "60", "size": [108, 192], "media": {"game": "../game/a.mp4", "face": "../see/a.mp4", "tone": "tone.wav", "words": {"type": "text", "text": "Hi"}}, "markers": {"drop": 30}, "clips": [
+            {"id": "play", "src": "game", "track": 1, "at": 0, "in": 5, "duration": 61, "audio": False, "rect": [0, 76, 108, 116], "fit": "cover", "transform": {"scale_x": ease(.09), "scale_y": ease(.09), "anchor_y": 76}},
+            {"id": "look", "src": "face", "track": 0, "at": 0, "in": 0, "duration": 61, "audio": False, "rect": [-6, 0, 120, 80], "fit": "cover", "speed": "209/250"},
+            {"id": "tone", "src": "tone", "track": 10, "at": 7, "in": 0, "duration": 30, "video": False, "gain_db": -8.5, "fade_out": 6},
+            {"id": "words", "src": "words", "track": 2, "at": 0, "in": 0, "duration": 30},
+            {"id": "glow", "src": "game", "track": 1, "at": 61, "in": 0, "duration": 20, "audio": False, "opacity": 0.5, "effects": [{"type": "blur"}]}]}
+        file = src + "/bs/edit.json"
+        def save(): open(file, "w").write(json.dumps(edit))
+        save(); before = {p: open(f"{src}/{p}", "rb").read() for p in ("game/a.mp4", "see/a.mp4", "bs/tone.wav", "bs/edit.json")}
+        said = e.do("create", to, "--from", file)
+        assert "drop at 0.5 s" in said and "words: the whole clip is left out" in said and "glow: its effects are left out" in said and "play:" not in said and "look:" not in said, said
+        assert all(open(f"{src}/{p}", "rb").read() == b for p, b in before.items()), "the original changed"
+        def ask(*words): return subprocess.run([BLOODLINE, *map(str, words), "--project", to], capture_output=True, text=True, env=e.env)
+        p = json.loads(ask("state", "--json").stdout)["project"]; clips = {c["id"]: c for c in p["clips"]}
+        assert (p["width"], p["height"], p["fps"]) == (108, 192, 60) and [t["id"] for t in p["tracks"]] == ["T1", "T0", "T10"], p
+        # Two files with one name both come along, whatever they're called.
+        names = {c["src"] for c in p["clips"]}; assert len(names) == 3 and {open(f"{to}/{n}", "rb").read() for n in names} == {before[k] for k in before if k != "bs/edit.json"}, names
+        for id, want in (("play", {"y": 38, "from": 5 / 60, "length": 61 / 60, "muted": True}), ("look", {"y": -56, "speed": .836, "scale": 120 / 108}), ("tone", {"start": 7 / 60, "length": .5, "volume": -8.5 - 3.0103, "fade_out": .1}), ("glow", {"start": 61 / 60, "opacity": .5})):
+            for k, v in want.items(): is_near(f"{k} of {id}", clips[id][k], v, 0.0001)
+        punch = clips["play"]["effects"][0]; assert punch["kind"] == "punch" and near(punch["set"]["amount"], .09, .001) and near(punch["set"]["y"], -20, .001), punch
+        assert "All is well" in ask("check").stdout; still = src + "/still.png"; ask("still", still, "--at", 0.5)
+        assert alike(pixel(still, 54, 74), (0, 0, 255), 40) and alike(pixel(still, 54, 78), (255, 0, 0), 40), "the pictures aren't where they were"
+        # Refused as a whole, and nothing stays behind.
+        for change, why in (({"rate": "23.976"}, "frames a second"), ({"version": 2}, "isn't an edit"), ({"media": {**edit["media"], "tone": "../no.wav"}}, "isn't there"), ({"media": {**edit["media"], "tone": "edit.json"}}, "Only video")):
+            was = dict(edit); edit.update(change); save(); assert why in e.refuse("create", src + "/made/bad", "--from", file); edit.clear(); edit.update(was)
+        save(); assert "already" in e.refuse("create", to, "--from", file); assert os.listdir(src + "/made") == ["video"], os.listdir(src + "/made")
+    finally: shutil.rmtree(src, ignore_errors=True)
+
+def test_skill(e):
+    """Agents read the skill and not `bloodline help`, so what scripts and films can do has to be the same in both."""
+    text = open(os.path.join(ROOT, "skills", "bloodline", "scripts.md")).read()
+    for topic in ("script", "film"): assert e.do("help", topic) in text, f"skills/bloodline/scripts.md isn't what `bloodline help {topic}` says"
+
 def test_names(e):
     """A name means one thing, and whoever has none gets a free one."""
     e.sound("media/T1.wav", 1); e.do("add", "media/T1.wav", "--at", 0); assert e.clip("T1-2"), "a clip is called like a track"

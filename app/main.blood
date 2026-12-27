@@ -23,10 +23,14 @@ pub fn create(path: str) -> str needs { Mac, std.sys.Fs } fails { Oops } {
     let src = u.write_script("title", "", false)?
     let _ = u.e.add(src, "", "", 0.0, 4.0, 0.0, "title", 1)?
     u.save()?
-    // So that agents who are asked to work in this folder know what it is.
+    for_agents(dir)
+    dir
+}
+
+/// So that agents who are asked to work in this folder know what it is.
+pub fn for_agents(dir: str) needs { std.sys.Fs } {
     std.sys.write_text("$dir/AGENTS.md", FOR_AGENTS) catch { _ => () }
     std.sys.write_text("$dir/CLAUDE.md", "@AGENTS.md\n") catch { _ => () }
-    dir
 }
 
 priv const FOR_AGENTS: str = r##"# A Bloodline video
@@ -36,8 +40,8 @@ This folder is a video. `project.json` is its timeline, `clips/` has the blocks 
 - Edit a script in `clips/` and save it. An open editor shows the new version at once.
 - `bloodline library --json` lists this video's assets. `bloodline task start "instructions" --output name.mp4 --label Reaction --at 3 --length 2.5` starts a T3 task and puts its placeholder on the timeline at once. Go on editing around it, and don't wait. `task wait <id>` says when it's done and how long the file is. `task iterate <id> "changes" --swap` makes another version for the same blocks. For a background task, use the asset tools and output folder in the task message. Task starts and revisions read ~/.bloodline/AGENTS.md and library/AGENTS.md.
 - For a library script, `bloodline library source <src>` gives the shared file. `add <src>` pins it and `add <src> --live` follows edits. To edit only one block run `bloodline override <clip>` and edit the returned file.
-- Change the timeline with the `bloodline` command, for example `bloodline move title --at 3`. `bloodline help` lists everything.
-- `bloodline help script` says what a script can draw with. Read it before you write one: Blood is new, so don't guess.
+- Change the timeline with the `bloodline` command, for example `bloodline move title --at 3`, and the size of the video with `bloodline set video width=1080 height=1920`. Never open or edit `project.json` directly. `bloodline state --json` shows what's in it.
+- The Bloodline skill has the commands, and its `scripts.md` says what a script can draw with. Read that before you write one: Blood is new, so don't guess. Only if you don't have the skill, use `bloodline help` and `bloodline help script`.
 - After every change to a script run `bloodline check`. It says what's wrong, and where.
 - One window holds several videos, each in a tab. `bloodline open <folder> --background` adds one without taking the person's tab away, `bloodline tabs` lists them, and `bloodline create <folder> --from <project>` starts a video as a copy of another. Commands work on tabs behind others too.
 - Look at what you made: `bloodline still look.png --at 2.5` writes a frame that you can open.
@@ -76,6 +80,10 @@ priv fn run(args: [str], here: str) -> (bool, str) needs { std.sys.Fs, std.sys.C
         let name = w.at(1)
         if name.len() == 0 { fail oops("The project needs a folder: bloodline create my-video") }
         let to = if name.starts_with("/") { name } else { "$here/$name" }
+        if lower(w.option("from")).ends_with(".json") {
+            let file = if w.option("from").starts_with("/") { w.option("from") } else { "$here/${w.option("from")}" }
+            return (true, import_edit(real_of(file) ?? fail oops("There's no file ${w.option("from")}."), to)?)
+        }
         if w.named.contains("from") {
             let from = home_of(find_project(w.option("from"), here)?)
             // An open editor writes a change down a moment after it was made.

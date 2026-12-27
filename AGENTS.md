@@ -14,7 +14,7 @@ A video editor for the Mac, in [Blood](https://blood-lang.org) 0.0.23, on top of
 - `tests/editor.py` tests the real editor, hidden and silent, in about 25 seconds. `tests/editor.py drag undo` runs only those. `tests/editor.py slow_film` is for 3D films. Every bug gets a test there.
 - Blood is new, so don't guess at its syntax: copy the style of what's here. `vendor/bloodshot/.toolchain/*/bin/blood guide` explains it.
 - [How it works](docs/how-it-works.md) says why it's built this way. Change it along with the code.
-- **Whenever the API surface or UI changes, update the [Bloodline skill](skills/bloodline/SKILL.md) in the same change.** Skydive reads it to learn what Bloodline can do. Keep commands, flags, JSON fields, script APIs, controls, shortcuts and behavior accurate. Check the examples against the editor.
+- **Whenever the API surface or UI changes, update the [Bloodline skill](skills/bloodline/SKILL.md) in the same change.** Skydive reads it to learn what Bloodline can do. Keep commands, flags, JSON fields, script APIs, controls, shortcuts and behavior accurate. Check the examples against the editor. Agents don't run `bloodline help` while they make videos, so the skill has to be enough. Its [scripts.md](skills/bloodline/scripts.md) repeats `help script` and `help film` word for word, and a test compares them.
 - [docs/skydive.txt](docs/skydive.txt) is what people paste into Skydive's custom instructions. Keep it short and let it point to the skill and `bloodline help`, so that it rarely changes. Nobody can update it for them, so every change costs each of them a trip to the settings.
 - When a command, a control or a rule changes, also update `HELP` in `app/cli.blood`.
 
@@ -25,6 +25,7 @@ A video editor for the Mac, in [Blood](https://blood-lang.org) 0.0.23, on top of
 | `app/cli.blood` | commands and help |
 | `app/state.blood`, `window.blood` | what the window knows, and what it looks like |
 | `app/project.blood`, `edit.blood` | `project.json`, and every change to it, with undo |
+| `app/import.blood`, `native/import.m` | a project from an edit of Bloodshot |
 | `app/scripts.blood`, `films.blood` | compiling scripts, and rendering 3D films |
 | `app/picture.blood`, `desk.blood` | drawing a frame |
 | `app/sound.blood`, `effects.blood` | mixing, and the list of effects |
