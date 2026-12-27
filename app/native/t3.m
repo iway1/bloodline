@@ -67,6 +67,8 @@ id<BLController> bl_controller(NSString *name, NSString *project) {
     if (![self add:home title:options[@"homeTitle"] error:error]) return nil;
     NSMutableArray *args = [@[@"thread", @"start", @"--json", @"--title", options[@"title"]] mutableCopy];
     if ([options[@"model"] length]) [args addObjectsFromArray:@[@"--provider", options[@"provider"], @"--model", options[@"model"]]];
+    // Codex has another name for it.
+    if ([options[@"effort"] length]) [args addObjectsFromArray:@[@"--option", [NSString stringWithFormat:@"%@=%@", [options[@"provider"] hasPrefix:@"codex"] ? @"reasoningEffort" : @"effort", options[@"effort"]]]];
     [args addObjectsFromArray:@[home, message]];
     NSDictionary *started = [self json:args error:error];
     if (!started && [*error containsString:@"no default model"])

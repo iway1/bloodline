@@ -84,6 +84,8 @@ priv struct Request {
     title: str = ""
     provider: str = ""
     model: str = ""
+    /// How hard the model thinks, as T3 Code calls it: `low`, `high`, `xhigh`. Empty: as the model usually does.
+    effort: str = ""
     label: str = ""
     w: u32 = 0u32
     h: u32 = 0u32
@@ -96,6 +98,19 @@ priv struct Request {
 }
 @derive(std.Json)
 priv struct Filed { folder: str = "" }
+
+/// Reads `--provider`, `--model` and `--effort`, for assets and for background tasks.
+priv fn choose_model(mut q: Request, w: Words) fails { Oops } {
+    q.provider = w.option("provider").trim().clone()
+    q.model = w.option("model").trim().clone()
+    q.effort = w.option("effort").trim().clone()
+    if (q.provider.len() == 0) != (q.model.len() == 0) || (w.named.contains("model") && q.model.len() == 0) { fail oops("Give both --provider and --model.") }
+    if !w.named.contains("effort") { return }
+    // Each model has its own levels, so T3 Code says whether it knows one.
+    if q.model.len() == 0 { fail oops("--effort goes with --provider and --model.") }
+    if q.effort.len() == 0 { fail oops("Give --effort a level, such as high or xhigh.") }
+    for i in 0..q.effort.len() { if q.effort.byte(i) < 'a' || q.effort.byte(i) > 'z' { fail oops("An effort is one word, such as high or xhigh, not ${q.effort}.") } }
+}
 
 /// Makes a folder in the library, with those around it, unless they're there. It answers how the library writes it.
 priv fn library_folder(dir: str, path: str) -> str needs { Mac } fails { Oops } {
@@ -151,10 +166,8 @@ pub fn catalog_command(dir: str, root: str, here: str, w: Words) -> str needs { 
             if w.option(key).trim().len() == 0 { fail oops("Give --$key a value.") }
         }
         if w.named.contains("if") && !w.named.contains("at") && !w.named.contains("swap") { fail oops("--if goes with --at or --swap, which change the timeline.") }
-        for key in ["provider", "model"] { if w.named.contains(key) && op != "start" && op != "iterate" && op != "retry" { fail oops("Only task start, iterate and retry take --$key.") } }
-        q.provider = w.option("provider").trim().clone()
-        q.model = w.option("model").trim().clone()
-        if (q.provider.len() == 0) != (q.model.len() == 0) || (w.named.contains("model") && q.model.len() == 0) { fail oops("Give both --provider and --model.") }
+        for key in ["provider", "model", "effort"] { if w.named.contains(key) && op != "start" && op != "iterate" && op != "retry" { fail oops("Only task start, iterate and retry take --$key.") } }
+        choose_model(mut q, w)?
         if (op == "" || op == "list") && w.all.len() <= 2 { q.action = "tasks" }
         else if op == "show" && w.all.len() == 3 { q.id = w.at(2) }
         else if op == "start" && w.all.len() == 3 {

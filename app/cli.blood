@@ -40,8 +40,8 @@ pub fn Words.check_options(w: Words) fails { Oops } {
         "track" => "id"
         "state" => "json"
         "library" => "json folder"
-        "task" => "json output provider model label size at length track id swap folder if"
-        "job" => "json label provider model"
+        "task" => "json output provider model effort label size at length track id swap folder if"
+        "job" => "json label provider model effort"
         "still" => "at width"
         "export" => "progress"
         "create" => "from"
@@ -629,12 +629,12 @@ Background tasks: an agent that carries a larger job through in this project, to
 help, also on the project that's open, so it can start assets, file them, edit the timeline and make other projects. All take --json.
 
   job start "what to do" [--label name]    answers at once. The agent works in a T3 Code thread. Tasks in the editor shows how it's doing, asks
-                                its questions and has its report, so nobody needs to wait for it or look. --provider and --model as in task start.
+                                its questions and has its report, so nobody needs to wait for it or look. --provider, --model and --effort as in task start.
   job list, job show <id>       starting, running, waiting (it has a question), completed (with a report) or failed (with an error)
   job answer <id> "answer"      answer its question. It goes on with that.
   job continue <id> "more"      give the same agent something else to do after it's done
   job stop <id>                 stop the agent and what it waits for. What it did so far stays, and undo takes that back as usual.
-  job retry <id>                go on after a failure or a stop. continue and retry take --provider and --model, for a new thread.
+  job retry <id>                go on after a failure or a stop. continue and retry take --provider, --model and --effort, for a new thread.
   job remove <id>               take one that has ended out of the list. What it made stays.
 
   library [list]                assets, versions and loading states in this project. All library and task commands take --json.
@@ -666,6 +666,7 @@ help, also on the project that's open, so it can start assets, file them, edit t
       --folder Clips/Cats                            file it there in the library. The folder is made if it isn't there.
                                 Each clip, picture or sound is a task of its own. Don't ask one task for several.
                                 Uses ~/bin/t3 and the model from task model, or give --provider <id> --model <slug>.
+                                --effort xhigh with those two says how hard it thinks. Without it, as the model usually does.
                                 Without --output, a written reply goes into result.md.
   Starts and iterations read ~/.bloodline/AGENTS.md (or $BLOODLINE_CONFIG/AGENTS.md), then library/AGENTS.md.
   Asset threads get the path to asset.py for capture (Vibe Party), reaction (Seedance 2.5 Draft) and narrate (Turbo v2.5 via fal).
@@ -680,7 +681,7 @@ help, also on the project that's open, so it can start assets, file them, edit t
   task iterate <id> "changes"   resume the same thread for another version. Pinned blocks keep their version, or with --swap
                                 show the old one until the new one is there, then change over. Undo takes that back.
   task retry <id>               do a failed version again. Its blocks stay where they are.
-                                Both take --provider <id> --model <slug>, which goes on in a new thread with that model.
+                                Both take --provider <id> --model <slug> [--effort <level>], which goes on in a new thread with that model.
   task model [<provider> <model>]    which model new tasks of all videos use, those that T3 Code used lately, and what it offers. With a name, choose it.
                                 task model default leaves it to T3 Code again. A wrong name fails and says which there are.
   task project [<folder>]       the folder that is the one T3 Code project for tasks of all videos (~/.bloodline/t3 unless chosen, or default)

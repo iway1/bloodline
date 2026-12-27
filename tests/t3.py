@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Test double for the installed T3 CLI. Files in the test project control completion.
 
-A thread is a few text files that begin with its ID: `.n`, `.path`, `.message`, `.run`, `.home` and `.model`. A file with
+A thread is a few text files that begin with its ID: `.n`, `.path`, `.message`, `.run`, `.home`, `.model` and `.option`. A file with
 the ID of a run holds that run's status. A background task of the whole video has no output, so its thread has no `.path`, and
 `.said` is what its agent replies."""
 import json, os, sys, time, uuid
@@ -41,10 +41,17 @@ elif args[1] in ("start", "send"):
         if model in ("wrong", "?"):
             if option("--provider") == "codex": sys.exit(f"Model {model} is not advertised by provider codex. Advertised models: gpt-6-luna, gpt-6-sol and 3 more; orchestrator_capabilities with search finds them.")
             sys.exit(f"Model {model} is not advertised by provider {option('--provider')}. Advertised models: claude-opus-5-5, claude-sonnet-5-5.")
+        choice = option("--option")
+        if choice:
+            assert model
+            name, level = choice.split("=")
+            assert name == ("reasoningEffort" if option("--provider") == "codex" else "effort")
+            if level not in ("low", "medium", "high", "xhigh", "max"): sys.exit(f"Model {model} has no {name} {level}.")
         thread = "mcp:" + str(uuid.uuid4())
         n = 1
         thread_file(thread, "home").write_text(home)
         thread_file(thread, "model").write_text(f"{option('--provider', 'usual')} {model or 'usual'}")
+        thread_file(thread, "option").write_text(choice)
         whole = message.startswith("Bloodline background task for the whole video")
     else:
         thread = args[-2]

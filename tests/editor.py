@@ -2569,6 +2569,31 @@ def test_jobs_go_on(e):
     assert "No such background task" in e.refuse("job", "show", key) and "No such background task" in e.refuse("job", "answer", "../library", "x")
 
 
+def test_jobs_effort(e):
+    """How hard a model thinks is chosen with it, for a background task and for an asset, and stays until another model is."""
+    opus = ("--provider", "claudeAgent", "--model", "claude-opus-5-5")
+    for words in (("job", "start", "Cut it"), ("task", "start", "Write it")):
+        assert "goes with --provider and --model" in e.refuse(*words, "--effort", "xhigh")
+        for wrong in ("", "very high", "effort=max", "--json"): e.refuse(*words, *opus, "--effort", wrong)
+    assert not jobs(e) and not tasks(e)
+    key, thread, run = job(e, "Cut it", *opus, "--effort", "xhigh")
+    assert e.sent(thread, "option") == "effort=xhigh" and e.sent(thread, "model") == "claudeAgent claude-opus-5-5" and job_now(e, key)["effort"] == "xhigh"
+    assert "Only" in e.refuse("job", "show", key, "--effort", "high")
+    # The same after a failure that needs no new thread. Codex calls it something else, and without one it's the model's own again.
+    e.write(run, "failed"); wait_for(lambda: job_now(e, key)["status"] == "failed")
+    e.do("job", "retry", key); _, again, run = on_it(e, key); assert again == thread and job_now(e, key)["effort"] == "xhigh"
+    e.write(thread + ".said", "Cut."); e.write(run, "completed"); wait_for(lambda: job_now(e, key)["status"] == "completed")
+    e.do("job", "continue", key, "Shorter", "--provider", "codex", "--model", "gpt-6-sol", "--effort", "high"); _, other, run = on_it(e, key)
+    assert other != thread and e.sent(other, "option") == "reasoningEffort=high" and job_now(e, key)["effort"] == "high"
+    e.write(run, "failed"); wait_for(lambda: job_now(e, key)["status"] == "failed")
+    e.do("job", "retry", key, *opus); _, third, run = on_it(e, key); assert e.sent(third, "option") == "" and "effort" not in job_now(e, key)
+    # An asset does the same. A level that the model doesn't have fails with what T3 says, and another try can name a better one.
+    task = e.task("start", "Write a line", *opus, "--effort", "extreme")
+    assert task["versions"][0]["status"] == "failed" and "has no effort extreme" in task["versions"][0]["error"] and "threadId" not in task
+    task = e.task("retry", task["id"], *opus, "--effort", "xhigh")
+    assert e.sent(task["threadId"], "option") == "effort=xhigh" and task["effort"] == "xhigh"
+
+
 def test_jobs_stop(e):
     """Stop ends the agent in T3 as well, because it could change the video. It says so if T3 doesn't confirm it."""
     import t3_server

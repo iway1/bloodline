@@ -396,7 +396,7 @@ static NSMutableDictionary *reserve(NSString *project, NSDictionary *q, NSString
             if (!component(name)) { *error = @"--output needs a filename without folders."; return nil; }
             t = [@{@"id":key, @"controller":@"t3", @"name":name, @"text":@(plain), @"title":q[@"title"], @"versions":[NSMutableArray array]} mutableCopy];
             if (job) t[@"job"] = @YES;
-            for (NSString *k in @[@"label", @"provider", @"model"]) if ([q[k] length]) t[k] = q[k];
+            for (NSString *k in @[@"label", @"provider", @"model", @"effort"]) if ([q[k] length]) t[k] = q[k];
             if ([q[@"w"] intValue] > 0) { t[@"w"] = q[@"w"]; t[@"h"] = q[@"h"]; }
         } else {
             t = readTask(dir);
@@ -407,7 +407,8 @@ static NSMutableDictionary *reserve(NSString *project, NSDictionary *q, NSString
             if (retry && ![status isEqual:@"failed"]) { *error = job ? @"Only one that failed or was stopped can be tried again. Use job continue for more." : @"Only a failed task can be retried. Use task iterate for another version."; return nil; }
         }
         // A thread keeps its model, so another one needs another thread. The old one stays until T3 has the new one.
-        if (!fresh && [q[@"model"] length]) { t[@"provider"] = q[@"provider"]; t[@"model"] = q[@"model"]; if (t[@"threadId"]) t[@"fresh"] = @YES; }
+        // The effort belongs to the model, so it goes with the old one.
+        if (!fresh && [q[@"model"] length]) { t[@"provider"] = q[@"provider"]; t[@"model"] = q[@"model"]; t[@"effort"] = [q[@"effort"] length] ? q[@"effort"] : nil; if (t[@"threadId"]) t[@"fresh"] = @YES; }
         if (blood(t[@"name"])) t[@"source"] = shared(key,t[@"name"]);
         if (!bl_controller(t[@"controller"], project)) { *error = @"This controller isn't installed."; return nil; }
         NSUInteger n = [t[@"versions"] count] + (retry ? 0 : 1);
@@ -518,6 +519,7 @@ static NSDictionary *launch(NSString *project, NSString *key, BOOL job, NSString
             NSMutableDictionary *how = [@{@"title":t[@"title"], @"home":sharedHome()} mutableCopy];
             NSArray *model = [t[@"model"] length] ? @[t[@"provider"] ?: @"", t[@"model"]] : chosenModel();
             if (model) { how[@"provider"] = model[0]; how[@"model"] = model[1]; }
+            if ([t[@"model"] length] && [t[@"effort"] length]) how[@"effort"] = t[@"effort"];
             if (!setting(@"task-project").length) how[@"homeTitle"] = @"Bloodline";
             why = readyHome();
             if (why) return fail(dir, t, why);
@@ -760,6 +762,7 @@ static NSMutableDictionary *jobRow(NSString *dir, NSDictionary *t, BOOL more) {
     if ([t[@"notice"] isKindOfClass:NSString.class]) row[@"notice"] = t[@"notice"];
     if ([v[@"answers"] isKindOfClass:NSArray.class]) row[@"answers"] = v[@"answers"];
     row[@"model"] = [v[@"model"] isKindOfClass:NSString.class] ? v[@"model"] : [t[@"model"] length] ? [NSString stringWithFormat:@"%@ %@", t[@"provider"], t[@"model"]] : @"";
+    if ([t[@"effort"] length]) row[@"effort"] = t[@"effort"];
     // What was asked for and reported before, the latest first.
     NSMutableArray *earlier = [NSMutableArray array];
     for (NSUInteger i = n-1; i > 0 && earlier.count < 5; i--) [earlier addObject:@{@"question":upTo(t[@"versions"][i-1][@"prompt"], 2000), @"answer":upTo(t[@"versions"][i-1][@"reply"], 4000)}];
