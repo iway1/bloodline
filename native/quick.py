@@ -1,4 +1,4 @@
-"""Launch a project-specific T3 edit thread or serve its two stdio MCP tools."""
+"""Launch a project-specific T3 edit thread or serve its stdio MCP tools."""
 import hashlib
 import json
 import os
@@ -13,8 +13,8 @@ MODEL = "claude-haiku-5-5"
 FIELDS = ["src", "cancel_replace", "volume", "pitch", "muted", "opacity", "scale", "x", "y", "turn", "fade_in", "fade_out"]
 
 
-def run(args, cwd, already=()):
-    p = subprocess.run(args, cwd=cwd, capture_output=True, text=True, timeout=25)
+def run(args, cwd, already=(), timeout=25):
+    p = subprocess.run(args, cwd=cwd, capture_output=True, text=True, timeout=timeout)
     if p.returncode:
         detail = (p.stderr or p.stdout).strip()
         if not any(msg in detail for msg in already):
@@ -23,7 +23,13 @@ def run(args, cwd, already=()):
 
 
 def editor(project, *args):
-    return run([BIN, *args, "--project", project], project)
+    command = [BIN, *args, "--project", project]
+    if args[0] == "task-levels":
+        try:
+            return run(command, project, timeout=180)
+        except subprocess.TimeoutExpired:
+            raise ValueError("Measurement exceeded three minutes. Check media and retry in the video Inspector.") from None
+    return run(command, project)
 
 
 def launch(project, as_json, prompt):
@@ -43,7 +49,9 @@ def launch(project, as_json, prompt):
     run([t3, "project", "add", "--title", f"Bloodline edits · {project.name}", home],
         home, ("ProjectAlreadyExistsError", "already exists"))
     message = """Do a simple Bloodline timeline task. Use only the bloodline MCP tools.
-Read timeline first, then apply all requested edits in one batch. Preserve unrelated work.
+For verification use check and levels. Report problems and measured LUFS and peaks, not volume settings.
+For edits read timeline first, then apply all requested edits in one batch. Preserve unrelated work.
+Never apply changes for a verification-only request.
 If stale, read again and reconsider. Never use shell, files, other agents or asset generation.
 If tools are unavailable or the request is unsupported, stop and explain. Report the result briefly.
 
@@ -66,17 +74,25 @@ TOOLS = [
          "Other values are strings: volume in dB, pitch in semitones (-24 to 24, first enabled pitch effect, absent means 0), muted yes/no, opacity 0–1, scale multiplier, x/y pixels, turn degrees, fades seconds.",
          inputSchema=schema(token=dict(type="string"), edits=dict(type="array", minItems=1, items=schema(
              ids=dict(type="array", items=dict(type="string"), minItems=1),
-             field=dict(type="string", enum=FIELDS), value=dict(type="string")))))
+             field=dict(type="string", enum=FIELDS), value=dict(type="string"))))),
+    dict(name="check", description="Check this open project for missing media, source overruns and script errors. Read diagnostics even on error.",
+         inputSchema=schema()),
+    dict(name="levels", description="Measure this open project's audio per track and overall. Returns integrated LUFS and sample peak dBFS or silence, independent of playback volume.",
+         inputSchema=schema()),
 ]
 
 
 def call(project, name, args):
+    if name in ("check", "levels"):
+        if args != {}:
+            raise ValueError("Verification takes no arguments.")
+        return editor(project, "task-" + name)
     if name == "timeline":
         state = json.loads(editor(project, "task-state"))
         state["library"] = json.loads(editor(project, "library", "--json"))
         return json.dumps(state, separators=(",", ":"))
     if name != "apply" or not args["edits"]:
-        raise ValueError("Expected timeline or a nonempty apply batch.")
+        raise ValueError("Expected check, levels, timeline or a nonempty apply batch.")
     words = ["task-apply", args["token"]]
     for change in args["edits"]:
         if not isinstance(change["ids"], list) or not change["ids"]:

@@ -224,13 +224,38 @@ pub fn Tab.run_errands(mut t: Tab, mut buf: [u8]) -> bool needs { Mac, std.sys.F
     if t.u.errands.len() == 0 { return false }
     if !t.errand {
         let args = "${t.home.root}/target/bloodline\n--project\n${t.u.dir}\n${std.text.join(t.u.errands[0].args, "\n")}"
-        if Mac.job_start(ERRAND, t.u.dir, args) == 1i32 { t.errand = true; return true }
+        if t.u.errands[0].kind == "levels" {
+            t.u.look_at.stage = "Preparing audio"
+            meter_stage("${t.home.work}/meter", t.u.look_at.stage)
+        }
+        if Mac.job_start(ERRAND, t.u.dir, args) == 1i32 {
+            t.errand = true
+            if t.u.errands[0].kind == "levels" { t.u.look_at.started = t.u.now; t.u.look_at.elapsed = 0; t.u.look_at.advanced = 0 }
+            return true
+        }
         let x = t.u.errands.remove(0) catch { _ => return false }
         t.u.returned(x, "Bloodline can't start itself for this.", true)
         return true
     }
     let r = Mac.job_poll(ERRAND, mut buf)
-    if r == -1i64 { return false }
+    if r == -1i64 {
+        if t.u.errands[0].kind != "levels" { return false }
+        let seconds = (t.u.now - t.u.look_at.started) / 1000000000
+        if seconds == t.u.look_at.elapsed { return false }
+        t.u.look_at.elapsed = seconds
+        let stage = read_text("${t.home.work}/meter") ?? ""
+        if stage.len() > 0 && stage != t.u.look_at.stage {
+            t.u.look_at.stage = stage.clone()
+            t.u.look_at.advanced = seconds
+        }
+        if seconds - t.u.look_at.advanced >= 120 {
+            Mac.job_stop(ERRAND)
+            t.errand = false
+            let x = t.u.errands.remove(0) catch { _ => return false }
+            t.u.returned(x, "No progress for two minutes (${t.u.look_at.stage}). Check the project and retry.", true)
+        }
+        return true
+    }
     t.errand = false
     let said = (std.text.from_utf8_slice(buf[0..(std.num.max<i64>(r, 0i64) & 0xffffffffi64).to_u64()]) ?? "").trim().clone()
     let x = t.u.errands.remove(0) catch { _ => return false }
@@ -254,7 +279,12 @@ priv fn Ui.returned(mut u: Ui, x: Errand, said: str, bad: bool) needs { Mac } {
         if u.models.all.len() == 0 { u.models.bad = "T3 Code doesn't say which models it has. Write one below." }
         return
     }
-    if x.kind == "levels" { u.look_at.levels = said.clone(); return }
+    if x.kind == "check" { u.look_at.checked = said.clone(); u.look_at.failed = bad; return }
+    if x.kind == "levels" {
+        u.look_at.measure_failed = bad || said.len() == 0
+        u.look_at.levels = if said.len() == 0 { "The meter stopped without a result. Check the project and try again." } else { said.clone() }
+        return
+    }
     if bad { u.tell(line, true); return }
     if x.kind == "answer" {
         if u.detail.facts.id == x.about { u.detail.answer = "" }

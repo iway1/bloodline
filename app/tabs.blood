@@ -282,9 +282,9 @@ priv fn Tab.compiled(mut t: Tab, mut d: Desk) -> bool needs { std.sys.Fs, std.sy
     let later: Vec<Waiting> = []
     for x in move std.mem.take(mut t.waiting) {
         let verb = x.w.at(0)
-        if verb == "check" {
+        if verb == "check" || verb == "task-check" {
             if !all_ok { later.push(move x); continue }
-            let (good, said) = t.u.mistakes()
+            let (good, said) = t.u.mistakes(true)
             Mac.reply(x.who, if t.u.broken.len() > 0 { "1project.json: ${t.u.broken}" } else if good { "0$said" } else { "1$said" })
             continue
         }

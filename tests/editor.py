@@ -4,6 +4,7 @@ people and agents do. They need a Mac, ffmpeg, and a finished ./build.
 
     tests/editor.py            all of them
     tests/editor.py drag undo  only those with that in their name
+    tests/editor.py slow_meter  two-minute Inspector inactivity timeout, only by name
     tests/editor.py slow_film  3D films: about a minute, and only by name
 """
 import atexit, concurrent.futures, json, math, os, shutil, signal, struct, subprocess, sys, tempfile, time, traceback, wave
@@ -875,6 +876,98 @@ def test_newcomer(e):
     e.do("remove", "probe"); assert "All is well: 1 script" in e.do("check"); os.remove(e.dir + "/clips/probe.blood"); time.sleep(0.1); assert "probe" not in e.do("check") + e.do("still", "x.png")
     # A script that crashes later on stops an export too, before there's half a movie.
     e.write("clips/title.blood", SCRIPT.replace("    let color", "    let v: Vec<f32> = [1.0]; let bad = v[if p.t > 3.0 { 7 } else { 0 }]\n    let color")); assert "title" in e.refuse("export", "out.mp4"); assert not os.path.exists(e.dir + "/out.mp4")
+
+def test_verify_video(e):
+    """The video Inspector runs both reports on the current cut, without changing it."""
+    e.sound("media/tone.wav", 3, 440, 0.5)
+    e.do("add", "media/tone.wav", "--at", 0)
+    e.do("set", "tone", "volume=-6")
+    e.sound("media/short.wav", 2, 440, 0.5)
+    os.replace(e.dir + "/media/short.wav", e.dir + "/media/tone.wav")
+    wait_for(lambda: e.ask("check")[0] != 0)
+    e.do("select", "video")
+    before = e.state()["project"]
+    assert "tone (media/tone.wav): source ends 1 s early" in e.refuse("check")
+    assert "loudest moment -12 dB" in e.do("levels")
+    e.poke("key", "i", "cmd")
+    wait_for(lambda: shows(e, "Check project"))
+    click_button(e, "Check project")
+    wait_for(lambda: shows(e, "text:tone (media/tone.wav): source ends 1 s early."))
+    click_button(e, "Measure loudness")
+    measured = e.do("levels")
+    wait_for(lambda: shows(e, "text:" + measured))
+    assert e.state()["project"] == before
+    e.do("set", "tone", "length=2", "muted=true")
+    assert "All is well" in e.do("check")
+    assert "Whole video: silent" in e.do("levels")
+
+
+def pause_test_meter(e):
+    subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "sine=440:duration=60", e.dir + "/tone.wav"], check=True)
+    e.do("add", "tone.wav", "--at", 0)
+    e.poke("key", "escape"); e.poke("key", "i", "cmd")
+    wait_for(lambda: shows(e, "Measure loudness"))
+    click_button(e, "Measure loudness")
+    # Pause only the meter spawned by this test's private editor.
+    def meter():
+        r = subprocess.run(["pgrep", "-P", str(e.window.pid), "-f", "task-levels"], capture_output=True, text=True)
+        return r.stdout.strip()
+    wait_for(meter)
+    pid = int(meter())
+    os.kill(pid, signal.SIGSTOP)
+    return meter
+
+
+def slow_meter(e):
+    """A frozen worker times out two minutes after its last progress, releasing queued work."""
+    from pathlib import Path
+    meter = pause_test_meter(e)
+    cache, = Path(CACHES).glob("*/meter")
+    time.sleep(5)
+    # Stand in for the suspended worker reporting a later phase.
+    cache.write_text("Measuring whole video")
+    wait_for(lambda: shows(e, "text:Measuring whole video"))
+    advanced = time.monotonic()
+    click_button(e, "Check project")
+    time.sleep(117)
+    assert meter() and shows(e, "Stop measuring")
+    wait_for(lambda: shows(e, "text:No progress for two minutes (Measuring whole video). Check the project and retry."), 10)
+    assert time.monotonic() - advanced >= 119 and not meter()
+    wait_for(lambda: shows(e, "text:LAST CHECK"))
+    click_button(e, "Measure loudness")
+    wait_for(lambda: shows(e, "text:LAST MEASUREMENT"))
+    assert not shows(e, "text:MEASUREMENT FAILED")
+
+
+def test_measure_feedback(e):
+    """A stalled meter gives elapsed time, can be stopped and retries after a source error."""
+    meter = pause_test_meter(e)
+    wait_for(lambda: shows(e, "text:Measuring… 1 s"))
+    wait_for(lambda: shows(e, "text:Long sources and effects can take time. You can keep editing or stop and retry."), 13)
+    click_button(e, "Stop measuring")
+    wait_for(lambda: shows(e, "text:Measurement stopped. Measure again to retry."))
+    assert not meter()
+    os.rename(e.dir + "/tone.wav", e.dir + "/away.wav")
+    click_button(e, "Measure loudness")
+    wait_for(lambda: shows(e, "text:MEASUREMENT FAILED"))
+    assert shows(e, "text:There's no file tone.wav.")
+    os.rename(e.dir + "/away.wav", e.dir + "/tone.wav")
+    click_button(e, "Measure loudness")
+    measured = e.do("levels")
+    wait_for(lambda: shows(e, "text:" + measured), 10)
+    assert "LUFS" in measured and not shows(e, "text:MEASUREMENT FAILED")
+
+
+def test_measure_silent_video(e):
+    """A video-only file is silence, while unreadable audio must not masquerade as silence."""
+    subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "color=blue:s=64x64:d=1", e.dir + "/quiet.mp4"], check=True)
+    e.do("add", "quiet.mp4", "--at", 0)
+    assert "Whole video: silent" in e.do("levels")
+    e.sound("tone.wav", 1)
+    e.do("add", "tone.wav", "--at", 0)
+    e.write("tone.wav", "unreadable")
+    assert "tone.wav has no sound" in e.refuse("task-levels")
+
 
 def test_levels(e):
     """Ducking works wherever the voice is, a limiter keeps the time, and the numbers say how loud it is."""
@@ -1919,13 +2012,13 @@ def test_launch_interrupted(e):
 
 
 def test_short_file(e):
-    """A file that ends before its block does is no mistake, but the block says so."""
+    """Short deliveries retain the reserved cut and report the overrun in check and state."""
     task = e.task("start", "Say it", "--output", "voice.wav", "--at", 1, "--length", 4)
     e.sound("voice.wav", 2.5)
     shutil.copy(e.dir + "/voice.wav", e.sent(task["threadId"], "path"))
     e.write(task["versions"][0]["runId"], "completed")
     wait_for(lambda: not e.state()["placeholders"])
-    e.do("check")
+    assert "source ends 1.5 s early" in e.refuse("check")
     assert "ends 1.5 s before" in e.do("state"), e.do("state")
     assert "4 s long and its file 2.5 s" in e.do("task", "wait", task["id"])
 
@@ -2436,7 +2529,26 @@ else: assert args[:2] == ["project", "add"]
         def apply(token, edits):
             return rpc("tools/call", name="apply", arguments=dict(token=token, edits=edits))
         assert rpc("initialize")["serverInfo"]["name"] == "bloodline"
-        assert [t["name"] for t in rpc("tools/list")["tools"]] == ["timeline", "apply"]
+        assert [t["name"] for t in rpc("tools/list")["tools"]] == ["timeline", "apply", "check", "levels"]
+        def report(name, bad=False):
+            result = rpc("tools/call", name=name, arguments={})
+            assert result["isError"] == bad, result
+            return result["content"][0]["text"]
+        assert "All is well" in report("check")
+        assert "LUFS" in report("levels") == b.do("levels")
+        assert rpc("tools/call", name="levels", arguments={"project": a.dir})["isError"]
+        movie(b, "media/short.mp4", seconds=0.5)
+        os.replace(b.dir + "/media/short.mp4", b.dir + "/media/old.mp4")
+        wait_for(lambda: b.ask("check")[0] != 0)
+        assert "shot19 (media/old.mp4): source ends 0.5 s early" in report("check", True)
+        b.write("clips/title.blood", "namespace title\npub fn")
+        assert "clips/title.blood" in report("check", True)
+        b.write("clips/title.blood", SCRIPT)
+        os.remove(b.dir + "/media/old.mp4")
+        wait_for(lambda: "There's no file media/old.mp4" in b.ask("check")[1])
+        assert "There's no file media/old.mp4" in report("check", True)
+        movie(b, "media/old.mp4")
+        wait_for(lambda: b.ask("check")[0] == 0)
         token = read()["token"]
         edits = [dict(ids=[f"shot{i}" for i in range(20)], field="src", value="library/new.mp4")]
         b.do("set", "shot1", "volume=-5")
@@ -2458,6 +2570,8 @@ else: assert args[:2] == ["project", "add"]
         assert w.front() == a.dir and len(a.state()["project"]["clips"]) == 1
         b.do("close"); wait_for(lambda: b.dir not in w.order())
         assert apply(token, edits)["isError"]
+        for name in ("check", "levels"):
+            assert "Keep the project open" in report(name, True)
         proc.stdin.close()
 
 
@@ -2801,6 +2915,7 @@ def run(name, test):
 
 if __name__ == "__main__":
     tests = [(n, f) for n, f in globals().items() if n.startswith("test_") and (len(sys.argv) < 2 or any(w in n for w in sys.argv[1:]))]
+    if "slow_meter" in sys.argv[1:]: tests = [("slow_meter", slow_meter)]
     if "slow_film" in sys.argv[1:]: tests = [("slow_film", slow_film)]
     # Those with a stopwatch go first and alone, so that nothing else is in their way.
     first = [t for t in tests if t[0] in ("test_reload", "test_reload_each")]

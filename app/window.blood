@@ -729,7 +729,7 @@ priv const KINDS: [(str, str); 4] = [("Picture", "png"), ("Video", "mp4"), ("Sou
 priv fn order_form(mut v: ui.View<Msg>, u: Ui) {
     v.col("order", ui.Box { w: .Fill, h: .Hug, gap: 8.0, style: v.style(ui.Style { radius: 7.0, bg: .Some(hue(RAISED)), pad: ui.Insets.xy(9.0, 9.0) }) }) { mut v =>
         let st = v.style(ui.Style { radius: 5.0, bg: .Some(hue(GROUND)), border_w: 1.0, border: .Some(hue(LINES)), pad: ui.Insets.xy(8.0, 0.0), font: ui.Font.sized(12.5, ui.FACE_REGULAR), color: .Some(hue(TEXT)) })
-        v.field("words", if u.order.quick { "What should change in this video?" } else { "What should it be?" }, u.order.words, ui.FieldSpec { h: .Fixed { pt: 30.0 }, style: st }, { move s => .OrderWords { words: move s } })
+        v.field("words", if u.order.quick { "What should I check or change?" } else { "What should it be?" }, u.order.words, ui.FieldSpec { h: .Fixed { pt: 30.0 }, style: st }, { move s => .OrderWords { words: move s } })
         v.on_key(.Enter, ui.Mods {}, .Do { what: .SendOrder })
         v.on_key(.Escape, ui.Mods {}, .Do { what: if u.order.quick { .CancelTask } else { .Order } })
         // The field is one line. All of a longer request can be read here.
@@ -739,7 +739,7 @@ priv fn order_form(mut v: ui.View<Msg>, u: Ui) {
             }
         }
         if u.order.quick {
-            say(mut v, "model", "Haiku 5.5 · Simple timeline edits", 12.0, QUIET, ui.FACE_MEDIUM)
+            say(mut v, "model", "Haiku 5.5 · Check, measure or edit", 12.0, QUIET, ui.FACE_MEDIUM)
         } else {
             v.row("kinds", ui.Box { w: .Fill, h: .Fixed { pt: 26.0 }, gap: 5.0 }) { mut v =>
                 for (name, end) in KINDS {

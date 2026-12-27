@@ -171,7 +171,7 @@ pub fn edit(home: Home, others: Session, shared: bool, quiet: bool, hidden: bool
                     let ready = false
                     if tabs[i].desk is .Some(k) { ready = desks[k].s.settled() }
                     // Controls are only known once their script has drawn something.
-                    if verb == "check" || verb == "still" || (verb == "set" && (i != front || !ready) && tabs[i].u.names_a_control(w)) { tabs[i].waiting.push(Waiting { who, w: move w }); continue }
+                    if verb == "check" || verb == "task-check" || verb == "still" || (verb == "set" && (i != front || !ready) && tabs[i].u.names_a_control(w)) { tabs[i].waiting.push(Waiting { who, w: move w }); continue }
                     for x in IN_FRONT { if verb == x && i != front { fail oops("${tabs[i].home.name} is in a tab behind ${tabs[front].home.name}. Bring it to the front with: bloodline open ${tabs[i].home.dir}") } }
                     if verb == "task-state" { "0${tabs[i].u.task_state()}" }
                     else if verb == "state" { tabs[i].u.behind = if i == front { "" } else { tabs[front].home.name.clone() }; "0${tabs[i].u.state(w.option("json").len() > 0)}" }
@@ -552,6 +552,16 @@ priv fn Tab.grant(mut t: Tab, move x: Wish, hidden: bool) needs { std.sys.Fs, st
             if t.u.refresh_pending() { t.drawn = -1i64 }
         }
         .Import => { if !hidden { Mac.pick_files() } }
+        .StopMeasure => {
+            for i in 0..t.u.errands.len() {
+                if t.u.errands[i].kind != "levels" { continue }
+                if i == 0 && t.errand { Mac.job_stop(ERRAND); t.errand = false }
+                let _ = t.u.errands.remove(i) catch { _ => return }
+                t.u.look_at.levels = "Measurement stopped. Measure again to retry."
+                t.u.look_at.measure_failed = false
+                break
+            }
+        }
         .StopExport => { if t.u.exporting.is_some() { Mac.job_stop(1u32); t.u.exporting = .None; t.u.tell("The export was stopped, so its movie isn't complete.", false) } }
         .Allow => t.u.allow()
         .New => {
@@ -649,10 +659,13 @@ pub fn still(mut d: Desk, u: Ui, w: Words, home: Home) -> str needs { std.sys.Fs
 /// Where the button or the field is that VoiceOver calls this: left, top, width and height.
 priv fn where_label(scene: ui.Scene<Msg>, label: str) -> str fails { Oops } {
     let d = scene.slab.v.decl
+    // Tests can also locate a report without confusing it with a control of the same name.
+    let report = label.starts_with("text:")
+    let wanted = if report { label[5..label.len()].clone() } else { label.clone() }
     for i in 0..d.id.len() {
         let (at, len) = (d.text_at[i].to_u64(), d.text_len[i].to_u64())
         for m in d.marks { if m.node.to_u64() == i { if m.field_label is .Some((a, n)) { at = a.to_u64(); len = n.to_u64() } } }
-        if len == 0 || d.kind[i] is .Text || (std.text.from_utf8_slice(d.bytes[at..at + len]) ?? "") != label { continue }
+        if len == 0 || (d.kind[i] is .Text) != report || (std.text.from_utf8_slice(d.bytes[at..at + len]) ?? "") != wanted { continue }
         if scene.rect_of(d.id[i]) is .Some(r) { return "${r.x} ${r.y} ${r.w} ${r.h}" }
     }
     fail oops("Nothing here is called $label.")
@@ -694,7 +707,7 @@ pub fn export(home: Home, w: Words) -> str needs { std.sys.Fs, std.sys.Clock, st
     settle(mut d, mut u, true)
     d.prove(u.e.p)
     u.scripts = d.states(u.e.p)
-    let (good, said) = u.mistakes()
+    let (good, said) = u.mistakes(false)
     if !good { fail oops(said) }
     let fps = u.e.p.fps.to_f64()
     let frames = std.f64.ceil(long * fps - 0.001).to_u64()
@@ -733,27 +746,56 @@ priv fn loudness(samples: [f32], top: f32) -> str {
 }
 priv fn one(x: f64) -> str { short(std.f64.round(x * 10.0) / 10.0) }
 
+/// Only the Inspector asks for progress. Its tab runs one meter at a time.
+pub fn meter_stage(path: str, stage: str) needs { std.sys.Fs } {
+    if path.len() > 0 { std.sys.Fs.write_atomic(path, std.bytes.of_str(stage)) catch { _ => () } }
+}
+
 /// How loud each track and the whole video are.
-pub fn levels(home: Home) -> str needs { std.sys.Fs, std.sys.Clock, Mac, ui.WindowHost, bloodshot.Host } fails { Oops, bloodshot.Error } {
+pub fn levels(home: Home, collect: bool, progress: str) -> str needs { std.sys.Fs, std.sys.Clock, Mac, ui.WindowHost, bloodshot.Host } fails { Oops, bloodshot.Error } {
     let u = load(home, std.sys.Clock.now())?
-    u.collect_assets()
+    // An open task measures exactly the cut the editor just saved.
+    if collect { u.collect_assets() }
     let lib = Library.open(home.dir)
     defer lib.close()
-    for c in u.e.p.clips { if !is_script(c.src) && !(kind_of(c.src) is .Film) { let _ = lib.find(c.src) } }
-    while lib.busy() { let _ = lib.tick(); Mac.nap(1u32) }
+    meter_stage(progress, "Opening sources")
+    for c in u.e.p.clips { if !c.muted { lib.load_sound(c.src)? } }
+    meter_stage(progress, "Decoding audio")
+    while lib.busy() {
+        if lib.tick() && progress.len() > 0 {
+            let done: u64 = 0
+            for f in lib.files { if f.task < 0i32 { done += 1 } }
+            meter_stage(progress, "Decoded $done of ${lib.files.len()} sources")
+        }
+        Mac.nap(1u32)
+    }
+    for f in lib.files { if f.bad.len() > 0 { fail oops(f.bad.clone()) } }
     let m = Mixer {}
     m.seek(u.e.p, lib, 0)
     m.tap = true
     let block: Vec<f32> = Vec.filled<f32>(BLOCK * 2, 0.0)
     let all: Vec<f32> = []
-    while all.len().to_f64() < u.e.p.long() * RATE * 2.0 { m.block(u.e.p, lib, mut block); for x in block { all.push(x) } }
+    let total = u.e.p.long() * RATE * 2.0
+    let next: u64 = 0
+    while all.len().to_f64() < total {
+        if progress.len() > 0 && all.len() >= next {
+            meter_stage(progress, "Mixing ${(all.len().to_f64() / RATE / 2.0).to_u64()} of ${std.f64.ceil(total / RATE / 2.0).to_u64()} s")
+            next = all.len() + 96000
+        }
+        m.block(u.e.p, lib, mut block)
+        for x in block { all.push(x) }
+    }
     let o: str = ""
+    let track: u64 = 0
     for t in u.e.p.tracks {
+        track += 1
+        meter_stage(progress, "Measuring track $track of ${u.e.p.tracks.len()}")
         let heard: Vec<f32> = m.taps.lookup(t.id) ?? []
         let top: f32 = 0.0
         for x in heard { if x.abs() > top { top = x.abs() } }
-        if top > 0.0 { o.push("${t.id}: ${loudness(heard.view_of(), top)}\n") }
+        o.push("${t.id}: ${loudness(heard.view_of(), top)}\n")
     }
+    meter_stage(progress, "Measuring whole video")
     o.push("Whole video: ${loudness(all.view_of(), m.top)}")
     if m.top > 1.0 { o.push(", which is too loud and crackles\nTurn something down, or keep it below 0 dB with: bloodline fx video add limiter") }
     o

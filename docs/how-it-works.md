@@ -52,6 +52,10 @@ The shot queue holds clip snapshots with absolute media paths in the window loop
 
 Library sends `new-task` as an errand with the tab directory. The command without `--project` asks the shared window for its front directory once. The launcher in `native/quick.py` registers a local stdio MCP server with Claude in a dedicated T3 project under `~/.bloodline/edits` per video and build path. Each start explicitly selects `claudeAgent` and `claude-haiku-5-5`. T3 validates that selection. No asset controller or model preference participates. The workspace and local registration persist for reuse. The prompt directs the thread to use only MCP. This is not an OS sandbox.
 
+The video Inspector and New Task use the same two reports. The Inspector queues errands so the window can keep answering its socket. The zero-argument MCP tools `check` and `levels` use the pinned project and fail if its tab is closed. `task-check` waits for the same script proofs and media as `check`. Both use the timeline’s source length warning (1.5 frames of tolerance) as a check failure. Export keeps its previous validation. `task-levels` requires a successful save reply and runs the mixer on that cut in another process. Track taps follow track effects and gain. The whole-video peak follows master effects and precedes sample clamping. Playback monitoring is outside this path.
+
+The meter decodes audio without opening video frames or generating timeline thumbnails. Video without audio contributes silence. Missing or unreadable sound fails the report. The Inspector counts elapsed seconds from process launch, distinguishes queued work and allows cancellation without interrupting another errand. An empty worker response is an error. New Task gives the meter three minutes before returning a timeout. The Inspector reads a separate per-project meter file once a second. Changes in decoding, mixed duration or the track being measured reset its two-minute inactivity timer. On timeout it stops the worker and reports the last stage.
+
 The server passes the pinned folder to the editor on every call. `timeline` combines the open editor's `task-state` snapshot with a Library listing. `apply` expands groups of clip IDs into one `task-apply` socket request. Neither command falls back to a closed project. In the editor loop, `app/quick.blood` checks the revision and a fingerprint of the snapshot, rejects active drags, and stages changes on a copy. Media replacements share the Library validator. Numeric and mute edits use Edit.set. A single Edit.commit publishes the checked project, flashes touched clips and preserves undo. An invalid batch leaves history alone.
 
 ## Library and background tasks
@@ -100,7 +104,7 @@ Editing never waits for a task. The T3 CLI can take seconds to answer, so a star
 
 `task iterate --swap` leaves `src` alone and writes the awaited path into the clip's `next`. When that file is there, the open editor or the next command makes it `src`, as one step that can be undone. The awaited path is then taken out of all earlier steps too. Otherwise undo would bring back a block that waits, and the swap would happen again. A block without anything to show yet gets the new path right away. An update on its way doesn't hold up an export, but `check` mentions it.
 
-A file keeps the length of the block that waited for it. One that ends early is marked in the window and in `state`. `task wait` reports both lengths, so that whoever asked for a voice can move the cut to fit.
+A file keeps the length of the block that waited for it. One that ends early is marked in the window and in `state`, and fails `check` at 1.5 frames or more. `task wait` reports both lengths, so that whoever asked for a voice can move the cut to fit.
 
 ## Blood assets
 
