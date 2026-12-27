@@ -36,5 +36,9 @@ else:
     if status == "offline": sys.exit("T3 unavailable")
     info = dict(threadId=thread, latestRunId=run, status=status, link="https://app.t3.codes/threads/test/" + thread)
     if status == "waiting": info["pendingRequestCount"] = 1
+    if status == "render": info.update(status="waiting", pendingRequestCount=0)
+    if status == "unknown-wait": info.update(status="waiting")
+    if status == "other-request": info.update(status="waiting", pendingRequestCount=1, latestRunId="other")
+    if status == "request": info.update(status="running", pendingRequestCount=1)
     if status == "stale": info.update(status="completed", latestRunId="earlier")
     print(json.dumps(dict(thread=info, messages=[dict(role="assistant", runId=info["latestRunId"], text="Done.")])))
