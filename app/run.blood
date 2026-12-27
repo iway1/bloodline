@@ -350,7 +350,7 @@ priv fn Tab.grant(mut t: Tab, move x: Wish, hidden: bool) needs { std.sys.Fs, st
     Mac.seat(t.seat)
     match move x {
         .Seek => { if t.going { t.going = false; Mac.sound_end() } }
-        .Reveal { src } => { if !hidden { Mac.reveal("${t.u.dir}/$src", 1u32) } }
+        .Reveal { src } => { if !hidden { Mac.reveal(if src.starts_with("/") { src.clone() } else { "${t.u.dir}/$src" }, 1u32) } }
         .Retry { task } => {
             try { retry_task(t.u.dir, t.home.root, task)?; t.u.tell("Trying again.", false) } catch { Oops { said } => t.u.tell(said, true) }
             if t.u.refresh_pending() { t.drawn = -1i64 }
@@ -382,6 +382,10 @@ priv fn Tab.grant(mut t: Tab, move x: Wish, hidden: bool) needs { std.sys.Fs, st
                     t.u.tell(path, false)
                 }
             } catch { Oops { said } => t.u.tell(said, true) }
+        }
+        .Promote { src } => {
+            try { global_asset(t.u.dir, "promote", src)?; t.u.tell("Available in Global in every project.", false) }
+            catch { Oops { said } => t.u.tell(said, true) }
         }
         .UseAsset { src, replace } => {
             let cmd = if replace { Words { all: ["set", t.u.pick.clone(), "src=$src"] } } else { Words { all: ["add", src.clone()] } }

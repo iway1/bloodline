@@ -252,6 +252,7 @@ priv fn Ui.effect_command(mut u: Ui, w: Words) -> str fails { Oops } {
 
 /// Puts a file into the project's folder, unless it's there already, and answers what the project calls it.
 pub fn Ui.bring(u: Ui, path: str) -> str needs { Mac, std.sys.Fs } fails { Oops } {
+    if path.starts_with("library/.global/") { global_asset(u.dir, "take", path)? }
     let here: str = if path.starts_with("/") { path.clone() } else { "${u.dir}/$path" }
     let room: Vec<u8> = Vec.filled<u8>(4096, 0u8)
     let n = Mac.real(here, mut room)
@@ -512,6 +513,7 @@ These work with the editor open or closed. They find the project in this folder 
   export [file.mp4]             the finished movie, with sound. It refuses if anything is wrong.
 
   library [list]                assets, versions and loading states in this project. All library and task commands take --json.
+  In Library, Make global shares a file or all versions of a task. Global > Add at playhead pins a local copy when ready.
   library import <file>         copy a file into library/ without placing it
   library source <src>         print the editable .blood path for an asset. Save here to update all its live blocks.
   library check <src>          compile and try the shared Blood source separately, even without a placement

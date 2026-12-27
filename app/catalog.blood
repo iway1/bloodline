@@ -4,6 +4,8 @@ namespace bloodline
 
 @derive(std.Json, Eq)
 pub struct Asset {
+    origin: str = ""
+    original: str = ""
     src: str
     status: str
     source: str = ""
@@ -148,6 +150,10 @@ pub fn reserved_task(dir: str, reserved: str, json: bool) -> Placing fails { Oop
 pub struct Placing { task: str, src: str, status: str, json: bool, dir: str }
 pub fn Placing.go(p: Placing, clip: str) -> str needs { Mac } fails { Oops } { ask_library(p.dir, Request { root: "", action: "release", id: p.task.clone(), clip: clip.clone(), json: p.json })? }
 pub fn Placing.drop(p: Placing) needs { Mac } { let _ = ask_library(p.dir, Request { root: "", action: "drop", id: p.task.clone(), json: true }) catch { _ => "" } }
+
+pub fn global_asset(dir: str, action: str, src: str) needs { Mac } fails { Oops } {
+    let _ = ask_library(dir, Request { root: "", action: action.clone(), id: src.clone(), json: true })?
+}
 
 pub fn retry_task(dir: str, root: str, id: str) needs { Mac } fails { Oops } { let _ = ask_library(dir, Request { root: root.clone(), action: "retry", id: id.clone(), json: true })? }
 
@@ -306,7 +312,7 @@ pub fn asset_file(dir: str, src: str, mode: u32) -> str needs { Mac } fails { Oo
 /// Task versions are already snapshots. Loose scripts and working copies
 /// need a snapshot of their own unless the block explicitly follows edits.
 pub fn placement(dir: str, src: str, live: bool) -> (str, str) needs { Mac } fails { Oops } {
-    if !src.starts_with("library/") || !is_script(src) {
+    if src.starts_with("library/.global/") || !src.starts_with("library/") || !is_script(src) {
         if live { fail oops("Only a Blood asset in library/ can be linked live.") }
         return (src.clone(), "")
     }

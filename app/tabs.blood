@@ -285,7 +285,7 @@ priv fn Tab.count(mut t: Tab) {
     let failed: u64 = 0
     for g in t.u.pending { if g.failed() { failed += 1 } else { making.push(g.src.clone()) } }
     for a in t.u.assets {
-        if a.status != "loading" { continue }
+        if a.original.len() > 0 || a.status != "loading" { continue }
         let known = false
         for x in making { if x == a.src { known = true } }
         if !known { making.push(a.src.clone()) }

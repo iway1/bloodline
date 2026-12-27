@@ -458,6 +458,112 @@ static NSDictionary *catalog(NSString *project, BOOL poll, NSString *only) {
     return @{@"tasks":tasks, @"assets":assets};
 }
 
+// One user-owned bookmark per promoted task or loose file. Never move a task,
+// transfer a controller receipt, or trust a source path from another video.
+static NSString *shelf(void) {
+    NSString *base = NSProcessInfo.processInfo.environment[@"BLOODLINE_CONFIG"] ?: join(NSHomeDirectory(), @".bloodline");
+    return join(base, @"global");
+}
+static NSString *bookmark(NSString *owner, NSString *key) {
+    return join(shelf(), binding(join(join(owner,@"library"),key)).lastPathComponent);
+}
+static NSArray *originFor(NSString *token) {
+    if (!component(token)) return nil;
+    NSArray *pair = [NSArray arrayWithContentsOfFile:join(shelf(),token)];
+    if (pair.count != 2 || ![pair[0] isKindOfClass:NSString.class] || ![pair[0] isAbsolutePath] ||
+        !component(pair[1]) || ![bookmark(pair[0],pair[1]).lastPathComponent isEqual:token]) return nil;
+    return pair;
+}
+static BOOL promote(NSString *project, NSString *src) {
+    for (NSDictionary *row in catalog(project,NO,nil)[@"assets"]) {
+        if (![row[@"src"] isEqual:src]) continue;
+        NSString *key = row[@"id"] ?: src.lastPathComponent;
+        NSString *path = bookmark(project,key);
+        if (![NSFileManager.defaultManager createDirectoryAtPath:shelf() withIntermediateDirectories:YES attributes:nil error:nil]) return NO;
+        if (file(path,NO)) return [originFor(path.lastPathComponent) isEqual:@[project,key]];
+        return [@[project,key] writeToFile:path atomically:YES];
+    }
+    return NO;
+}
+
+// A placed copy stays playable if the original video goes away. A reserved
+// version directory survives undo and restart. Publish with no overwrite.
+static BOOL receive(NSString *project, NSString *src, NSString *from, BOOL reserve) {
+    NSString *dir = project;
+    for (NSString *part in src.stringByDeletingLastPathComponent.pathComponents) {
+        dir = join(dir,part);
+        if (!(reserve ? mkdirOne(dir) : file(dir,YES))) return NO;
+    }
+    NSString *to = join(project,src);
+    if (file(to,NO) || !from) return YES;
+    if (!file(from,NO)) return NO;
+    NSString *temp = join(dir,[@"." stringByAppendingString:NSUUID.UUID.UUIDString]);
+    if (![NSFileManager.defaultManager copyItemAtPath:from toPath:temp error:nil]) return NO;
+    if (renamex_np(temp.fileSystemRepresentation,to.fileSystemRepresentation,RENAME_EXCL)) unlink(temp.fileSystemRepresentation);
+    return file(to,NO);
+}
+
+static NSString *foreignPath(NSString *token, NSDictionary *row, NSString *owner) {
+    NSString *src = row[@"src"];
+    NSString *folder = src.stringByDeletingLastPathComponent.lastPathComponent;
+    if (!row[@"id"]) {
+        struct stat st;
+        if (lstat(join(owner,src).fileSystemRepresentation,&st)) return nil;
+        folder = [NSString stringWithFormat:@"snapshot-%llu-%ld-%ld",st.st_ino,st.st_mtimespec.tv_sec,st.st_mtimespec.tv_nsec];
+    }
+    return join(join(join(@"library/.global",token),folder),src.lastPathComponent);
+}
+
+// Resolve only a real catalog entry. A token alone never authorizes copying
+// arbitrary paths from the originating project.
+static NSDictionary *resolveGlobal(NSString *src) {
+    NSArray *parts = src.pathComponents;
+    if (parts.count != 5 || ![src hasPrefix:@"library/.global/"]) return nil;
+    NSArray *pair = originFor(parts[2]);
+    if (!pair) return nil;
+    for (NSDictionary *row in catalog(pair[0],NO,pair[1])[@"assets"]) {
+        if ([src isEqual:foreignPath(parts[2],row,pair[0])])
+            return @{@"row":row, @"path":join(pair[0],row[@"src"])};
+    }
+    return nil;
+}
+
+static NSArray *globalRows(NSString *project, BOOL poll, NSArray *localRows) {
+    NSMutableArray *rows = [NSMutableArray array];
+    for (NSDictionary *item in localRows) {
+        NSString *key = item[@"id"] ?: [item[@"src"] lastPathComponent];
+        NSMutableDictionary *row = [item mutableCopy];
+        if (file(bookmark(project,key),NO)) row[@"origin"] = project.lastPathComponent;
+        [rows addObject:row];
+    }
+    for (NSString *token in names(shelf())) {
+        NSArray *pair = originFor(token);
+        if (!pair || [pair[0] isEqual:project]) continue;
+        NSString *owner = pair[0];
+        NSString *base = join(join(project,@"library/.global"),token);
+        BOOL placed = file(base,YES);
+        if (poll && !placed) continue;
+        for (NSDictionary *item in catalog(owner,poll,pair[1])[@"assets"]) {
+            NSString *src = foreignPath(token,item,owner);
+            if (!src) continue;
+            NSString *path = join(owner,item[@"src"]);
+            if (poll) {
+                if ([item[@"status"] isEqual:@"ready"] && [item[@"id"] length] && [item[@"src"] isEqual:source(@{@"id":item[@"id"],@"name":[item[@"src"] lastPathComponent]},[item[@"version"] unsignedIntegerValue])])
+                    receive(project,src,path,NO);
+                continue;
+            }
+            NSMutableDictionary *row = [item mutableCopy];
+            row[@"origin"] = owner.lastPathComponent;
+            row[@"original"] = path;
+            row[@"src"] = src;
+            row[@"retry"] = @NO;
+            [row removeObjectForKey:@"source"];
+            [rows addObject:row];
+        }
+    }
+    return rows;
+}
+
 static NSDictionary *importFile(NSString *root, NSString *path, NSString **error) {
     NSString *name = path.lastPathComponent;
     if ([name caseInsensitiveCompare:@"AGENTS.md"] == NSOrderedSame) { *error = @"AGENTS.md is reserved for asset instructions."; return nil; }
@@ -509,6 +615,18 @@ int64_t bl_catalog(const uint8_t *p, size_t len, const uint8_t *request, size_t 
     id value;
     if ([action isEqual:@"show"] && !component(q[@"id"])) error = @"Give the task ID.";
     else if (!mkdirOne(root)) error = @"Can't open the project's library folder.";
+    else if ([action isEqual:@"promote"]) {
+        if (!promote(project,q[@"id"])) error = @"Could not make this asset global.";
+        else value = @[];
+    }
+    else if ([action isEqual:@"take"]) {
+        NSDictionary *found = resolveGlobal(q[@"id"]);
+        NSString *status = found[@"row"][@"status"];
+        BOOL ready = [status isEqual:@"ready"];
+        if ((!ready && ![status isEqual:@"loading"]) || !receive(project,q[@"id"],ready ? found[@"path"] : nil,YES))
+            error = @"Can't place this global asset. Check the original project and available space.";
+        else value = @[];
+    }
     else if ([action isEqual:@"import"]) value = importFile(root,q[@"id"],&error);
     else if ([@[@"start", @"iterate", @"retry"] containsObject:action]) {
         if ([action isEqual:@"iterate"] && component(q[@"id"])) {
@@ -528,6 +646,7 @@ int64_t bl_catalog(const uint8_t *p, size_t len, const uint8_t *request, size_t 
     }
     else if ([action isEqual:@"launch"]) value = launch(project,q[@"id"],&error);
     else {
+        if ([action isEqual:@"assets"]) globalRows(project,YES,nil);
         NSDictionary *c = catalog(project,YES,q[@"id"]);
         if ([action isEqual:@"show"]) {
             value = [c[@"tasks"] firstObject];
@@ -549,10 +668,11 @@ int64_t bl_catalog_poll(const uint8_t *p, size_t len, uint8_t *out, size_t cap) 
     if (seen[k].tick++ % 6 == 0 && !atomic_exchange(&seen[k].asking,true))
         dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY,0), ^{ @autoreleasepool {
             catalog(project,YES,nil);
+            globalRows(project,YES,nil);
             atomic_store(&seen[k].asking,false);
         } });
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY,0), ^{ @autoreleasepool {
-        seen[k].assets = json(catalog(project,NO,nil)[@"assets"]);
+        seen[k].assets = json(globalRows(project,NO,catalog(project,NO,nil)[@"assets"]));
         seen[k].project = project;
         atomic_store(&seen[k].busy,false);
     } });
@@ -565,13 +685,26 @@ int64_t bl_ghost(const uint8_t *p, size_t len, const uint8_t *s, size_t n, uint8
     NSString *root = join([[NSString alloc] initWithBytes:p length:len encoding:NSUTF8StringEncoding],@"library");
     NSString *src = [[NSString alloc] initWithBytes:s length:n encoding:NSUTF8StringEncoding];
     NSArray *parts = src.pathComponents;
+    NSString *placed = src;
+    if ([src hasPrefix:@"library/.global/"]) {
+        NSDictionary *found = resolveGlobal(src);
+        if (!found) return 0;
+        NSDictionary *row = found[@"row"];
+        if ([row[@"status"] isEqual:@"ready"]) {
+            NSDictionary *g = @{@"src":src,@"task":row[@"id"] ?: @"", @"label":row[@"label"] ?: src.lastPathComponent,@"status":@"running"};
+            return answer(json(g),out,cap,NO);
+        }
+        root = join(originFor(parts[2])[0],@"library");
+        src = row[@"src"];
+        parts = src.pathComponents;
+    }
     if (parts.count != 4 || !component(parts[1]) || !file(root,YES)) return 0;
     NSDictionary *t = readTask(join(root,parts[1])), *v;
     NSUInteger count = [t[@"versions"] count];
     for (NSUInteger i = 1; i <= count; i++) if ([src isEqual:source(t,i)]) v = t[@"versions"][i-1];
     if (!v && t && blood(t[@"name"]) && [src isEqual:shared(t[@"id"],t[@"name"])]) v = [t[@"versions"] lastObject];
     if (!v || !(active(v) || [v[@"status"] isEqual:@"failed"])) return 0;
-    NSMutableDictionary *g = [@{@"src":src, @"task":t[@"id"], @"label":label(t), @"status":v[@"status"], @"age":@(age(v)), @"error":reason(v)} mutableCopy];
+    NSMutableDictionary *g = [@{@"src":placed, @"task":t[@"id"], @"label":label(t), @"status":v[@"status"], @"age":@(age(v)), @"error":reason(v)} mutableCopy];
     for (NSString *k in @[@"w", @"h"]) if ([t[k] isKindOfClass:NSNumber.class] && [t[k] intValue] > 0) g[k] = t[k];
     return answer(json(g),out,cap,NO);
 } }

@@ -482,6 +482,10 @@ priv fn asset_list(mut v: ui.View<Msg>, u: Ui) {
             press(mut v, "finder", "Open library folder", "folder", "Finder", false, .Folder)
         }
         let small = v.style(ui.Style { radius: 5.0, bg: .Some(faint(0xffffff, 0.07)), hover_bg: .Some(faint(0xffffff, 0.15)), font: ui.Font.sized(11.5, ui.FACE_MEDIUM), color: .Some(hue(TEXT)) })
+        v.row("scope", ui.Box { w: .Fill, h: .Fixed { pt: 28.0 }, gap: 6.0 }) { mut v =>
+            press(mut v, "local", "This project", "folder", "This project", !u.globals, .LocalAssets)
+            press(mut v, "global", "Global", "globe", "Global", u.globals, .GlobalAssets)
+        }
         if u.order.open { order_form(mut v, u) }
         if u.e.p.clip(u.pick) is .Some(i) {
             let c = u.e.p.clips[i]
@@ -494,12 +498,15 @@ priv fn asset_list(mut v: ui.View<Msg>, u: Ui) {
                 }
             }
         }
-        if u.assets.len() == 0 && !u.order.open {
-            say(mut v, "empty", "Press New asset, or add files in Finder.", 12.5, QUIET, ui.FACE_REGULAR)
+        let any = false
+        for a in u.assets { if (if u.globals { a.origin.len() > 0 } else { a.original.len() == 0 }) { any = true } }
+        if !any && !u.order.open {
+            say(mut v, "empty", if u.globals { "Choose Make global in This project." } else { "Press New asset, or add files in Finder." }, 12.5, QUIET, ui.FACE_REGULAR)
         }
-        v.scroll("versions", ui.Box { w: .Fill, h: .Fill, gap: 5.0 }) { mut v =>
+        v.scroll(if u.globals { "global-versions" } else { "versions" }, ui.Box { w: .Fill, h: .Fill, gap: 5.0 }) { mut v =>
             for i in 0..u.assets.len() {
                 let a = u.assets[i]
+                if (if u.globals { a.origin.len() == 0 } else { a.original.len() > 0 }) { continue }
                 let loading = a.status == "loading"
                 let ready = a.status == "ready"
                 let row = v.style(ui.Style { radius: 7.0, bg: .Some(hue(RAISED)), pad: ui.Insets.xy(9.0, 6.0), clip_children: true })
@@ -507,18 +514,25 @@ priv fn asset_list(mut v: ui.View<Msg>, u: Ui) {
                 // What isn't there yet says what was asked for, and what failed says why.
                 let asked = !ready && a.request.len() > 0
                 let why = !ready && !loading && a.error.len() > 0
-                let tall: f32 = (if editable { 86.0 } else { 58.0 }) + (if asked { 20.0 } else { 0.0 }) + (if why { 36.0 } else { 0.0 })
+                let tall: f32 = 28.0 + (if editable { 86.0 } else { 58.0 }) + (if asked { 20.0 } else { 0.0 }) + (if why { 36.0 } else { 0.0 })
                 v.col_ix(i, ui.Box { w: .Fill, h: .Fixed { pt: tall }, gap: 4.0, style: row }) { mut v =>
                     v.stack("title", ui.Box { w: .Fill, h: .Fixed { pt: 18.0 } }) { mut v =>
                         if ready {
                             let clear = v.style(ui.Style { font: ui.Font.sized(0.0, 0u8), hover_bg: .Some(faint(0xffffff, 0.08)) })
-                            v.button_box("show", "Show ${a.src} in Finder", .Fill, .Fill, clear, .Reveal { src: a.src.clone() })
+                            v.button_box("show", "Show ${a.src} in Finder", .Fill, .Fill, clear, .Reveal { src: if a.original.len() > 0 { a.original.clone() } else { a.src.clone() } })
                         }
                         v.row("file", ui.Box { w: .Fill, h: .Fill, align: .Center, gap: 6.0 }) { mut v =>
                             v.decorative()
                             v.system_symbol("icon", if loading { "hourglass" } else { symbol(a.src) }, 15.0, 11.0, ui.FACE_MEDIUM, ui.IconTint.Color { color: hue(tint(a.src)) })
                             if a.version > 0 && a.id.len() >= 6 { say(mut v, "version", "${a.id[0..6]} · v${a.version}", 11.5, QUIET, ui.FACE_MONO) }
                             say(mut v, "file", file_name(a.src), 12.5, TEXT, ui.FACE_MEDIUM)
+                        }
+                    }
+                    v.row("sharing", ui.Box { w: .Fill, h: .Fixed { pt: 24.0 }, align: .Center }) { mut v =>
+                        if a.origin.len() > 0 {
+                            v.text_box("owner", "Global · ${a.origin}", .Fill, .Fill, v.style(ui.Style { font: ui.Font.sized(11.5, ui.FACE_MEDIUM), color: .Some(hue(QUIET)) }))
+                        } else {
+                            v.button_box("promote", "Make global", .Fixed { pt: 96.0 }, .Fill, small, .Promote { src: a.src.clone() })
                         }
                     }
                     if asked { v.text_box("request", a.request, .Fill, .Fixed { pt: 16.0 }, v.style(ui.Style { font: ui.Font.sized(11.5, ui.FACE_REGULAR), color: .Some(hue(QUIET)) })) }
@@ -531,7 +545,7 @@ priv fn asset_list(mut v: ui.View<Msg>, u: Ui) {
                             let button = small
                             if u.e.p.clip(u.pick) is .Some(k) {
                                 let src = u.e.p.clips[k].src
-                                if src != a.src && ((a.id.len() > 0 && src.starts_with("library/${a.id}/") && file_name(src) == file_name(a.src)) || (editable && u.e.p.clips[k].asset == a.source)) {
+                                if a.original.len() == 0 && src != a.src && ((a.id.len() > 0 && src.starts_with("library/${a.id}/") && file_name(src) == file_name(a.src)) || (editable && u.e.p.clips[k].asset == a.source)) {
                                     v.button_box("swap", "Replace", .Fixed { pt: 62.0 }, .Fill, button, .AssetAction { src: a.src.clone(), replace: true })
                                 }
                             }
