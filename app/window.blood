@@ -280,6 +280,13 @@ priv fn tools(mut v: ui.View<Msg>, u: Ui) {
                     }
                     press(mut v, "louder", "Raise clip volume", "plus", "", false, .Louder)
                     press(mut v, "reset", "Reset clip volume", "arrow.counterclockwise", "Reset", false, .ResetVolume)
+                    say(mut v, "pitch", "   Pitch", 12.5, TEXT, ui.FACE_MEDIUM)
+                    press(mut v, "lower", "Lower clip pitch", "minus", "", false, .LowerPitch)
+                    v.row("shift", ui.Box { w: .Fixed { pt: 88.0 }, h: .Fill, align: .Center, justify: .Center }) { mut v =>
+                        say(mut v, "st", "${short(c.pitch())} st", 12.0, TEXT, ui.FACE_MONO)
+                    }
+                    press(mut v, "raise", "Raise clip pitch", "plus", "", false, .RaisePitch)
+                    press(mut v, "natural", "Reset clip pitch", "arrow.counterclockwise", "Reset", false, .ResetPitch)
                 }
             }
             v.row("news", ui.Box { w: .Fill, h: .Fill, align: .Center, pad: ui.Insets.xy(14.0, 0.0) }) { mut v =>

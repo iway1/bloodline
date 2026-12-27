@@ -59,6 +59,7 @@ priv fn Ui.stands(u: Ui, who: str, name: str) -> str {
     let .Some(i) = u.e.p.clip(who) else { return "" }
     let c = u.e.p.clips[i]
     for (n, x) in [("start", c.start), ("length", c.length), ("from", c.from), ("speed", c.speed), ("x", c.x), ("y", c.y), ("scale", c.scale), ("turn", c.turn), ("opacity", c.opacity), ("fade_in", c.fade_in), ("fade_out", c.fade_out), ("volume", c.volume)] { if n == name { return short(x) } }
+    if name == "pitch" && !is_script(c.src) { return short(c.pitch()) }
     if name == "id" { return c.id.clone() }
     if c.controls.lookup(name) is .Some(x) { return x.clone() }
     for k in u.controls_of(c.src) { if k.name == name { return k.usual() } }
@@ -87,7 +88,7 @@ priv fn Ui.controls_of(u: Ui, src: str) -> Vec<Control> {
 
 /// How far one press of plus goes.
 priv fn step_of(name: str, from: f64, to: f64) -> f64 {
-    for (n, s) in [("start", 0.1f64), ("length", 0.1f64), ("from", 0.1f64), ("speed", 0.1f64), ("x", 10.0f64), ("y", 10.0f64), ("scale", 0.05f64), ("turn", 5.0f64), ("opacity", 0.1f64), ("fade_in", 0.1f64), ("fade_out", 0.1f64), ("volume", 1.0f64)] { if n == name { return s } }
+    for (n, s) in [("start", 0.1f64), ("length", 0.1f64), ("from", 0.1f64), ("speed", 0.1f64), ("x", 10.0f64), ("y", 10.0f64), ("scale", 0.05f64), ("turn", 5.0f64), ("opacity", 0.1f64), ("fade_in", 0.1f64), ("fade_out", 0.1f64), ("volume", 1.0f64), ("pitch", 0.5f64)] { if n == name { return s } }
     let span = to - from
     if span > 2000.0 { 100.0 } else if span > 400.0 { 20.0 } else if span > 80.0 { 5.0 } else if span > 15.0 { 1.0 } else if span > 4.0 { 0.1 } else { 0.05 }
 }
@@ -206,6 +207,7 @@ priv fn of_clip(mut v: ui.View<Msg>, u: Ui, c: Clip) {
     if heard {
         heading(mut v, "sound", "SOUND")
         value(mut v, u, id, "volume", "Volume", -60.0, 24.0, true)
+        value(mut v, u, id, "pitch", "Pitch (st)", -24.0, 24.0, true)
         does(mut v, "muted", if c.muted { "Muted" } else { "Mute this block" }, c.muted, ["set", id.clone(), "muted=${!c.muted}"])
     }
     heading(mut v, "fades", "FADES")

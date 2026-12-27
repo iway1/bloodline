@@ -39,7 +39,7 @@ pub fn effect_kinds() -> Vec<EffectKind> {
         ] }
         EffectKind { kind: "chorus", title: "Chorus", about: "makes one voice sound like a few", does: .Sound, knobs: [Knob { name: "amount", usual: 0.5, from: 0.0, to: 1.0, unit: "" }] }
         EffectKind { kind: "saturate", title: "Warmth", about: "soft distortion, like tape", does: .Sound, knobs: [Knob { name: "drive", usual: 0.4, from: 0.0, to: 1.0, unit: "" }] }
-        EffectKind { kind: "pitch", title: "Pitch", about: "higher or lower, just as long", does: .Sound, knobs: [Knob { name: "semitones", usual: -3.0, from: -24.0, to: 24.0, unit: "st" }] }
+        EffectKind { kind: "pitch", title: "Pitch", about: "higher or lower, just as long", does: .Sound, knobs: [Knob { name: "semitones", usual: 0.0, from: -24.0, to: 24.0, unit: "st" }] }
         EffectKind { kind: "loudness", title: "Loudness", about: "brings it to an even loudness overall", does: .Sound, knobs: [Knob { name: "lufs", usual: -16.0, from: -40.0, to: -6.0, unit: "LUFS" }] }
         EffectKind { kind: "duck", title: "Ducking", about: "goes quiet while something can be heard on any track that doesn't duck itself", does: .Sound, knobs: [
             Knob { name: "down", usual: 12.0, from: 0.0, to: 60.0, unit: "dB" }, Knob { name: "threshold", usual: -40.0, from: -80.0, to: 0.0, unit: "dB" }

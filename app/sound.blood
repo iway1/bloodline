@@ -241,6 +241,8 @@ priv fn setting(effects: Vec<Effect>, kind: str, name: str) -> Option<f64> {
     .None
 }
 
+pub fn Clip.pitch(c: Clip) -> f64 { setting(c.effects, "pitch", "semitones") ?? 0.0 }
+
 /// Playback goes on from here. Effects start fresh, and hear a little of what came before.
 pub fn Mixer.seek(mut m: Mixer, p: Project, l: Library, frame: u64) {
     m.clips.clear(); m.tracks.clear(); m.all = Rack {}
@@ -319,7 +321,7 @@ pub fn Mixer.block(mut m: Mixer, p: Project, l: Library, mut out: Vec<f32>) {
 
 /// Puts a clip's own sound into `m.clip`, with its volume and its fades.
 priv fn Mixer.read(mut m: Mixer, c: Clip, f: File, t0: f64) {
-    let pitch = setting(c.effects, "pitch", "semitones") ?? 0.0
+    let pitch = c.pitch()
     let lufs = setting(c.effects, "loudness", "lufs")
     let which: Option<u64> = .None
     if pitch != 0.0 || lufs.is_some() { which = .Some(m.prepare(c, f, pitch, lufs.is_some())) }

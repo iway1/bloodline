@@ -10,7 +10,7 @@ import sys
 SCRIPT = Path(__file__).resolve()
 BIN = SCRIPT.parents[1] / "target/bloodline"
 MODEL = "claude-haiku-5-5"
-FIELDS = ["src", "volume", "muted", "opacity", "scale", "x", "y", "turn", "fade_in", "fade_out"]
+FIELDS = ["src", "volume", "pitch", "muted", "opacity", "scale", "x", "y", "turn", "fade_in", "fade_out"]
 
 
 def run(args, cwd, already=()):
@@ -63,7 +63,7 @@ TOOLS = [
     dict(name="timeline", description="Read this video's current project, token and Library. Use exact clip ids and ready src paths.",
          inputSchema=schema()),
     dict(name="apply", description="One undoable batch. Group clip ids with the same change in ids. Use a ready local library/ or media/ src for compatible replacements. "
-         "Other values are strings: volume in dB, muted yes/no, opacity 0–1, scale multiplier, x/y pixels, turn degrees, fades seconds.",
+         "Other values are strings: volume in dB, pitch in semitones (-24 to 24, first enabled pitch effect, absent means 0), muted yes/no, opacity 0–1, scale multiplier, x/y pixels, turn degrees, fades seconds.",
          inputSchema=schema(token=dict(type="string"), edits=dict(type="array", minItems=1, items=schema(
              ids=dict(type="array", items=dict(type="string"), minItems=1),
              field=dict(type="string", enum=FIELDS), value=dict(type="string")))))
