@@ -1,0 +1,220 @@
+/// Watching an asset of the library in place of the video, without putting it on the timeline.
+///
+/// The asset is the only block of a project that's nowhere but here. So the desk draws it and the mixer plays it exactly
+/// as they would in the video, and the real project, its playhead and its undo steps have no part in it.
+namespace bloodline
+
+pub struct Preview {
+    src: str
+    /// Counts the previews, so that trying the same file again begins anew.
+    nth: u32
+    at: f64 = 0.0
+    playing: bool = true
+    /// How long it is. 0 for a picture, and as long as nobody knows.
+    long: f64 = 0.0
+    /// It can be shown and heard.
+    ready: bool = false
+    /// Why it can't, and whether that came up while it was drawn. That kind stays until somebody tries again.
+    bad: str = ""
+    stuck: bool = false
+    /// Somebody chose another moment, so its sound has to start again from there.
+    jump: bool = false
+    /// The loudest moments of a sound, evenly over its length.
+    wave: Vec<f32> = []
+}
+
+/// How long a script is shown. It's what a new block of it gets.
+priv const SCRIPT_LONG: f64 = 4.0
+priv const BARS: u64 = 120
+/// How high the row of controls is.
+priv const CONTROLS: f32 = 44.0
+
+// ── What a press does ────────────────────────────────────────────────────────────────────────
+
+/// The button in an asset's row. On the one that's open already it's play and pause.
+pub fn Ui.preview_open(mut u: Ui, src: str) {
+    if u.preview is .Some(q) {
+        if q.src == src && q.bad.len() == 0 { if kind_of(src) is .Picture { u.preview = .None } else { u.preview_play() }; return }
+    }
+    u.previews += 1u32
+    // Two things at once would be a mess. The playhead stays where it is.
+    u.playing = false
+    u.preview = .Some(Preview { src: src.clone(), nth: u.previews })
+}
+
+pub fn Ui.preview_play(mut u: Ui) {
+    let .Some(now) = u.preview else { return }
+    let q = now.clone()
+    if q.bad.len() > 0 || kind_of(q.src) is .Picture { return }
+    q.playing = !q.playing
+    if q.playing && q.long > 0.0 && q.at >= q.long - 0.5 / u.e.p.fps.to_f64() { q.at = 0.0; q.jump = true }
+    u.preview = .Some(move q)
+}
+
+pub fn Ui.preview_to(mut u: Ui, t: f64) {
+    let .Some(now) = u.preview else { return }
+    let q = now.clone()
+    if q.long <= 0.0 { return }
+    q.at = std.num.clamp<f64>(u.e.p.frame_at(std.num.clamp<f64>(t, 0.0, q.long)), 0.0, q.long)
+    q.jump = true
+    u.preview = .Some(move q)
+}
+
+pub fn Ui.preview_step(mut u: Ui, by: f64) { if u.preview is .Some(q) { let t = q.at + by; u.preview_to(t) } }
+
+// ── Showing and playing it ───────────────────────────────────────────────────────────────────
+
+/// The asset as a project with one block.
+priv fn Preview.project(q: Preview, p: Project) -> Project {
+    let c = Clip { id: "preview", track: "preview", src: q.src.clone(), length: if q.long > 0.0 { q.long } else { SCRIPT_LONG } }
+    Project { width: p.width, height: p.height, fps: p.fps, tracks: [Track { id: "preview" }], clips: [move c] }
+}
+
+/// Is it going on by itself right now?
+pub fn Preview.runs(q: Preview) -> bool { q.playing && q.ready && q.bad.len() == 0 }
+
+/// Opens what somebody wants to watch, plays it, and lets go of it afterwards. True if there's something new to show.
+pub fn Tab.preview(mut t: Tab, mut d: Desk, mut m: Mixer, mut block: Vec<f32>) -> bool needs { Mac, bloodshot.Host } {
+    let news = false
+    // Whoever plays the video wants to see that.
+    if t.u.playing { t.u.preview = .None }
+    let who = if t.u.preview is .Some(q) { q.nth } else { 0u32 }
+    if who != t.previewed {
+        t.previewed = who
+        t.drawn = -1i64
+        news = true
+        if t.heard { t.heard = false; Mac.sound_end() }
+        if who != 0u32 && t.going { t.going = false; Mac.sound_end(); t.u.at = t.u.e.p.frame_at(t.u.at) }
+    }
+    d.lib.forget(who)
+    let .Some(now) = t.u.preview else { return news }
+    let q = now.clone()
+    let (was_ready, was_bad) = (q.ready, q.bad.clone())
+    if q.stuck { q.playing = false }
+    else if is_script(q.src) {
+        let i = d.s.find(q.src)
+        q.long = SCRIPT_LONG
+        q.ready = d.s.all[i].runs
+        q.bad = if d.s.trouble.len() > 0 { d.s.trouble.clone() } else if d.s.all[i].state is .Wrong { d.s.all[i].said.clone() } else { "" }
+    } else {
+        d.lib.guest = who
+        let k = d.lib.find(q.src) - 1
+        d.lib.guest = 0u32
+        q.long = if d.lib.files[k].kind is .Picture { 0.0 } else { d.lib.files[k].long }
+        q.bad = d.lib.files[k].bad.clone()
+        // It starts when all of its sound is there. Otherwise the beginning would be silent.
+        q.ready = q.bad.len() == 0 && d.lib.files[k].task < 0i32
+        if q.ready && !was_ready && only_sound(q.src) { q.wave = bars(d.lib.files[k].peaks) }
+    }
+    if q.ready != was_ready || q.bad != was_bad { t.drawn = -1i64; news = true }
+    if q.bad.len() > 0 || kind_of(q.src) is .Picture { q.playing = false }
+    if q.long > 0.0 && q.at > q.long { q.at = q.long }
+
+    if t.heard && (!q.runs() || q.jump) { t.heard = false; Mac.sound_end(); q.at = std.num.min<f64>(t.u.e.p.frame_at(q.at), q.long); news = true }
+    q.jump = false
+    if q.runs() {
+        let p = q.project(t.u.e.p)
+        if !t.heard { t.heard = true; let f = (q.at * RATE).to_u64(); m.seek(p, d.lib, f); Mac.sound_begin(f.to_i64()) }
+        q.at = Mac.sound_now().to_f64() / RATE
+        if q.at >= q.long { q.at = q.long; q.playing = false; t.heard = false; Mac.sound_end() }
+        else { for _ in 0..40 { if 32768 - Mac.sound_room() >= 9600 { break }; m.block(p, d.lib, mut block); Mac.sound_push(block) } }
+        news = true
+    }
+    t.u.preview = .Some(move q)
+    news
+}
+
+/// Draws the asset if this moment of it isn't there yet. True if there's something new to show.
+pub fn Tab.paint_preview(mut t: Tab, mut d: Desk, mut sh: ui.Window) -> bool needs { Mac, bloodshot.Host, ui.WindowHost, ui.MacUnsafeHost } {
+    let .Some(now) = t.u.preview else { return false }
+    let q = now.clone()
+    if !q.ready || q.bad.len() > 0 || only_sound(q.src) { return false }
+    let fps = t.u.e.p.fps.to_f64()
+    let n = (q.at * fps + 0.001).to_i64()
+    if n == t.drawn { return false }
+    t.drawn = n
+    let last = if q.long > 0.0 { std.num.max<f64>(q.long - 1.0 / fps, 0.0) } else { 0.0 }
+    d.lib.guest = q.nth
+    d.draw(q.project(t.u.e.p), std.num.min<f64>(n.to_f64() / fps, last)) catch { bloodshot.Error { detail, .. } => { q.bad = "${q.src} can't be shown: $detail"; q.stuck = true } }
+    d.lib.guest = 0u32
+    if q.stuck { t.u.preview = .Some(move q); return true }
+    show_picture(mut sh, 1u32, d.px, d.scene.rig.w.to_u32(), d.scene.rig.h.to_u32())
+    true
+}
+
+priv fn bars(peaks: Vec<f32>) -> Vec<f32> {
+    let all: Vec<f32> = []
+    if peaks.len() == 0 { return all }
+    for i in 0..BARS {
+        let from = i * peaks.len() / BARS
+        let top: f32 = 0.0
+        for k in from..std.num.max<u64>((i + 1) * peaks.len() / BARS, from + 1) { if peaks[k] > top { top = peaks[k] } }
+        all.push(top)
+    }
+    all
+}
+
+// ── What it looks like ───────────────────────────────────────────────────────────────────────
+
+/// The asset where the video usually is, with controls of its own below it.
+pub fn preview_pane(mut v: ui.View<Msg>, u: Ui, q: Preview, room_w: f32, room_h: f32) {
+    let (pw, ph) = (u.e.p.width.to_f32(), u.e.p.height.to_f32())
+    let fit = std.num.min<f32>(room_w / pw, std.num.max<f32>(room_h - CONTROLS, 40.0) / ph)
+    let (w, h) = (pw * fit, ph * fit)
+    v.col("view", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, gap: 6.0 }) { mut v =>
+        let black = v.style(ui.Style { bg: .Some(hue(0x000000)), radius: 4.0, clip_children: true, shadow_blur: 30.0, shadow_dy: 10.0, shadow_alpha: 0.5 })
+        v.stack("asset", ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: h }, style: black }) { mut v =>
+            if q.bad.len() > 0 {
+                v.col("bad", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, gap: 8.0, pad: ui.Insets.xy(16.0, 8.0) }) { mut v =>
+                    v.system_symbol("s", "exclamationmark.triangle.fill", 26.0, 20.0, ui.FACE_MEDIUM, ui.IconTint.Color { color: hue(ALARM) })
+                    say(mut v, "what", "This asset can't be played", 14.0, TEXT, ui.FACE_MEDIUM)
+                    v.text_box("why", q.bad, .Fixed { pt: std.num.max<f32>(std.num.min<f32>(w - 32.0, 460.0), 40.0) }, .Hug, v.style(ui.Style { text_align: .Some(.Center), font: ui.Font.sized(12.5, ui.FACE_REGULAR), color: .Some(hue(ALARM)) }))
+                }
+            } else if !q.ready {
+                v.col("loading", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, gap: 8.0 }) { mut v =>
+                    v.system_symbol("s", "hourglass", 26.0, 20.0, ui.FACE_MEDIUM, ui.IconTint.Color { color: hue(0xffd23e) })
+                    say(mut v, "what", "Loading ${file_name(q.src)}", 13.0, QUIET, ui.FACE_MEDIUM)
+                }
+            } else if only_sound(q.src) {
+                let gap = w / (q.wave.len().to_f32() + 8.0)
+                for i in 0..q.wave.len() {
+                    let tall = std.num.max<f32>(q.wave[i] * h * 0.7, 2.0)
+                    let past = q.long > 0.0 && (i.to_f64() + 0.5) / q.wave.len().to_f64() * q.long <= q.at
+                    let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(gap * (i.to_f32() + 4.0), (h - tall) * 0.5, gap * 0.6, tall), fill: hue(if past { tint(q.src) } else { 0x3a4149 }), radius: 1.0 })
+                }
+            } else if ui.ExternalSlot.new(1u32) is .Some(slot) { v.image("image", ui.Size { w, h }, ui.ImageId.external(slot)) }
+        }
+        preview_controls(mut v, u, q, std.num.min<f32>(room_w, 720.0))
+    }
+}
+
+priv fn preview_controls(mut v: ui.View<Msg>, u: Ui, q: Preview, wide: f32) {
+    let st = v.style(ui.Style { bg: .Some(hue(SURFACE)), radius: 8.0, pad: ui.Insets.xy(6.0, 0.0), clip_children: true })
+    v.row("controls", ui.Box { w: .Fixed { pt: wide }, h: .Fixed { pt: CONTROLS - 6.0 }, align: .Center, gap: 8.0, style: st }) { mut v =>
+        let moves = q.long > 0.0 && q.bad.len() == 0
+        if moves { press(mut v, "play", if q.playing { "Pause preview" } else { "Play preview" }, if q.playing { "pause.fill" } else { "play.fill" }, "", false, .PreviewPlay) }
+        v.row("name", ui.Box { w: if moves { .Fixed { pt: 150.0 } } else { .Fill }, h: .Fill, align: .Center, gap: 6.0, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
+            v.system_symbol("s", symbol(q.src), 15.0, 11.0, ui.FACE_MEDIUM, ui.IconTint.Color { color: hue(tint(q.src)) })
+            say(mut v, "file", file_name(q.src), 12.5, TEXT, ui.FACE_MEDIUM)
+        }
+        if moves {
+            // What's left beside the name, the times and the two buttons.
+            let line = std.num.max<f32>(wide - 440.0, 60.0)
+            v.stack("line", ui.Box { w: .Fixed { pt: line }, h: .Fill }) { mut v =>
+                let done = std.num.clamp<f32>((q.at / q.long).to_f32(), 0.0, 1.0) * line
+                let mid = (CONTROLS - 6.0) * 0.5
+                let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(0.0, mid - 2.0, line, 4.0), fill: hue(0x3a4149), radius: 2.0 })
+                let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(0.0, mid - 2.0, done, 4.0), fill: hue(BLOOD), radius: 2.0 })
+                let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(std.num.clamp<f32>(done - 5.0, 0.0, line - 10.0), mid - 5.0, 10.0, 10.0), fill: hue(TEXT), radius: 5.0 })
+                v.rect("grip", ui.Box { w: .Fill, h: .Fill })
+                v.describe(0u8, "Preview at ${clock(q.at, u.e.p.fps)}")
+                v.on_drag { ev => .Some(.PreviewAt { ev }) }
+            }
+            v.row("clock", ui.Box { w: .Fixed { pt: 124.0 }, h: .Fill, align: .Center, gap: 6.0 }) { mut v =>
+                say(mut v, "at", clock(q.at, u.e.p.fps), 12.0, TEXT, ui.FACE_MONO)
+                say(mut v, "of", clock(q.long, u.e.p.fps), 11.0, QUIET, ui.FACE_MONO)
+            }
+        }
+        press(mut v, "close", "Close preview", "xmark", "Close", false, .PreviewEnd)
+    }
+}

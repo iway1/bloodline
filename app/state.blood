@@ -12,6 +12,10 @@ pub enum Msg {
     Scroll { dx: f32, dy: f32, zoom: bool, x: f32 }
     Choose { id: str }
     AssetAction { src: str, replace: bool }
+    /// An asset is watched, and somebody goes to another moment of it.
+    Preview { src: str }
+    PreviewAt { ev: ui.DragEvent }
+    PreviewStep { by: f64 }
     BloodAction { src: str, what: str }
     Reveal { src: str }
     Retry { task: str }
@@ -31,7 +35,7 @@ pub enum Msg {
 }
 
 @derive(Copy, Eq)
-pub enum Act { Play, First, Last, Back, On, BackMore, OnMore, Quieter, Louder, ResetVolume, MuteClip, Split, Delete, CloseGap, Twice, Undo, Redo, In, Out, Fit, New, Export, Nothing, Snap, Allow, Catalog, Folder, Terminal, NewTab, CopyTab, EndTab, NextTab, TabBefore, Order, SendOrder, NewFolder, SaveFolder, RemoveFolder }
+pub enum Act { Play, First, Last, Back, On, BackMore, OnMore, Quieter, Louder, ResetVolume, MuteClip, Split, Delete, CloseGap, Twice, Undo, Redo, In, Out, Fit, New, Export, Nothing, Snap, Allow, Catalog, Folder, Terminal, NewTab, CopyTab, EndTab, NextTab, TabBefore, Order, SendOrder, NewFolder, SaveFolder, RemoveFolder, PreviewPlay, PreviewEnd }
 
 /// What the window asks of the part that can reach files and other programs.
 pub enum Wish { Organize { remove: bool }, Allow, New, Export, Seek, Folder, CopyBlock { id: str, split: bool }, BloodAction { src: str, what: str }, Reveal { src: str }, UseAsset { src: str, replace: bool }, Retry { task: str }, Order { words: str, end: str }, Tab { i: u64 }, CloseTab { i: u64 }, OpenTab, CopyTab }
@@ -83,6 +87,9 @@ pub struct Ui {
     folder_focus: bool = false
     folder_name: str = ""
     moving: str = ""
+    /// The asset that's shown in place of the video, and how many there have been.
+    preview: Option<Preview> = .None
+    previews: u32 = 0u32
     assets: Vec<Asset> = []
     order: Order = Order {}
     /// What tasks haven't delivered yet, for blocks that show it or wait for it.
@@ -192,6 +199,13 @@ pub fn Ui.on(mut u: Ui, move m: Msg) {
         .OrderKind { end } => u.order.end = end.clone()
         .BloodAction { src, what } => u.wishes.push(.BloodAction { src: src.clone(), what: what.clone() })
         .AssetAction { src, replace } => u.wishes.push(.UseAsset { src: src.clone(), replace })
+        .Preview { src } => u.preview_open(src)
+        .PreviewAt { ev } => {
+            if ev.kind is .Cancel { return }
+            let part = (ev.x - ev.rect.x) / std.num.max<f32>(ev.rect.w, 1.0)
+            if u.preview is .Some(q) { let t = part.to_f64() * q.long; u.preview_to(t) }
+        }
+        .PreviewStep { by } => u.preview_step(by)
         .Choose { id } => u.pick = id.clone()
         .Tab { i } => u.wishes.push(.Tab { i })
         .CloseTab { i } => u.wishes.push(.CloseTab { i })
@@ -272,6 +286,8 @@ pub fn Ui.act(mut u: Ui, what: Act) {
             u.pick = ""
         }
         .Snap => u.snap = !u.snap
+        .PreviewPlay => u.preview_play()
+        .PreviewEnd => u.preview = .None
         .Catalog => u.catalog = !u.catalog
         .Folder => u.wishes.push(.Folder)
         .NewFolder => { u.naming = !u.naming; u.folder_focus = u.naming; u.folder_name = ""; u.order.open = false }

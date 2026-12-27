@@ -72,7 +72,7 @@ Agents work in any tab without taking yours away. Only the few tabs used last ke
 
 Press **⌘L** to browse this video's assets. **New asset** makes one: say what it should be, choose picture, video, sound or script, and an agent makes it in the background while you go on editing. Its row shows the time so far, then the finished file, or why it failed and a button to try again.
 
-Click a finished filename to reveal it in Finder, or **Add at playhead** to place a ready or loading version. Select a block and click **Replace** on another version to compare them. Undo restores the previous version.
+Press the play button beside a finished asset to watch it right there, in place of the video. The timeline stays as it is, and **Close** or Escape brings the video back. Click the filename to reveal it in Finder, or **Add at playhead** to place a ready or loading version. Select a block and click **Replace** on another version to compare them. Undo restores the previous version.
 
 ```sh
 bloodline library import ~/Desktop/sky.mov
