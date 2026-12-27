@@ -12,7 +12,7 @@ pub fn words_of(args: [str]) -> Words {
         if args[i].starts_with("--") && args[i].len() > 2 {
             let name = args[i][2..args[i].len()].clone()
             if seek(name, "=", 0) is .Some(k) { w.named.insert(name[0..k].clone(), name[k + 1..name.len()].clone()) }
-            else if name == "live" || name == "json" || name == "close" || name == "film" || name == "swap" || name == "background" || name == "window" { w.named.insert(move name, "yes") }
+            else if name == "snapshot" || name == "live" || name == "json" || name == "close" || name == "film" || name == "swap" || name == "background" || name == "window" { w.named.insert(move name, "yes") }
             else if i + 1 < args.len() { w.named.insert(move name, args[i + 1].clone()); i += 1 }
             else { w.named.insert(move name, "") }
         } else { w.all.push(args[i].clone()) }
@@ -41,8 +41,9 @@ pub fn Words.check_options(w: Words) fails { Oops } {
         "export" => "progress"
         "create" => "from"
         "tabs" | "new-task" => "json"
+        "check" => "snapshot"
         "task-check" | "task-levels" | "task-state" | "task-apply" => ""
-        "fx" | "effect" | "set" | "undo" | "redo" | "select" | "seek" | "play" | "pause" | "effects" | "check" | "shot" | "close" | "allow" | "levels" | "save" | "where" | "poke" | "swap" => ""
+        "fx" | "effect" | "set" | "undo" | "redo" | "select" | "seek" | "play" | "pause" | "effects" | "shot" | "close" | "allow" | "levels" | "save" | "where" | "poke" | "swap" => ""
         _ => "background window hidden quiet"
     }
     for name in w.named.keys_view() {
@@ -520,7 +521,9 @@ Return runs a command. Control-C interrupts it. Click the timeline to use editin
 These work with the editor open or closed. They find the project in this folder or above it, or use --project <folder>.
 
   state [--json]                tracks, clips, playhead, mistakes
-  check                         Check project in the video Inspector. Missing media, source overruns or script errors exit 1.
+  check [--snapshot]            Check project in the video Inspector. Missing media, source overruns or script errors exit 1.
+                                --snapshot checks the open cut independently without saving or switching tabs. Use regular check for 3D films.
+                                Stop checking cancels it in the Inspector. Open checks report a wait after 60 seconds.
                                 A timeline can have any number of videos, but at most 32 different ones at the same moment.
   still [file.png] [--at 2.5]   a picture of the video at that time. --at 0.5,2,3.5 puts several into one, and --width 960 makes it smaller.
   levels                        Measure loudness in the video Inspector. Integrated LUFS and peak dBFS per track and overall.

@@ -292,7 +292,22 @@ typedef struct { _Atomic int state; void *data; uint64_t n; } Task; // 0 free, 1
 enum { TASKS = 4096 };
 static Task tasks[TASKS];
 static int32_t task_new(void) { for (int i = 0; i < TASKS; i++) if (!atomic_load(&tasks[i].state)) { atomic_store(&tasks[i].state, 1); tasks[i].data = NULL; tasks[i].n = 0; return i; } return -1; }
-static dispatch_queue_t behind(void) { static dispatch_queue_t q; if (!q) q = dispatch_queue_create("bloodline", dispatch_queue_attr_make_with_qos_class(DISPATCH_QUEUE_CONCURRENT, QOS_CLASS_UTILITY, 0)); return q; }
+// AVFoundation's synchronous readers need other dispatch workers to make
+// progress. Bound admission before dispatching, without blocking pool threads.
+static NSOperationQueue *media_queue(bool audio) {
+    static NSOperationQueue *sound, *pictures;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        sound = [NSOperationQueue new];
+        sound.name = @"bloodline.audio";
+        sound.maxConcurrentOperationCount = 4;
+        pictures = [NSOperationQueue new];
+        pictures.name = @"bloodline.thumbnails";
+        pictures.maxConcurrentOperationCount = 2;
+        sound.qualityOfService = pictures.qualityOfService = NSQualityOfServiceUtility;
+    });
+    return audio ? sound : pictures;
+}
 
 /// -1: not yet. -2: it failed. Otherwise its size: frames of sound, or bytes of a picture.
 int64_t bl_task_poll(int32_t k) { if (k < 0 || k >= TASKS) return -2; int s = atomic_load(&tasks[k].state); return s == 2 ? (int64_t)tasks[k].n : s == 1 ? -1 : -2; }
@@ -335,7 +350,7 @@ int64_t bl_size(Bytes path, size_t n) { @autoreleasepool {
 int32_t bl_decode(Bytes path, size_t n) {
     int32_t k = task_new(); if (k < 0) return -1;
     NSURL *url = [NSURL fileURLWithPath:text(path, n)];
-    dispatch_async(behind(), ^{ @autoreleasepool {
+    [media_queue(true) addOperationWithBlock:^{ @autoreleasepool {
         AVURLAsset *a = [AVURLAsset URLAssetWithURL:url options:nil];
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Wdeprecated-declarations"
@@ -361,7 +376,7 @@ int32_t bl_decode(Bytes path, size_t n) {
             ok = reader.status == AVAssetReaderStatusCompleted;
         }
         tasks[k].data = all; tasks[k].n = have / 2; atomic_store(&tasks[k].state, ok ? 2 : 3);
-    } });
+    } }];
     return k;
 }
 
@@ -370,7 +385,7 @@ int32_t bl_strip(Bytes path, size_t n, double from, double lasts, uint32_t w, ui
     if (!tiles || !w || !h) return -1;
     int32_t k = task_new(); if (k < 0) return -1;
     NSURL *url = [NSURL fileURLWithPath:text(path, n)];
-    dispatch_async(behind(), ^{ @autoreleasepool {
+    [media_queue(false) addOperationWithBlock:^{ @autoreleasepool {
         uint8_t *px = calloc((size_t)w * h, 4);
         CGColorSpaceRef rgb = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
         CGContextRef c = CGBitmapContextCreate(px, w, h, 8, (size_t)w * 4, rgb, (CGBitmapInfo)kCGImageAlphaPremultipliedLast);
@@ -393,7 +408,7 @@ int32_t bl_strip(Bytes path, size_t n, double from, double lasts, uint32_t w, ui
         if (one) CGImageRelease(one);
         if (c) CGContextRelease(c);
         tasks[k].data = px; tasks[k].n = (uint64_t)w * h * 4; atomic_store(&tasks[k].state, 2);
-    } });
+    } }];
     return k;
 }
 
@@ -486,7 +501,7 @@ void bl_reveal(Bytes path, size_t n, uint32_t show) { @autoreleasepool {
 
 enum { CALLS = 16, LETTER = 1 << 16 };
 // `owner` is the lock file, one more than its number. 0: this seat has no door.
-static struct { int fd, owner; struct { int fd; size_t n; uint8_t in[LETTER]; } calls[CALLS]; } doors[SEATS];
+static struct { int fd, owner; struct { int fd; bool pending; size_t n; uint8_t in[LETTER]; } calls[CALLS]; } doors[SEATS];
 #define calls doors[bl_at].calls
 
 static bool address(struct sockaddr_un *a, Bytes path, size_t n) {
@@ -525,20 +540,31 @@ int64_t bl_ask(uint8_t *out, size_t cap) {
     if (s >= 0) {
         fcntl(s, F_SETFL, O_NONBLOCK); fcntl(s, F_SETFD, FD_CLOEXEC);
         int i = 0; while (i < CALLS && calls[i].fd >= 0) i++;
-        if (i == CALLS) close(s); else { calls[i].fd = s; calls[i].n = 0; }
+        if (i == CALLS) close(s); else { calls[i].fd = s; calls[i].n = 0; calls[i].pending = false; }
     }
     for (int i = 0; i < CALLS; i++) {
-        if (calls[i].fd < 0) continue;
+        if (calls[i].fd < 0 || calls[i].pending) continue;
         ssize_t r = read(calls[i].fd, calls[i].in + calls[i].n, LETTER - calls[i].n);
         if (r > 0) calls[i].n += (size_t)r;
         else if (r == 0 || (errno != EAGAIN && errno != EINTR) || calls[i].n == LETTER) { close(calls[i].fd); calls[i].fd = -1; continue; }
         if (calls[i].n && !calls[i].in[calls[i].n - 1]) {
             size_t n = calls[i].n - 1 < cap ? calls[i].n - 1 : cap;
-            memcpy(out, calls[i].in, n); calls[i].n = 0;
+            memcpy(out, calls[i].in, n); calls[i].pending = true;
             return (int64_t)i << 32 | (int64_t)n;
         }
     }
     return -1;
+}
+// A deferred request owns its slot until the tab replies or drops it.
+// Otherwise Ctrl-C can leave a reply addressed to a later, unrelated client.
+int32_t bl_waiting(uint32_t i) {
+    if (i >= CALLS || calls[i].fd < 0 || !calls[i].pending) return 0;
+    uint8_t b;
+    ssize_t r = recv(calls[i].fd, &b, 1, MSG_PEEK | MSG_DONTWAIT);
+    if (r > 0 || (r < 0 && (errno == EAGAIN || errno == EINTR))) return 1;
+    close(calls[i].fd);
+    calls[i].fd = -1;
+    return 0;
 }
 void bl_reply(uint32_t i, Bytes p, size_t n) {
     if (i >= CALLS || calls[i].fd < 0) return;

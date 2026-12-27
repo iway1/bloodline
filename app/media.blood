@@ -59,6 +59,8 @@ pub linear struct Library {
     turn: u64 = 0
     /// Other tabs have so many videos open that there was no room for one. `Tab.tend` makes them close some.
     starved: bool = false
+    /// Only the editor needs thumbnail strips. A check never paints a timeline.
+    thumbnails: bool = true
     /// Set while a preview asks for files: its number.
     guest: u32 = 0u32
 }
@@ -223,7 +225,7 @@ priv fn Library.read(mut l: Library, i: u64) needs { Mac, bloodshot.Host } {
         if l.files[i].task < 0i32 { l.files[i].bad = "$src can't be read."; return }
     } else { l.files[i].bad = "$src isn't something that a video can show or play."; return }
     l.files[i].w = w; l.files[i].h = h; l.files[i].long = long
-    if w == 0u32 || h == 0u32 { return }
+    if !l.thumbnails || w == 0u32 || h == 0u32 { return }
     let n = if kind is .Picture { 1 } else { std.num.clamp<u64>((long * 1.0).to_u64() + 1, 1, 90) }
     let f = Film { n, w: std.num.clamp<u64>(FILM_H * w.to_u64() / h.to_u64(), 16, 400), h: FILM_H, long }
     f.task = Mac.strip(path, 0.0, long, (f.w * n).to_u32(), FILM_H.to_u32(), n.to_u32())

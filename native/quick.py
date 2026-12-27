@@ -24,6 +24,11 @@ def run(args, cwd, already=(), timeout=25):
 
 def editor(project, *args):
     command = [BIN, *args, "--project", project]
+    if args[0] == "task-check":
+        try:
+            return run(command, project, timeout=70)
+        except subprocess.TimeoutExpired:
+            raise ValueError("Project check timed out. Retry when the editor responds.") from None
     if args[0] == "task-levels":
         try:
             return run(command, project, timeout=180)

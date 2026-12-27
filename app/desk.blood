@@ -27,9 +27,10 @@ pub linear struct Desk {
     seat: u32 = 0u32
 }
 
-pub fn Desk.open(dir: str, p: Project, work: str, movies: str, home: str) -> Desk needs { std.sys.Fs, std.sys.Env, Mac, bloodshot.Host, ui.WindowHost } fails { bloodshot.Error } {
+pub fn Desk.open(dir: str, p: Project, work: str, movies: str, home: str, thumbnails: bool) -> Desk needs { std.sys.Fs, std.sys.Env, Mac, bloodshot.Host, ui.WindowHost } fails { bloodshot.Error } {
     let s = Scripts.open(dir, work, home)
     let lib = Library.open(dir)
+    lib.thumbnails = thumbnails
     errdefer { lib.close() }
     let f = Films { dir: dir.clone(), work: movies.clone(), home: home.clone(), buf: Vec.filled<u8>(400000, 0u8) }
     for c in p.clips { if is_script(c.src) { let _ = s.find(c.src) } else { let _ = lib.find(c.src) } }
@@ -102,6 +103,17 @@ pub fn Desk.states(d: Desk, p: Project) -> Vec<Script> {
     all
 }
 pub fn uses(p: Project, src: str) -> bool { for c in p.clips { if c.src == src { return true } }; false }
+/// Check the cut, not thumbnail generation or media retained for Library previews.
+pub fn Desk.check_wait(d: Desk, p: Project) -> str needs { Mac } {
+    for s in d.s.all { if s.state is .Waiting | .Building && d.s.trouble.len() == 0 { return "Waiting for script ${s.src}." } }
+    for s in d.f.all { if s.state is .Waiting | .Building { return "Waiting for film ${s.src}." } }
+    if d.stale() { return "Waiting for script changes." }
+    for f in d.lib.files {
+        if (f.unread || f.task >= 0i32) && uses(p, f.src) { return "Waiting for media ${f.src}." }
+    }
+    ""
+}
+
 /// Goes up whenever one of them changes.
 pub fn Desk.turn(d: Desk) -> u64 { d.s.turn + d.f.turn }
 pub fn Desk.settled(d: Desk) -> bool { d.s.settled() && d.f.settled() }

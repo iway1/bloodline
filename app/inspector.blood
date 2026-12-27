@@ -20,6 +20,8 @@ pub struct Inspector {
     elapsed: u64 = 0
     stage: str = ""
     advanced: u64 = 0
+    checking_since: u64 = 0
+    checking_seconds: u64 = 0
     checked: str = ""
     failed: bool = false
 }
@@ -256,7 +258,10 @@ priv fn of_track(mut v: ui.View<Msg>, u: Ui, i: u64) {
 priv fn of_video(mut v: ui.View<Msg>, u: Ui) {
     let p = u.e.p
     heading(mut v, "verify", "VERIFY VIDEO")
-    if u.at_it("check") { say(mut v, "checking", "Checking…", 12.0, 0xffd23e, ui.FACE_MEDIUM) }
+    if u.at_it("check") {
+        say(mut v, "checking", if u.look_at.checking_since == 0 { "Check queued" } else { "Checking… ${u.look_at.checking_seconds} s" }, 12.0, 0xffd23e, ui.FACE_MEDIUM)
+        v.button_box("stopCheck", "Stop checking", .Fill, .Fixed { pt: 24.0 }, chip(mut v), .Do { what: .StopCheck })
+    }
     else { v.button_box("check", "Check project", .Fill, .Fixed { pt: 24.0 }, chip(mut v), .Do { what: .CheckProject }) }
     if u.at_it("levels") {
         let seconds = u.look_at.elapsed

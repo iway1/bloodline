@@ -171,7 +171,7 @@ pub fn edit(home: Home, others: Session, shared: bool, quiet: bool, hidden: bool
                     let ready = false
                     if tabs[i].desk is .Some(k) { ready = desks[k].s.settled() }
                     // Controls are only known once their script has drawn something.
-                    if verb == "check" || verb == "task-check" || verb == "still" || (verb == "set" && (i != front || !ready) && tabs[i].u.names_a_control(w)) { tabs[i].waiting.push(Waiting { who, w: move w }); continue }
+                    if verb == "check" || verb == "task-check" || verb == "still" || (verb == "set" && (i != front || !ready) && tabs[i].u.names_a_control(w)) { tabs[i].waiting.push(Waiting { who, w: move w, since: now }); continue }
                     for x in IN_FRONT { if verb == x && i != front { fail oops("${tabs[i].home.name} is in a tab behind ${tabs[front].home.name}. Bring it to the front with: bloodline open ${tabs[i].home.dir}") } }
                     if verb == "task-state" { "0${tabs[i].u.task_state()}" }
                     else if verb == "state" { tabs[i].u.behind = if i == front { "" } else { tabs[front].home.name.clone() }; "0${tabs[i].u.state(w.option("json").len() > 0)}" }
@@ -552,6 +552,16 @@ priv fn Tab.grant(mut t: Tab, move x: Wish, hidden: bool) needs { std.sys.Fs, st
             if t.u.refresh_pending() { t.drawn = -1i64 }
         }
         .Import => { if !hidden { Mac.pick_files() } }
+        .StopCheck => {
+            for i in 0..t.u.errands.len() {
+                if t.u.errands[i].kind != "check" { continue }
+                if i == 0 && t.errand { Mac.job_stop(ERRAND); t.errand = false }
+                let _ = t.u.errands.remove(i) catch { _ => return }
+                t.u.look_at.checked = "Check stopped. Run Check project again to verify."
+                t.u.look_at.failed = false
+                break
+            }
+        }
         .StopMeasure => {
             for i in 0..t.u.errands.len() {
                 if t.u.errands[i].kind != "levels" { continue }
@@ -701,7 +711,7 @@ pub fn export(home: Home, w: Words) -> str needs { std.sys.Fs, std.sys.Clock, st
     if long <= 0.0 { fail oops("There's nothing on the timeline yet.") }
     let to = if w.all.len() > 1 { w.at(1) } else { "${home.dir}/${home.name}.mp4" }
     let path = if to.starts_with("/") { to.clone() } else { "${home.dir}/$to" }
-    let d = Desk.open(home.dir, u.e.p, "${home.work}/side", "${home.work}/films", home.root)?
+    let d = Desk.open(home.dir, u.e.p, "${home.work}/side", "${home.work}/films", home.root, false)?
     defer d.close()
     d.meet(mut u.e)
     settle(mut d, mut u, true)

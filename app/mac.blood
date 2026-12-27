@@ -74,6 +74,7 @@ pub extern service Mac {
     fn unlisten() = "bl_unlisten"
     fn come() = "bl_come"
     fn ask(mut out: [u8]) -> i64 = "bl_ask"
+    fn waiting(who: u32) -> i32 = "bl_waiting"
     fn reply(who: u32, bytes: [u8]) = "bl_reply"
     fn send(path: [u8], input: [u8], mut out: [u8]) -> i64 = "bl_send"
 }
