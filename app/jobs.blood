@@ -25,6 +25,8 @@ pub struct Job {
     report: str = ""
     notice: str = ""
     model: str = ""
+    /// Only if somebody chose one.
+    effort: str = ""
     link: str = ""
     answers: Vec<Told> = []
     /// What was asked for and reported before this round.
@@ -72,10 +74,8 @@ pub fn job_command(dir: str, root: str, w: Words) -> str needs { Mac } fails { O
     let op = w.at(1)
     let q = Request { root: root.clone(), action: op.clone(), job: true, json: w.named.contains("json") }
     if w.named.contains("label") && op != "start" { fail oops("Only job start takes --label.") }
-    for key in ["provider", "model"] { if w.named.contains(key) && op != "start" && op != "continue" && op != "retry" { fail oops("Only job start, continue and retry take --$key.") } }
-    q.provider = w.option("provider").trim().clone()
-    q.model = w.option("model").trim().clone()
-    if (q.provider.len() == 0) != (q.model.len() == 0) || (w.named.contains("model") && q.model.len() == 0) { fail oops("Give both --provider and --model.") }
+    for key in ["provider", "model", "effort"] { if w.named.contains(key) && op != "start" && op != "continue" && op != "retry" { fail oops("Only job start, continue and retry take --$key.") } }
+    choose_model(mut q, w)?
     if (op == "" || op == "list") && w.all.len() <= 2 { q.action = "list" }
     else if op == "start" && w.all.len() == 3 { return start_job(dir, q, w.at(2), w.option("label"))? }
     else if op == "continue" && w.all.len() == 4 { q.action = "iterate"; q.id = w.at(2); q.prompt = w.at(3) }
@@ -88,7 +88,7 @@ pub fn job_command(dir: str, root: str, w: Words) -> str needs { Mac } fails { O
 
 priv fn start_job(dir: str, q: Request, words: str, label: str) -> str needs { Mac } fails { Oops } {
     if words.trim().len() == 0 { fail oops("Say what the task should do.") }
-    let r = Request { root: q.root.clone(), action: "start", job: true, prompt: words.trim().clone(), label: if label.trim().len() > 0 { label.trim().clone() } else { in_short(words) }, provider: q.provider.clone(), model: q.model.clone(), json: q.json }
+    let r = Request { root: q.root.clone(), action: "start", job: true, prompt: words.trim().clone(), label: if label.trim().len() > 0 { label.trim().clone() } else { in_short(words) }, provider: q.provider.clone(), model: q.model.clone(), effort: q.effort.clone(), json: q.json }
     r.title = "${file_name(dir)} · ${r.label}"
     let said = ask_library(dir, r)?
     if q.json { said } else { "$said\nIt works by itself in ${file_name(dir)}. Tasks in the editor shows how it's doing, asks its questions and has its report, so there's no need to wait or to look." }
@@ -340,7 +340,7 @@ priv fn task_sheet(mut v: ui.View<Msg>, u: Ui) {
                 if j.earlier[i].answer.len() > 0 { passage(mut v, "a", "", j.earlier[i].answer, QUIET) }
             }
         }
-        if j.model.len() > 0 { passage(mut v, "model", "MODEL", j.model, QUIET) }
+        if j.model.len() > 0 { passage(mut v, "model", "MODEL", if j.effort.len() > 0 { "${j.model}, ${j.effort} effort" } else { j.model.clone() }, QUIET) }
         if j.link.starts_with("https://") { v.button_box("link", "Open in T3 Code", .Fill, .Fixed { pt: 26.0 }, chip(mut v), .TaskDo { what: .Link }) }
         if j.over() || j.status == "elsewhere" { v.button_box("remove", "Remove from the list", .Fill, .Fixed { pt: 26.0 }, chip(mut v), .TaskDo { what: .Remove }) }
         v.spacer("end", .Fill, .Fixed { pt: 8.0 })
