@@ -61,6 +61,10 @@ pub fn effect_kinds() -> Vec<EffectKind> {
             Knob { name: "down", usual: 14.0, from: -200.0, to: 200.0, unit: "px" }
         ] }
         EffectKind { kind: "grain", title: "Film grain", about: "fine noise, like on film", does: .Picture, knobs: [Knob { name: "amount", usual: 3.0, from: 0.0, to: 20.0, unit: "" }] }
+        EffectKind { kind: "punch", title: "Punch-in", about: "begins larger and settles, for a hit on a cut. x and y are the point that stays where it is, from the middle of the video", does: .Picture, knobs: [
+            Knob { name: "amount", usual: 0.1, from: -0.9, to: 4.0, unit: "" }, Knob { name: "seconds", usual: 0.15, from: 0.01, to: 10.0, unit: "s" }
+            Knob { name: "x", usual: 0.0, from: -20000.0, to: 20000.0, unit: "px" }, Knob { name: "y", usual: 0.0, from: -20000.0, to: 20000.0, unit: "px" }
+        ] }
         EffectKind { kind: "greenscreen", title: "Green screen", about: "makes the green see-through", does: .Picture, knobs: [
             Knob { name: "tolerance", usual: 0.12, from: 0.0, to: 1.0, unit: "" }, Knob { name: "soft", usual: 0.15, from: 0.0, to: 1.0, unit: "" }
         ] }
@@ -83,7 +87,7 @@ pub fn filled(e: Effect) -> Effect {
 }
 
 pub fn Effect.is_sound(e: Effect) -> bool {
-    for k in ["color", "blur", "glow", "shadow", "grain", "greenscreen"] { if e.kind == k { return false } }
+    for k in ["color", "blur", "glow", "shadow", "grain", "greenscreen", "punch"] { if e.kind == k { return false } }
     true
 }
 

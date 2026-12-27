@@ -145,7 +145,15 @@ pub fn Desk.draw(mut d: Desk, p: Project, t: f64) needs { Mac, bloodshot.Host, u
 /// A clip, `t` seconds after it began.
 priv fn Desk.look(mut d: Desk, p: Project, c: Clip, t: f64) -> Look needs { Mac, bloodshot.Host } {
     let l = Look { x: c.x.to_f32(), y: c.y.to_f32(), scale: c.scale.to_f32(), turn: c.turn.to_f32(), opacity: (c.opacity * fade(c, t)).to_f32() }
-    for e in c.effects { if e.on && !e.is_sound() { l.effects.push(e.clone()) } }
+    for e in c.effects {
+        if !e.on || e.is_sound() { continue }
+        if e.kind != "punch" { l.effects.push(e.clone()); continue }
+        // Only another place and size, so it costs no layer. It's quick at first and then slows down.
+        let rest = 1.0 - std.num.clamp<f64>(t / e.at("seconds"), 0.0, 1.0)
+        let by = (1.0 + e.at("amount") * rest * rest).to_f32()
+        let (x, y) = (e.at("x").to_f32(), e.at("y").to_f32())
+        l.scale = l.scale * by; l.x = x + (l.x - x) * by; l.y = y + (l.y - y) * by
+    }
     for g in d.ghosts {
         if g.src != c.src { continue }
         let p = bl.Pen { t: d.turned.to_f32(), long: c.length.to_f32(), w: p.width.to_f32(), h: p.height.to_f32(), shapes: [], words: [], controls: [], given: [] }
@@ -168,7 +176,8 @@ priv fn Desk.look(mut d: Desk, p: Project, c: Clip, t: f64) -> Look needs { Mac,
         }
     } else {
         l.file = d.lib.find(c.src)
-        l.at_ns = (at * 1000000000.0).to_u64()
+        // A frame begins at a time that no number has exactly. A hair later is surely in it, and not in the one before.
+        l.at_ns = ((at + 0.0001) * 1000000000.0).to_u64()
     }
     l
 }

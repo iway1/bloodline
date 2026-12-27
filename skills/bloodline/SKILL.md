@@ -1,6 +1,6 @@
 ---
 name: bloodline
-description: Make and edit videos in Bloodline, a Mac video editor whose timeline blocks can be Blood scripts that reload the moment they are saved. Use when asked to make, cut, animate, title, score or export a video in a folder with a project.json from Bloodline, to generate, fetch, import or revise assets in a Bloodline project library, to manage background T3 Code tasks, to put placeholders for assets on the timeline and edit around them, to place pending or ready assets, to edit shared Blood assets, live links or local block overrides, to work on several videos at once in tabs or duplicate a project, to write or change a .blood clip, to fix or mix its sound, or to work in the open Bloodline window.
+description: Make and edit videos in Bloodline, a Mac video editor whose timeline blocks can be Blood scripts that reload the moment they are saved. Use when asked to make, cut, animate, title, score or export a video in a folder with a project.json from Bloodline, to generate, fetch, import or revise assets in a Bloodline project library, to manage background T3 Code tasks, to put placeholders for assets on the timeline and edit around them, to place pending or ready assets, to edit shared Blood assets, live links or local block overrides, to change a video's dimensions or make it portrait, to import a Bloodshot edit, to work on several videos at once in tabs or duplicate a project, to write or change a .blood clip, to fix or mix its sound, or to work in the open Bloodline window.
 ---
 
 # Bloodline
@@ -8,6 +8,10 @@ description: Make and edit videos in Bloodline, a Mac video editor whose timelin
 Each video has its own project folder. `project.json` holds the timeline, `library/` holds assets and their versions, and `media/` holds footage and sound. Scripts live in `clips/` and 3D films in `films/`. People may be watching and editing while you work. Undo applies to timeline edits. **Never wait for an asset before you edit.** Start its task with a place on the timeline, and a placeholder stands there until the file arrives.
 
 If `bloodline` isn't a command here, try `~/.local/bin/bloodline`, or `target/bloodline` in the folder that Bloodline was built in.
+
+**Never open or edit `project.json` directly**, not with an editor, not with a script or `jq`, and not for a change that seems to have no command. Read it with `bloodline state --json` and change it with the commands here. They check every value, can be undone, and don't overwrite what somebody else is doing. If no command does what you need, say so instead of editing the file.
+
+This skill and [scripts.md](scripts.md) are kept up to date with Bloodline. Work from them, and don't run `bloodline help` while you make a video.
 
 ## How to work
 
@@ -26,12 +30,43 @@ One window holds many projects, each in a tab: separate videos, with their own t
 - `bloodline tabs --json` lists each tab with `name`, `dir`, `front`, `loading`, `failed`, `ready` and `exporting`. That's the quickest way to see where assets have arrived.
 - Commands go to the project of the folder you're in, or `--project <folder>`. They work the same in front, behind and closed. Only `play` and `shot` need the tab in front. `state --json` says `"front"`. Don't bring a tab to the front just to edit it.
 - To make variants, copy a whole project: `bloodline create <new folder> --from <project>`, then open it. The copy has the same timeline and assets and goes its own way from there. Assets that were still loading arrive in both, and are generated once. `task iterate` in the copy starts a thread of its own and doesn't touch the original.
+- To take over an edit from Bloodshot, see [Import an edit](#import-an-edit).
 - Projects share nothing else. To use an asset elsewhere, import its file with `bloodline library import <file> --project <folder>`.
 - `bloodline close` closes a tab. Never close one that you didn't open.
 
+## The size of the video
+
+```sh
+bloodline set video width=1080 height=1920                       # portrait, 9:16
+bloodline set video width=1080 height=1920 --project <folder>    # from another folder
+```
+
+It answers `The video is 1080x1920 at 30 fps.` This is the way to change the dimensions of a project that exists, open or closed. Other common sizes are `width=1920 height=1080` (landscape) and `width=1080 height=1080` (square).
+
+- Give both in one command. They change together or not at all, and one `bloodline undo` takes both back if the project is open. Both have to be even whole numbers from 16 to 7680.
+- `bloodline set video fps=60` sets the frame rate: 24, 25, 30, 50 or 60. It can go into the same command.
+- Timing and the values of blocks stay as they are. Footage and pictures are fitted into the new size, so landscape footage in a portrait video has empty space above and below. To fill 1080x1920 with 16:9 footage, use `bloodline set walk scale=3.17`, and `x` to choose which part shows.
+- `x` and `y` are pixels from the middle, so blocks that were moved can end up outside the picture. Scripts get the new `p.w` and `p.h`, but numbers written into their code, such as `x: 1700.0`, stay. 3D films are rendered again.
+- So afterwards run `bloodline check`, look at stills of every block, and move or scale what doesn't fit. To keep the old format too, copy the project first with `bloodline create <new folder> --from <project>` and change the copy.
+- A new project is 1920x1080 at 30 fps. Set its size before you place anything.
+
+## Import an edit
+
+```sh
+bloodline create ~/Documents/launch --from ~/Downloads/launch/bs/edit.json
+```
+
+This makes a new project from an edit file of `bloodshot project`: JSON with `version`, `rate`, `size`, `media` and `clips`. Don't open or convert that file yourself. Bloodline reads it.
+
+- The folder has to be new. Media are copied into `media/`, so the original stays as it is and the project doesn't need it any more. Nothing of the original is run, and media that are programs are refused.
+- Cuts, source times, speeds, sizes and places, volumes, fades and opacity are taken over to the frame. A zoom on a cut becomes the `punch` effect. Tracks keep their numbers: `T1` was track 1. Everything stays a block of its own.
+- **Read the answer.** Under "Not as in the original" it lists what's different or missing, clip by clip: markers, text and shapes that Bloodshot draws, effects, mattes, ramps, moves by keys. Tell the person. If nothing is missing, it says so.
+- An edit is often there more than once. The one with a clip for each sound is the one to edit. In a mastered one the sounds may be off, with one finished mix over them. Bloodline doesn't take over the mastering, so run `bloodline levels`. `set T10 volume=-1` and `fx video add limiter` do the same work.
+- Then compare: `bloodline check`, and stills at the first and the last moment of the shots.
+
 ## Scripts
 
-Run `bloodline help script` before you write one. It's short and lists everything that a script can draw with. Blood is a new language that you probably don't know: copy the style of what's there and don't guess at syntax.
+Read [scripts.md](scripts.md) before you write one. It's short and lists everything that a script can draw with. Blood is a new language that you probably don't know: copy the style of what's there and don't guess at syntax.
 
 ```blood
 /// A name that slides in at the bottom left.
@@ -61,7 +96,7 @@ pub fn draw(mut p: bl.Pen) {
 
 Scripts draw flat pictures, and those reload at once. For real 3D with light and reflections, a block can be a whole Bloodshot film instead. It takes seconds to compile and up to minutes to render, in the background, while everything else goes on. So only use one when it has to be 3D.
 
-- `bloodline new cup --film` makes `films/cup.blood`, which works, and puts it on the timeline. Start from that, and read `bloodline help film` first.
+- `bloodline new cup --film` makes `films/cup.blood`, which works, and puts it on the timeline. Start from that, and read the part about films in [scripts.md](scripts.md) first.
 - `bloodline check` waits for a small draft, usually 10 to 20 seconds. `bloodline state` says how far the full picture is.
 - The block goes on with the old movie until there's a new one. Get the shapes, the camera and the timing right on drafts, and don't wait for the full picture in between.
 - Films of a project from somewhere else don't run before somebody allows it, because a film can do anything on this computer. Ask the person, and read the film first. They can press **Let its 3D films run**, or you run `bloodline allow` after they said yes. Never press it yourself without asking.
@@ -140,7 +175,7 @@ Each iteration reserves a separate version. Without `--swap` nothing on the time
 
 ### Editable Blood assets
 
-Use a `.blood` asset for a reusable scripted block. Read `bloodline help script` first. Import a script, save one directly in `library/`, or run a task with `--output card.blood`. In `bloodline library --json`, `source` is the shared editable file and `src` is the entry to place. For a loose script they start out as the same path. Use the returned version path for a task.
+Use a `.blood` asset for a reusable scripted block. Read [scripts.md](scripts.md) first. Import a script, save one directly in `library/`, or run a task with `--output card.blood`. In `bloodline library --json`, `source` is the shared editable file and `src` is the entry to place. For a loose script they start out as the same path. Use the returned version path for a task.
 
 ```sh
 bloodline library source library/card.blood
@@ -169,7 +204,12 @@ bloodline undo
 
 - The first track is in front. Clips on one track can't overlap: put something on top with `--track front`, or on another track.
 - A refusal says why and what would work. Nothing was changed then.
-- Change several things at once by writing `project.json` yourself. `bloodline help file` shows what's in it. The editor takes it over at once and flashes what changed.
+- Change several values of one block, track or video with one `set`. If one of them is wrong, none is changed. For several blocks, run one command after the other.
+- A block has the values `start`, `length`, `from` (where in the file it begins), `speed`, `x`, `y`, `scale`, `turn`, `opacity`, `fade_in`, `fade_out`, `volume` (dB), `muted`, `id`, `src`, `track` and `next`. At `scale=1` footage is as large as it fits into the video. A track has `volume`, `muted`, `hidden` and `id`: `bloodline set T1 volume=-6`.
+- `bloodline copy walk --at 6` makes a second one. `bloodline track add front --id titles`, `track move T2 1` (1 is in front) and `track remove T2` change the tracks.
+- With the project open, `bloodline seek 2.5`, `play`, `pause`, `select walk`, `undo 2` and `redo` work as in the window.
+- A hit on a cut: `bloodline fx walk add punch amount=0.09 seconds=0.15` lets a block begin 9% larger and settle to its size. `x` and `y` are the point that stays where it is, in pixels from the middle of the video. The other effects for pictures are `color`, `blur`, `glow`, `shadow`, `grain` and `greenscreen`. `bloodline effects` has all of them with their knobs.
+- Times are kept to the frame. Give a cut at frame 481 of a video with 60 fps as `8.0167`, and it's on that frame.
 - A script that has to come exactly with a cut or a beat: put its block there, and let the script begin at `p.t = 0`.
 
 ## Sound

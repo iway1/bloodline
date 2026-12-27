@@ -141,6 +141,7 @@ pub fn Ui.command(mut u: Ui, w: Words) -> str needs { Mac, std.sys.Fs } fails { 
                 if name == "id" { who = value.clone() }
             } catch { Oops { said } => { if u.e.p != was { let _ = u.e.back(); u.e.redo.clear() }; fail oops(said) } }
         }
+        if who == "video" { return "The video is ${u.e.p.width}x${u.e.p.height} at ${u.e.p.fps} fps." }
         if u.e.p.clip(who).is_some() { return u.where_is(who) }
         if u.e.p.track(who) is .Some(i) { return "$who has now:${track_details(u.e.p.tracks[i])}." }
         return "Done."
@@ -491,6 +492,7 @@ pub const HELP: str = r#"bloodline: a video editor whose blocks can be Blood scr
       --background              don't bring it to the front. Agents should use this while somebody works in another tab.
       --window                  a window of its own, without tabs from before
   bloodline create <folder>     make a new project. --from <project> makes it a copy of another, with its assets.
+                                --from <edit.json> takes over an edit made for Bloodshot (bloodshot project), and says what it couldn't.
   bloodline tabs [--json]       the projects in the window: which one is in front, and how many assets of each are loading or failed
   bloodline close               close this project's tab. The window closes with the last one.
 
@@ -545,8 +547,9 @@ These work with the editor open or closed. They find the project in this folder 
   copy <clip> [--at 6]
   remove <clip>... [--close]    --close moves up what comes after it
   set <clip> opacity=0.5 x=200 "Title=Hello"     values and script controls; also set T1 volume=-6, set video fps=60
+  set video width=1080 height=1920     the size of the video, here portrait. Even numbers from 16 to 7680. Blocks keep their values.
   fx <clip|track|video> add compressor threshold=-24     and: set, on, off, remove, list
-  effects                       every effect, with its knobs
+  effects                       every effect, with its knobs. punch makes a block begin larger and settle, for a hit on a cut.
   track add [front|back], track remove T2, track move T2 1     (1 is in front of all others)
 
   seek 2.5, play [2.5], pause, select <clip>, undo [n], redo [n]     (with the editor open)
@@ -572,7 +575,8 @@ So: use a script for words, shapes and anything flat, and a film only for what n
 Everything in a film follows from sample.t_ns. Trace3D.spp is how many rays each pixel gets: half of it is twice as fast and noisier.
 What else there is: vendor/bloodshot/skills/bloodshot/SKILL.md in Bloodline's folder, and its references. A film ends where its Scene.duration_ns says."##
 
-priv const HELP_FILE: str = r##"project.json is the timeline. The library lives separately in library/. Write it with any tool: an open editor takes it over at once and flashes what changed.
+priv const HELP_FILE: str = r##"project.json is the timeline. The library lives separately in library/. Bloodline writes this file. Don't edit it yourself: change it with
+commands, and read it with bloodline state --json. This is what's in it.
 
 {
   "version": 1, "width": 1920, "height": 1080, "fps": 30,
