@@ -12,6 +12,8 @@ pub enum Msg {
     Scroll { dx: f32, dy: f32, zoom: bool, x: f32 }
     Choose { id: str }
     Promote { src: str }
+    ScaleBy { by: f64 }
+    SwapMedia { src: str, from: Option<f64> }
     AssetAction { src: str, replace: bool }
     /// An asset is watched, and somebody goes to another moment of it.
     Preview { src: str }
@@ -39,7 +41,7 @@ pub enum Msg {
 pub enum Act { QueueShot, PasteShots, ClearShots, Play, First, Last, Back, On, BackMore, OnMore, Quieter, Louder, ResetVolume, MuteClip, Split, Delete, CloseGap, Twice, Undo, Redo, In, Out, Fit, New, Export, Nothing, Snap, Allow, LocalAssets, GlobalAssets, Catalog, Folder, Terminal, NewTab, CopyTab, EndTab, NextTab, TabBefore, Order, SendOrder, NewFolder, SaveFolder, RemoveFolder, PreviewPlay, PreviewEnd }
 
 /// What the window asks of the part that can reach files and other programs.
-pub enum Wish { PreviewGlobal { src: str }, QueueShot, PasteShots, ClearShots, Promote { src: str }, Organize { remove: bool }, Allow, New, Export, Seek, Folder, CopyBlock { id: str, split: bool }, BloodAction { src: str, what: str }, Reveal { src: str }, UseAsset { src: str, replace: bool }, Retry { task: str }, Order { words: str, end: str }, Tab { i: u64 }, CloseTab { i: u64 }, OpenTab, CopyTab }
+pub enum Wish { SwapMedia { id: str, src: str, from: Option<f64> }, PreviewGlobal { src: str }, QueueShot, PasteShots, ClearShots, Promote { src: str }, Organize { remove: bool }, Allow, New, Export, Seek, Folder, CopyBlock { id: str, split: bool }, BloodAction { src: str, what: str }, Reveal { src: str }, UseAsset { src: str, replace: bool }, Retry { task: str }, Order { words: str, end: str }, Tab { i: u64 }, CloseTab { i: u64 }, OpenTab, CopyTab }
 
 @derive(Copy, Eq)
 pub enum Part { All, Start, End }
@@ -202,6 +204,14 @@ pub fn Ui.on(mut u: Ui, move m: Msg) {
         .OrderKind { end } => u.order.end = end.clone()
         .BloodAction { src, what } => u.wishes.push(.BloodAction { src: src.clone(), what: what.clone() })
         .Promote { src } => u.wishes.push(.Promote { src: src.clone() })
+        .ScaleBy { by } => {
+            if u.e.p.clip(u.pick) is .Some(i) {
+                let p = u.e.p.clone()
+                p.clips[i].scale = std.num.clamp<f64>(p.clips[i].scale + by, 0.0, 50.0)
+                u.commit(move p, "")
+            }
+        }
+        .SwapMedia { src, from } => u.wishes.push(.SwapMedia { id: u.pick.clone(), src: src.clone(), from })
         .AssetAction { src, replace } => u.wishes.push(.UseAsset { src: src.clone(), replace })
         .Preview { src } => {
             if src.starts_with("library/.global/") { u.wishes.push(.PreviewGlobal { src: src.clone() }) }

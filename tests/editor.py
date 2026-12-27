@@ -1387,6 +1387,65 @@ def open_library(e, label):
     wait_for(lambda: shows(e, label))
 
 
+def test_replace_media(e):
+    """Replace a non-Library shot, preserve the entire cut, then choose an exact source frame."""
+    movie(e, "media/stomp.mp4", "green", 7)
+    movie(e, "library/lego-wide.mp4")
+    e.sound("media/voice.wav", 6)
+    e.do("add", "media/voice.wav", "--at", 0)
+    e.do("add", "media/stomp.mp4", "--at", 1, "--length", 2, "--from", 4, "--track", "front")
+    e.do("set", "stomp", "speed=2", "scale=1.2", "x=20", "volume=-8", "fade_out=0.2")
+    e.do("fx", "stomp", "add", "blur", "radius=2")
+    x, _, y = e.place("stomp")
+    e.poke("down", x + 30, y); e.poke("up", x + 30, y)
+    assert e.state()["selected"] == "stomp"
+    before = e.state()["project"]
+    open_library(e, "Replace")
+    click_button(e, "Replace")
+    expected = json.loads(json.dumps(before))
+    shot = next(c for c in expected["clips"] if c["id"] == "stomp")
+    shot["src"] = "library/lego-wide.mp4"; shot.pop("from")
+    assert e.state()["project"] == expected, e.clip("stomp")
+    wait_for(lambda: alike(middle(e), (0, 0, 255)))
+    click_button(e, "+")
+    is_near("framing", e.clip("stomp")["scale"], 1.25)
+    e.poke("key", "z", "cmd"); e.poke("key", "z", "cmd")
+    assert e.state()["project"] == before
+    e.do("select", "stomp")
+    click_button(e, "Play library/lego-wide.mp4")
+    wait_for(lambda: preview(e) and preview(e)["at"] > 0)
+    e.poke("key", "space"); e.poke("key", "end")
+    click_button(e, "Replace at 3s")
+    assert preview(e) and e.state()["project"] == before
+    e.poke("key", "home"); e.poke("key", "right", "shift")
+    click_button(e, "Replace at 1s")
+    shot["from"] = 1
+    assert preview(e) is None and e.state()["project"] == expected
+    click_button(e, "Play library/lego-wide.mp4")
+    wait_for(lambda: preview(e) and preview(e)["at"] > 0)
+    e.poke("key", "space"); e.poke("key", "home")
+    click_button(e, "Set in at 0s")
+    assert preview(e) is None and e.clip("stomp").get("from", 0) == 0
+    e.do("undo"); assert e.state()["project"] == expected
+    e.do("undo"); assert e.state()["project"] == before
+    e.do("set", "stomp", "from=0.5")
+    click_button(e, "Replace")
+    shot["from"] = 0.5
+    assert e.state()["project"] == expected
+    e.do("check")
+
+
+def test_replace_short(e):
+    movie(e, "media/stomp.mp4")
+    movie(e, "library/short.mp4", seconds=1)
+    e.do("add", "media/stomp.mp4", "--at", 1, "--length", 2)
+    before = e.state()["project"]
+    open_library(e, "Replace")
+    click_button(e, "Replace")
+    assert e.state()["project"] == before
+    e.do("undo"); assert e.clip("stomp") is None
+
+
 def test_preview(e):
     """An asset plays where the video is, with controls of its own. The timeline, its playhead and undo don't notice."""
     movie(e, "library/walk.mp4")
