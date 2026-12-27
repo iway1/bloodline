@@ -1453,6 +1453,22 @@ def test_short_file(e):
     assert "4 s long and its file 2.5 s" in e.do("task", "wait", task["id"])
 
 
+def test_task_input(e):
+    """A tool wait needs no answer. Only requests on this run stop task wait."""
+    job = e.task("start", "Render a wide shot", "--output", "wide.mp4", "--at", 1, "--length", 2)
+    run = job["versions"][0]["runId"]
+    for flag, expected in [("render", "running"), ("unknown-wait", "running"),
+                           ("other-request", "running"), ("request", "waiting"),
+                           ("render", "running"), ("waiting", "waiting")]:
+        e.write(run, flag)
+        # The window can already be polling the previous state when the flag changes.
+        wait_for(lambda: json.loads(e.do("task", "show", job["id"], "--json"))["versions"][0]["status"] == expected)
+        row = json.loads(e.do("library", "--json"))[0]
+        assert row["status"] == "loading" and row["state"] == expected, row
+        wait_for(lambda: any(g["status"] == expected for g in e.state()["placeholders"]))
+    assert "waiting" in e.do("task", "wait", job["id"])
+
+
 def test_task_results(e):
     """Independent tasks, waiting, a transient error, arbitrary text and a missing output."""
     text = e.task("start", "Write a summary")
