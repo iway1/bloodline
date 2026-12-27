@@ -23,6 +23,8 @@ pub struct File {
     film: Film = Film {}
     /// The ones that are being made. Until then the old ones stay.
     next: Film = Film {}
+    /// Only this preview needs it, and the project doesn't. 0: the project does.
+    guest: u32 = 0u32
 }
 
 /// Small pictures side by side, `n` of them, evenly over `long` seconds.
@@ -42,6 +44,8 @@ pub linear struct Library {
     stale: bool
     /// What films play: a movie that was rendered in the background.
     movies: Map<str, str>
+    /// Set while a preview asks for files: its number.
+    guest: u32 = 0u32
 }
 
 /// Where a file really is.
@@ -61,11 +65,31 @@ pub fn Library.close(move l: Library) needs { bloodshot.Host } {
 
 /// Which file it is, opening it if this is the first time. Its number plus one, as `Look.file` has it.
 pub fn Library.find(mut l: Library, src: str) -> u64 needs { Mac, bloodshot.Host } {
-    for i in 0..l.files.len() { if l.files[i].src == src { return i + 1 } }
-    l.files.push(File { src: src.clone(), kind: kind_of(src) })
+    for i in 0..l.files.len() { if l.files[i].src == src { if l.files[i].guest != 0u32 { l.files[i].guest = l.guest }; return i + 1 } }
+    l.files.push(File { src: src.clone(), kind: kind_of(src), guest: l.guest })
     l.placed.push(Placed {})
     l.read(l.files.len() - 1)
     l.files.len()
+}
+
+/// Closes what only previews before `now` needed. A project can have 64 pictures, and all sound lies in memory, so looking
+/// through the library mustn't use that up.
+pub fn Library.forget(mut l: Library, now: u32) needs { bloodshot.Host } {
+    let i: u64 = 0
+    while i < l.files.len() {
+        // What's being read can't be stopped, so that goes when it's done.
+        if l.files[i].guest == 0u32 || l.files[i].guest == now || l.files[i].task >= 0i32 || l.files[i].next.task >= 0i32 { i += 1; continue }
+        if l.files[i].source is .Some(k) {
+            // The last one takes its place.
+            let last = l.sources.len_linear() - 1
+            l.sources.swap(k, last)
+            for f in mut l.files { if f.source == .Some(last) { f.source = .Some(k) } }
+            let old = try { l.sources.pop_linear()? } catch { std.NotFound { .. } => return }
+            old.close()
+        }
+        if l.placed[i].slot > 0u32 { l.stale = true }
+        try { let _ = l.files.remove(i)?; let _ = l.placed.remove(i)? } catch { _ => return }
+    }
 }
 
 /// Opens a file, or opens it again. What was there before stays until there's something new.
@@ -88,7 +112,7 @@ priv fn Library.read(mut l: Library, i: u64) needs { Mac, bloodshot.Host } {
             else { w = s.info.width; h = s.info.height; l.placed[i] = Placed { plate: .Some(s.plate()), w: w.to_f32(), h: h.to_f32() } }
             if l.files[i].source is .Some(k) { let old = std.mem.replace(mut l.sources[k], move s); old.close() }
             else { l.files[i].source = .Some(l.sources.len()); l.sources.push_linear(move s) }
-        } catch { bloodshot.Error { detail, .. } => { l.files[i].bad = "$src can't be played: $detail"; return } }
+        } catch { bloodshot.Error { detail, .. } => { l.files[i].bad = "$src can't be played: ${detail.replace(path, file_name(src))}"; return } }
         l.files[i].task = Mac.decode(path)
     } else if kind is .Picture {
         let size = Mac.size(path)

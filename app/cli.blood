@@ -404,7 +404,8 @@ pub fn Ui.state(u: Ui, json: bool) -> str {
             let said = if u.loading(s.src) { "" } else { s.said.clone() }
             o.push("${if i > 0 { ", " } else { "" }}{ \"src\": ${std.json.encode<str>(s.src)}, \"ok\": ${s.state is .Ready}, \"said\": ${std.json.encode<str>(said)}, \"ms\": ${s.took_ms}, \"note\": ${std.json.encode<str>(note)} }")
         }
-        o.push("],\n\"loading\": ${std.json.encode<Vec<str>>(u.still_loading())},\n\"placeholders\": ${std.json.encode<Vec<Ghost>>(u.pending)},\n\"project\": ${write_project(u.e.p).trim()}\n}")
+        let q = if u.preview is .Some(q) { "{ \"src\": ${std.json.encode<str>(q.src)}, \"at\": ${short(q.at)}, \"length\": ${short(q.long)}, \"playing\": ${q.playing}, \"ready\": ${q.ready}, \"error\": ${std.json.encode<str>(q.bad)} }" } else { "null" }
+        o.push("],\n\"preview\": $q,\n\"loading\": ${std.json.encode<Vec<str>>(u.still_loading())},\n\"placeholders\": ${std.json.encode<Vec<Ghost>>(u.pending)},\n\"project\": ${write_project(u.e.p).trim()}\n}")
         return o
     }
     let p = u.e.p
@@ -541,7 +542,8 @@ These work with the editor open or closed. They find the project in this folder 
   add library/<id>/v1/name.png --at 2 --length 3    place a version later, even while loading. Use the exact src returned by the task.
   set <clip> src=library/<id>/v2/name.png           switch a block to that version. Use the old path to revert.
   In the editor, Command-L opens Library. New asset asks what to make and starts a task for it. Its row shows the progress.
-  Add at playhead places a version. Replace changes the selected block.
+  Add at playhead places a version. Replace changes the selected block. The play button in a ready row (an eye for a picture) shows
+  the asset in place of the video, with controls below it, and leaves the timeline alone. Space pauses it and Escape closes it.
 
   new <name>                    write clips/<name>.blood and put it on the timeline. --from <clip> begins with that clip's code.
   new <name> --film             the same for 3D: films/<name>.blood, which renders in the background (bloodline help film)

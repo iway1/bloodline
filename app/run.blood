@@ -306,6 +306,7 @@ pub fn edit(home: Home, others: Session, shared: bool, quiet: bool, hidden: bool
 
         let .Some(desk) = tabs[front].desk else { fail oops("There's nothing to draw with.") }
         Mac.seat(tabs[front].seat)
+        if tabs[front].preview(mut desks[desk], mut m, mut block) { news = true }
         if tabs[front].play(desks[desk], mut m, mut block) { news = true }
         if tabs[front].u.fits && !tabs[front].u.e.holding && tabs[front].u.x_of(tabs[front].u.e.p.long()) > tabs[front].u.lanes_w().to_f64() { tabs[front].u.act(.Fit); news = true }
         let vp = scene.slab.v.vp(); tabs[front].u.w = vp.w; tabs[front].u.h = vp.h
@@ -316,8 +317,9 @@ pub fn edit(home: Home, others: Session, shared: bool, quiet: bool, hidden: bool
         if news || moving { scene.invalidate() }
         // While something is going on it looks around more often.
         // While it plays it waits for the next frame, and not at all if that one is due.
-        let early = (tabs[front].u.frame().to_f64() + 1.0) / tabs[front].u.e.p.fps.to_f64() * RATE - Mac.sound_now().to_f64()
-        let wait: u64 = if tabs[front].u.playing { std.num.clamp<f64>(early / RATE * 1000.0, 0.0, 2.0).to_u64() } else if moving || hurry || tabs[front].waiting.len() > 0 { 2 } else if desks[desk].settled() { 8 } else { 1 }
+        let (plays, frame) = if tabs[front].u.preview is .Some(q) { (q.runs(), (q.at * tabs[front].u.e.p.fps.to_f64() + 0.001).to_i64()) } else { (tabs[front].u.playing, tabs[front].u.frame()) }
+        let early = (frame.to_f64() + 1.0) / tabs[front].u.e.p.fps.to_f64() * RATE - Mac.sound_now().to_f64()
+        let wait: u64 = if plays { std.num.clamp<f64>(early / RATE * 1000.0, 0.0, 2.0).to_u64() } else if moving || hurry || tabs[front].waiting.len() > 0 { 2 } else if desks[desk].settled() { 8 } else { 1 }
         let on = sh.poll_inputs_with(wait, mut ev, mut scene, mut tabs[front].u, ui.OutlineText {}, { u, mut v => draw(u, mut v) }, { mut u, move m, move c => u.on(move m); c })
         if !on { break }
         let kind = scene.step_host_with(tabs[front].u, mut sh) { u, mut v => draw(u, mut v) }
@@ -405,7 +407,11 @@ priv fn Ui.paste_shots(mut u: Ui, shots: [Clip]) needs { Mac, std.sys.Fs } fails
 priv fn Tab.grant(mut t: Tab, move x: Wish, hidden: bool) needs { std.sys.Fs, std.sys.Clock, std.sys.Env, Mac } {
     Mac.seat(t.seat)
     match move x {
-        .Seek => { if t.going { t.going = false; Mac.sound_end() } }
+        .PreviewGlobal { src } => {
+            try { global_asset(t.u.dir, "take", src)?; t.u.preview_open(src) }
+            catch { Oops { said } => t.u.tell(said, true) }
+        }
+        .Seek => { t.u.preview = .None; if t.going { t.going = false; Mac.sound_end() } }
         .Reveal { src } => { if !hidden { Mac.reveal(if src.starts_with("/") { src.clone() } else { "${t.u.dir}/$src" }, 1u32) } }
         .Retry { task } => {
             try { retry_task(t.u.dir, t.home.root, task)?; t.u.tell("Trying again.", false) } catch { Oops { said } => t.u.tell(said, true) }
