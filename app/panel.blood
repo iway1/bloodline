@@ -56,6 +56,8 @@ priv struct Offers { provider: str = "", model: str = "", offers: Vec<Offer> = [
 /// The models to choose from. T3 Code is asked when somebody opens the list.
 pub struct Models {
     open: bool = false
+    /// The list is open in the panel for background tasks, and not in the library.
+    tasks: bool = false
     asking: bool = false
     /// What new assets use. Empty: whatever T3 Code thinks.
     usual: str = ""
@@ -68,7 +70,7 @@ pub struct Models {
 pub struct Errand { kind: str, about: str, args: Vec<str> }
 
 @derive(Copy, Eq)
-pub enum Sheet { Close, Send, Change, Retry, Stop, Swap, Models, Usual, NoUsual, Link, Owner }
+pub enum Sheet { Close, Send, Change, Retry, Stop, Swap, Models, TaskModels, Usual, NoUsual, Link, Owner }
 
 /// The words of a field in the library.
 @derive(Copy, Eq)
@@ -102,7 +104,7 @@ pub fn Ui.write(mut u: Ui, slot: Slot, words: str) {
 
 /// Picks a model: for the asset that's open, or for all new ones.
 pub fn Ui.pick_model(mut u: Ui, model: str) {
-    if u.detail.src.len() > 0 { u.detail.model = model.clone(); u.models.open = false; u.models.other = "" }
+    if u.detail.src.len() > 0 && !u.models.tasks { u.detail.model = model.clone(); u.models.open = false; u.models.other = "" }
     else { u.wishes.push(.Usual { model: model.clone() }) }
 }
 
@@ -110,8 +112,10 @@ pub fn Ui.sheet(mut u: Ui, what: Sheet) {
     match what {
         .Close => { u.detail = Detail {}; u.models.open = false }
         .Swap => u.detail.swap = !u.detail.swap
-        .Models => {
-            u.models.open = !u.models.open
+        .Models | .TaskModels => {
+            let tasks = what is .TaskModels
+            u.models.open = !u.models.open || u.models.tasks != tasks
+            u.models.tasks = tasks
             if u.models.open { u.models.bad = ""; if !u.models.asking { u.models.asking = true; u.errands.push(Errand { kind: "models", about: "", args: ["task", "model", "--json"] }) } }
         }
         .Usual => { if u.detail.model.len() > 0 { let m = u.detail.model.clone(); u.wishes.push(.Usual { model: move m }) } }
@@ -293,6 +297,11 @@ priv fn Ui.returned(mut u: Ui, x: Errand, said: str, bad: bool) needs { Mac } {
         return
     }
     if bad { u.tell(line, true); return }
+    if x.kind == "job-answer" {
+        if u.tasks.id == x.about { u.tasks.answer = "" }
+        u.tell("Sent. The agent goes on.", false)
+        let _ = u.look_job()
+    }
     if x.kind == "answer" {
         if u.detail.facts.id == x.about { u.detail.answer = "" }
         u.tell("Sent. The agent goes on with this version.", false)
@@ -379,7 +388,7 @@ pub fn asset_sheet(mut v: ui.View<Msg>, u: Ui) {
         let last = f.mine && !f.busy && f.version == f.versions
         if f.mine && f.busy && f.state.len() > 0 && f.state != "starting" { v.button_box("stop", "Stop this task", .Fill, .Fixed { pt: 26.0 }, chip(mut v), .Sheet { what: .Stop }) }
         if last {
-            model_row(mut v, u, if d.model.len() > 0 { d.model.clone() } else if f.model.len() > 0 { f.model.clone() } else { u.models.usual.clone() }, "Model")
+            model_row(mut v, u, if d.model.len() > 0 { d.model.clone() } else if f.model.len() > 0 { f.model.clone() } else { u.models.usual.clone() }, "Model", false)
             if d.model.len() > 0 && d.model != u.models.usual { v.button_box("usual", "Use it for all new assets too", .Fill, .Fixed { pt: 24.0 }, chip(mut v), .Sheet { what: .Usual }) }
             if f.status == "failed" { v.button_box("again", "Try again", .Fill, .Fixed { pt: 26.0 }, main_chip(mut v), .Sheet { what: .Retry }) }
             v.col("change", ui.Box { w: .Fill, h: .Hug, gap: 7.0, style: v.style(ui.Style { radius: 7.0, bg: .Some(hue(RAISED)), pad: ui.Insets.xy(9.0, 9.0) }) }) { mut v =>
@@ -413,16 +422,17 @@ pub fn Facts.says(f: Facts) -> (str, u32) {
 }
 
 /// Which model it is, and the list to pick another one from.
-pub fn model_row(mut v: ui.View<Msg>, u: Ui, now: str, label: str) {
+pub fn model_row(mut v: ui.View<Msg>, u: Ui, now: str, label: str, tasks: bool) {
     let m = u.models
+    let open = m.open && m.tasks == tasks
     v.col("models", ui.Box { w: .Fill, h: .Hug, gap: 5.0 }) { mut v =>
         v.row("now", ui.Box { w: .Fill, h: .Fixed { pt: 24.0 }, align: .Center, gap: 8.0 }) { mut v =>
             v.stack("words", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
                 v.row("in", ui.Box { w: .Fill, h: .Fill, align: .Center }) { mut v => say(mut v, "model", "$label: ${if now.len() > 0 { now.clone() } else { "T3 Code's own" }}", 12.0, QUIET, ui.FACE_MEDIUM) }
             }
-            v.button_box("pick", if m.open { "Close models" } else { "Change model" }, .Fixed { pt: 108.0 }, .Fill, chip(mut v), .Sheet { what: .Models })
+            v.button_box("pick", if open { "Close models" } else { "Change model" }, .Fixed { pt: 108.0 }, .Fill, chip(mut v), .Sheet { what: if tasks { .TaskModels } else { .Models } })
         }
-        if m.open {
+        if open {
             if m.asking && m.all.len() == 0 { say(mut v, "asking", "Asking T3 Code…", 12.0, 0xffd23e, ui.FACE_MEDIUM) }
             if m.bad.len() > 0 { passage(mut v, "bad", "", m.bad, ALARM) }
             for i in 0..m.all.len() {

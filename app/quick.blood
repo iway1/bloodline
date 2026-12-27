@@ -16,12 +16,17 @@ pub fn new_task(home: Home, w: Words) -> (bool, str) needs { Mac } fails { Oops 
     }
 }
 
-/// Include the contents as well as the revision, which can restart when a tab reopens.
-priv fn Ui.task_token(u: Ui, snapshot: str) -> str {
+priv fn hash_of(s: str) -> u64 {
     let hash: u64 = 14695981039346656037
-    for i in 0..snapshot.len() { hash = (hash ^ snapshot.byte(i).to_u64()).wrapping_mul(1099511628211) }
-    "${u.e.rev}-$hash"
+    for i in 0..s.len() { hash = (hash ^ s.byte(i).to_u64()).wrapping_mul(1099511628211) }
+    hash
 }
+/// Include the contents as well as the revision, which can restart when a tab reopens.
+priv fn Ui.task_token(u: Ui, snapshot: str) -> str { "${u.e.rev}-${hash_of(snapshot)}" }
+
+/// The timeline as it is now, in one word. An edit with `--if` only happens while it's still like that. It's the same
+/// in an open editor and in the file, because agents don't know which of the two they talk to.
+pub fn Ui.token(u: Ui) -> str { "t${hash_of(write_project(u.e.p))}" }
 
 pub fn Ui.task_state(u: Ui) -> str {
     let snapshot = write_project(u.e.p)

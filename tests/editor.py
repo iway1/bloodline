@@ -1831,7 +1831,7 @@ def test_replace_media(e):
 def test_replace_short(e):
     movie(e, "media/stomp.mp4")
     movie(e, "library/short.mp4", seconds=1)
-    e.do("add", "media/stomp.mp4", "--at", 1, "--length", 2)
+    e.do("add", "media/stomp.mp4", "--at", 1, "--length", 2); e.do("select", "stomp")
     before = e.state()["project"]
     open_library(e, "Replace")
     click_button(e, "Replace")
@@ -2481,6 +2481,210 @@ def test_task_results(e):
     finally: other.close()
 
 
+# ── Background tasks of the whole video ──────────────────────────────────────────────────────
+
+def jobs(e): return json.loads(e.do("job", "list", "--json"))
+def job(e, *words):
+    """Starts a background task, and waits until T3 has it: its row, its thread and its run."""
+    j = json.loads(e.do("job", "start", *words, "--json"))
+    assert j["status"] == "starting" and j["mine"], j
+    return on_it(e, j["id"])
+def on_it(e, key):
+    wait_for(lambda: job_now(e, key)["status"] != "starting")
+    t = json.loads(e.read(f".jobs/{key}/.task.json"))
+    return key, t.get("threadId"), t["versions"][-1]["runId"]
+def job_now(e, key): return json.loads(e.do("job", "show", key, "--json"))
+def agent(e, *words, bad=False):
+    """What the agent of a background task does: it works in another folder and names the project."""
+    r = subprocess.run([BLOODLINE, "--project", e.dir, *map(str, words)], cwd=CACHES, capture_output=True, text=True, timeout=60, env=e.env)
+    said = (r.stdout + r.stderr).strip()
+    assert (r.returncode != 0) == bad, f"{words}: {said}"
+    return said
+
+
+def test_jobs_agent(e):
+    """A background task is no asset. Its agent edits the open project by commands, and whoever watches keeps their place."""
+    began = time.monotonic()
+    key, thread, run = job(e, "Find three xQc clips and file them in a folder.\nKeep them short.", "--provider", "claudeAgent", "--model", "claude-opus-5-5")
+    assert time.monotonic() - began < 6 and not tasks(e) and json.loads(e.do("library", "--json")) == []
+    sent = e.sent(thread, "message")
+    for part in (e.dir, ROOT + "/target/bloodline", ROOT + "/skills/bloodline/SKILL.md", "one task start for each", "--if", "BLOODLINE QUESTION:", "BLOODLINE FAILED:"): assert part in sent, part
+    assert sent.endswith("Request:\nFind three xQc clips and file them in a folder.\nKeep them short.") and e.sent(thread, "model") == "claudeAgent claude-opus-5-5"
+    assert job_now(e, key)["label"] == "Find three xQc clips and file them in a folder."
+    # Somebody is watching, and has chosen something.
+    e.do("seek", 1); e.do("select", "title")
+    was = e.state()
+    now = json.loads(agent(e, "state", "--json")); assert now["token"] == was["token"]
+    agent(e, "do", "track add front --id Cards", "move title --at 2 --track Cards", "set title opacity=0.5", "--if", now["token"])
+    after = e.state()
+    assert after["project"] != was["project"] and (after["playhead"], after["selected"], after["front"]) == (was["playhead"], was["selected"], True)
+    assert "changed since" in agent(e, "move", "title", "--at", 3, "--if", now["token"], bad=True) and e.state()["project"] == after["project"]
+    # A new block of the agent's doesn't take the place of what somebody has chosen, not even if that's nothing.
+    agent(e, "copy", "title", "--at", 20); agent(e, "add", "clips/title.blood", "--at", 30, "--id", "theirs"); assert e.state()["selected"] == "title"
+    e.do("select", ""); agent(e, "do", "add clips/title.blood --at 40"); assert e.state()["selected"] == ""
+    e.do("undo", 3); e.do("select", "title")
+    # All of it is one step.
+    e.do("undo"); assert e.state()["project"] == was["project"]; e.do("redo"); assert e.state()["project"] == after["project"]
+    # It waits for something in the background, and then its thread goes on with another run.
+    e.write(run, "background"); assert job_now(e, key)["status"] == "running"
+    e.write(run, "answered"); wait_for(lambda: json.loads(e.read(f".jobs/{key}/.task.json"))["versions"][0]["runId"] == f"{thread}:2")
+    assert job_now(e, key)["status"] == "running" and "question" not in job_now(e, key)
+    report = "Three clips are in Clips/xQc.\nNone of them is on the timeline yet."
+    e.write(thread + ".said", report); e.write(f"{thread}:2", "completed")
+    wait_for(lambda: job_now(e, key)["status"] == "completed")
+    assert job_now(e, key)["report"] == report and report.split("\n")[1] in e.do("job", "show", key)
+    assert e.read(f".jobs/{key}/v1/report.md") == report and json.loads(e.do("library", "--json")) == []
+    assert "still at work" not in e.do("job", "list")
+
+
+def test_jobs_go_on(e):
+    """More for the same agent, a failure with its reason, another try, and out of the list."""
+    e.refuse("job", "start", "   ")
+    key, thread, run = job(e, "Make a first cut", "--label", "First cut")
+    assert "still at work" in e.refuse("job", "continue", key, "Shorter") and "still at work" in e.refuse("job", "remove", key)
+    assert "Only one that failed" not in e.refuse("job", "retry", key)
+    e.write(thread + ".said", "It's cut."); e.write(run, "completed"); wait_for(lambda: job_now(e, key)["status"] == "completed")
+    assert "Only one that failed" in e.refuse("job", "retry", key)
+    e.do("job", "continue", key, "Shorter, please"); _, again, run = on_it(e, key)
+    assert again == thread and run == f"{thread}:2" and e.sent(thread, "message").endswith("Shorter, please") and "v1/report.md" in e.sent(thread, "message")
+    # T3 may show the run before for a moment. Its reply isn't this one's.
+    e.write(run, "lag")
+    for _ in range(3): assert job_now(e, key)["status"] == "running"
+    e.write(thread + ".said", "I looked everywhere.\n\n**BLOODLINE FAILED:** The footage has no sound."); e.write(run, "completed")
+    wait_for(lambda: job_now(e, key)["status"] == "failed")
+    assert job_now(e, key)["error"] == "The footage has no sound." and "job retry" in e.do("job", "show", key)
+    e.do("job", "retry", key); _, again, run = on_it(e, key)
+    assert again == thread and "The footage has no sound." in e.sent(thread, "message") and e.sent(thread, "message").endswith("Shorter, please")
+    e.write(run, "failed"); wait_for(lambda: job_now(e, key)["status"] == "failed"); assert "stopped in T3 Code" in job_now(e, key)["error"]
+    # Another model needs another thread, which hasn't heard anything yet.
+    e.do("job", "retry", key, "--provider", "codex", "--model", "gpt-6-sol"); _, other, run = on_it(e, key)
+    assert other != thread and "Make a first cut" in e.sent(other, "message") and e.sent(other, "model") == "codex gpt-6-sol"
+    e.write(other + ".said", "Done now."); e.write(run, "completed"); wait_for(lambda: job_now(e, key)["status"] == "completed")
+    assert [x["answer"] for x in job_now(e, key)["earlier"]] == ["It's cut."]
+    # T3 isn't there: the task says so and can be tried again.
+    e.write("t3-down", ""); late = json.loads(e.do("job", "start", "Add titles", "--json"))["id"]
+    wait_for(lambda: job_now(e, late)["status"] == "failed"); assert "isn't running" in job_now(e, late)["error"]
+    os.unlink(e.dir + "/t3-down"); e.do("job", "retry", late); on_it(e, late); assert job_now(e, late)["status"] == "running"
+    e.do("job", "remove", key); assert [j["id"] for j in jobs(e)] == [late] and not os.path.exists(f"{e.dir}/.jobs/{key}")
+    assert "No such background task" in e.refuse("job", "show", key) and "No such background task" in e.refuse("job", "answer", "../library", "x")
+
+
+def test_jobs_stop(e):
+    """Stop ends the agent in T3 as well, because it could change the video. It says so if T3 doesn't confirm it."""
+    import t3_server
+    e.do("close"); e.window.wait(10); e.window.stdout.close()
+    server = t3_server.start(e)
+    try:
+        key, thread, run = job(e, "Cut it down")
+        assert "Stopped." in e.do("job", "stop", key) and server.stops == [thread] and job_now(e, key)["status"] == "failed"
+        assert "isn't running" in e.refuse("job", "stop", key)
+        # It goes on in its own thread, which knows what it did.
+        e.do("job", "retry", key); _, again, run = on_it(e, key)
+        assert again == thread and "Don't make anything twice" in e.sent(thread, "message")
+        server.fail = True; e.do("job", "stop", key)
+        assert server.stops == [thread] * 2 and "didn't confirm" in job_now(e, key)["error"]
+        server.fail = False
+        # The same from the window, which doesn't wait for T3.
+        e.open(); e.do("job", "retry", key); on_it(e, key)
+        e.poke("key", "k", "cmd")
+        wait_for(lambda: shows(e, "Cut it down, Working")); click_button(e, "Cut it down, Working")
+        wait_for(lambda: shows(e, "Stop this task")); click_button(e, "Stop this task")
+        wait_for(lambda: len(server.stops) == 3); wait_for(lambda: shows(e, "Try again")); assert job_now(e, key)["error"].startswith("Stopped.")
+        # Done: its thread settles like that of an asset.
+        click_button(e, "Try again"); wait_for(lambda: job_now(e, key)["status"] == "running"); _, _, run = on_it(e, key)
+        assert not server.calls; e.write(run, "completed"); wait_for(lambda: server.calls == [thread], 12)
+    finally: server.shutdown(); server.server_close()
+
+
+def test_jobs_panel(e):
+    """All of it in the window: start, see it work, answer, read the report, ask for more. The library has none of it."""
+    assert shows(e, "Background tasks"); click_button(e, "Background tasks")
+    wait_for(lambda: shows(e, "Start background task")); click_button(e, "Start background task")
+    assert not jobs(e), "an empty request started something"
+    fill(e, "What should be done in this video?", "Find rain sounds"); e.poke("key", "enter")
+    wait_for(lambda: shows(e, "Background tasks, 1 working"), 12); wait_for(lambda: shows(e, "Find rain sounds, Working"))
+    key, thread, run = on_it(e, jobs(e)[0]["id"])
+    e.write(run, "question"); wait_for(lambda: shows(e, "Background tasks, 1 question"), 12)
+    click_button(e, "Find rain sounds, Has a question"); wait_for(lambda: shows(e, "Your answer")); time.sleep(0.3)
+    e.poke("text", " --blue"); click_button(e, "Send answer")
+    wait_for(lambda: job_now(e, key)["status"] == "running"); assert "--blue" in e.sent(thread, "message")
+    _, _, run = on_it(e, key); assert job_now(e, key)["answers"][0]["answer"] == "--blue"
+    # Somebody closes the panel. The bar says when it's done, until they look.
+    e.poke("key", "k", "cmd"); wait_for(lambda: not shows(e, "‹ Tasks"))
+    e.write(thread + ".said", "Four sounds are in Rain."); e.write(run, "completed")
+    wait_for(lambda: shows(e, "Background tasks, 1 done"), 12); assert shows(e, "text:Find rain sounds is done. Tasks has its report.")
+    e.poke("key", "k", "cmd"); wait_for(lambda: shows(e, "text:Four sounds are in Rain.")); wait_for(lambda: shows(e, "Background tasks"))
+    e.do("close"); e.window.wait(10); e.window.stdout.close(); e.open()
+    time.sleep(1.5); assert shows(e, "Background tasks"), "a report that somebody has read is news again"
+    e.poke("key", "k", "cmd"); wait_for(lambda: shows(e, "Find rain sounds, Done")); click_button(e, "Find rain sounds, Done")
+    fill(e, "What should it do next?", "Longer ones"); click_button(e, "Go on with this")
+    wait_for(lambda: e.sent(thread, "message").endswith("Longer ones"))
+    # The Inspector takes its place, and the library beside it knows nothing about tasks.
+    e.poke("key", "i", "cmd"); wait_for(lambda: not shows(e, "‹ Tasks")); e.poke("key", "l", "cmd")
+    wait_for(lambda: shows(e, "New asset")); assert not shows(e, "Find rain sounds, Working") and not tasks(e)
+    # It fails, and that's plain to see.
+    _, _, run = on_it(e, key); e.write(run, "failed"); wait_for(lambda: shows(e, "Background tasks, 1 failed"), 12)
+
+
+# ── What agents need for larger jobs ─────────────────────────────────────────────────────────
+
+def test_library_commands(e):
+    """Folders without the window. Several agents file things at the same moment, and nothing gets lost."""
+    for i in range(6): e.sound(f"sounds/bell{i}.wav", 0.2)
+    e.do("library", "import", "sounds/bell0.wav", "--folder", "Audio/Bells")
+    e.do("library", "folder", "audio/BELLS"); e.do("library", "folder", "Clips")
+    with concurrent.futures.ThreadPoolExecutor(6) as pool:
+        list(pool.map(lambda i: e.do("library", "import", f"sounds/bell{i}.wav", "--folder", f"Audio/Set {i}"), range(1, 6)))
+    rows = lambda: {a["src"]: a.get("folder", "") for a in json.loads(e.do("library", "--json"))}
+    assert rows() == {"library/bell0.wav": "Audio/Bells", **{f"library/bell{i}.wav": f"Audio/Set {i}" for i in range(1, 6)}}
+    t = e.task("start", "A clip", "--output", "clip.png", "--folder", "Clips")
+    src = t["versions"][0]["src"]; assert rows()[src] == "Clips"
+    e.do("library", "move", src, "Clips/Later"); assert rows()[src] == "Clips/Later"
+    e.do("library", "move", t["id"], "/"); assert rows()[src] == ""
+    e.do("library", "move", "bell0.wav", "Clips"); assert rows()["library/bell0.wav"] == "Clips"
+    assert "no asset" in e.refuse("library", "move", "library/none.png", "Clips")
+    e.do("library", "remove-folder", "Audio/Bells"); e.refuse("library", "remove-folder", "Clips"); e.refuse("library", "folder", "../out")
+    # The window shows the same.
+    click_button(e, "Project library"); wait_for(lambda: shows(e, "▸  Clips")); assert shows(e, "▸  Audio")
+    assert "--folder" in e.refuse("library", "list", "--folder", "Clips")
+
+
+def test_do_edits(e):
+    """Several edits are one step, or none of them happens. Edits of a closed project wait for each other."""
+    before = e.state()
+    said = e.do("do", "copy title --at 5", 'set title "Color=#0000ff" x=20', "track add back --id Under")
+    assert "title-2" in said and e.clip("title")["controls"]["Color"] == "#0000ff"
+    e.do("undo"); assert e.state()["project"] == before["project"]
+    for bad in ("move nobody --at 1", "undo", "move title --at 1 --if x", 'set title "x=1', "add nothing.mp4"):
+        assert "stays as it was" in e.refuse("do", "set title opacity=0.2", bad), bad
+        assert e.state()["project"] == before["project"] and e.state()["token"] == before["token"], bad
+    e.do("redo"); assert e.clip("title-2"), "a refused edit took the redo steps away"
+    e.do("undo"); e.do("close"); e.window.wait(10); e.window.stdout.close()
+    # The file has the same word for the same timeline.
+    assert json.loads(e.do("state", "--json"))["token"] == before["token"]
+    with concurrent.futures.ThreadPoolExecutor(5) as pool: list(pool.map(lambda i: e.do("copy", "title", "--at", 10 + 5 * i), range(5)))
+    assert sorted(c["start"] for c in e.file()["clips"]) == [0, 10, 15, 20, 25, 30]
+    e.refuse("copy", "title", "--at", 60, "--if", before["token"]); assert len(e.file()["clips"]) == 6
+    e.open()
+
+
+def test_replace_command(e):
+    """What Replace does in the library: the cut stays, too little media is refused, and a loading asset is reserved."""
+    movie(e, "media/old.mp4", seconds=6); movie(e, "media/new.mp4", "green", seconds=6); movie(e, "media/short.mp4", seconds=1)
+    e.do("add", "media/old.mp4", "--at", 1, "--from", 2, "--length", 2, "--track", "front"); e.do("set", "old", "x=12", "volume=-4")
+    e.do("seek", 3); was = e.clip("old")
+    e.do("replace", "old", "media/new.mp4"); assert e.clip("old") == {**was, "src": "media/new.mp4"}
+    is_near("the playhead", e.state()["playhead"], 3)
+    e.do("replace", "old", "media/new.mp4", "--from", 3.5); assert e.clip("old")["from"] == 3.5
+    e.refuse("replace", "old", "media/new.mp4", "--from", 5); e.refuse("replace", "old", "media/short.mp4"); e.refuse("replace", "title", "media/new.mp4")
+    task = e.task("start", "Another", "--output", "other.mp4")
+    assert "when that's ready" in e.do("replace", "old", task["versions"][0]["src"]) and e.clip("old")["next"] == task["versions"][0]["src"]
+    paint(e, task, seconds=5); wait_for(lambda: e.clip("old")["src"] == task["versions"][0]["src"])
+    # A placement that's too late for its timeline starts nothing.
+    token = e.state()["token"]; e.do("set", "title", "opacity=0.9"); n = len(tasks(e))
+    assert "changed since" in e.refuse("task", "start", "Late", "--output", "late.png", "--at", 5, "--if", token) and len(tasks(e)) == n
+
+
 # ── Tabs ─────────────────────────────────────────────────────────────────────────────────────
 
 def test_tabs_new_task(w):
@@ -2902,6 +3106,71 @@ def test_tabs_rest(w):
     assert slow < 1.5, f"switching took {slow:.2f} s"
     wait_for(lambda: len(w.hosts()) <= 4, 10)
     w.reload = slow * 1000
+
+
+def test_tabs_jobs(w):
+    """Tasks belong to one project. Its tab says how they are, wherever somebody is, and a duplicate has none of them."""
+    a, b = w.project("a"), w.project("b")
+    w.open(a); w.open(b); w.shows(b)
+    name = os.path.basename(a.dir)
+    key, thread, run = job(a, "Tidy the library")
+    wait_for(lambda: w.tab(a)["tasks"] == 1); b.where(f"Tab {name}, 1 task"); assert w.tab(b)["tasks"] == 0 and not jobs(b) and shows(b, "Background tasks")
+    assert "1 background task working" in b.do("tabs") and "No such background task" in b.refuse("job", "show", key)
+    a.write(run, "question"); wait_for(lambda: w.tab(a)["tasks_asking"] == 1, 12); b.where(f"Tab {name}, 1 question")
+    a.do("job", "answer", key, "Red"); _, _, run = on_it(a, key); a.write(run, "completed")
+    wait_for(lambda: w.tab(a)["tasks_done"] == 1, 12); b.where(f"Tab {name}, task done"); assert w.front() == b.dir
+    w.click(b, f"Tab {name}, task done"); w.shows(a); assert shows(a, "Background tasks, 1 done")
+    a.poke("key", "k", "cmd"); wait_for(lambda: w.tab(a)["tasks_done"] == 0)
+    copy = a.dir + "-copy"; a.do("create", copy, "--from", a.dir)
+    try: assert not os.path.exists(copy + "/.jobs") and "No background tasks" in a.do("--project", copy, "job", "list")
+    finally: shutil.rmtree(copy)
+
+
+def test_tabs_job_clips(w):
+    """The whole of a larger job: a folder with three clips, each an asset of its own, then a new video with them in a row."""
+    a = w.project("game"); w.open(a); w.shows(a)
+    key, thread, run = job(a, "Find three xQc clips, put them in a folder, and spread them out in a new video")
+    before = a.state()
+    agent(a, "library", "folder", "Clips/xQc")
+    clips = [json.loads(agent(a, "task", "start", f"xQc clip {i}", "--output", f"xqc-{i}.mp4", "--label", f"xQc {i}", "--folder", "Clips/xQc", "--json")) for i in range(3)]
+    assert len({c["id"] for c in clips}) == 3
+    # One of them gets its place while somebody watches.
+    agent(a, "add", clips[0]["versions"][0]["src"], "--at", 5, "--length", 2, "--id", "first", "--if", json.loads(agent(a, "state", "--json"))["token"])
+    assert a.state()["loading"] == [clips[0]["versions"][0]["src"]] and a.state()["playhead"] == before["playhead"]
+    for i, c in enumerate(clips):
+        wait_for(lambda: json.loads(agent(a, "task", "show", c["id"], "--json"))["versions"][0]["status"] == "running")
+        paint(a, json.loads(agent(a, "task", "show", c["id"], "--json")), "blue", "640x360", 2 + i)
+    agent(a, "task", "wait", *(c["id"] for c in clips))
+    rows = json.loads(agent(a, "library", "--json")); assert [r["folder"] for r in rows] == ["Clips/xQc"] * 3 and {r["status"] for r in rows} == {"ready"}
+    new = Editor("reel", opened=False, env=w.env); w.all.append(new)
+    agent(new, "open", new.dir, "--background"); wait_for(lambda: len(w.tabs()) == 2)
+    assert w.front() == a.dir
+    edits, at = ["remove title"], 0
+    for i, c in enumerate(clips): edits.append(f'add "{a.dir}/{c["versions"][0]["src"]}" --at {at} --id clip{i}'); at += 2 + i
+    agent(new, "do", *edits)
+    made = new.state()["project"]["clips"]
+    assert [c["id"] for c in made] == ["clip0", "clip1", "clip2"] and len({c["src"] for c in made}) == 3 and [round(c["start"]) for c in made] == [0, 2, 5]
+    new.do("check"); assert w.front() == a.dir and a.state()["selected"] == before["selected"]
+    # One step back for all of it.
+    new.do("undo"); assert [c["id"] for c in new.state()["project"]["clips"]] == ["title"]
+    a.write(thread + ".said", "Three clips are in Clips/xQc, and reel has them in a row."); a.write(run, "completed")
+    wait_for(lambda: job_now(a, key)["status"] == "completed")
+
+
+def test_tabs_copy_to(w):
+    """Cuts go to another project in one step, with their files, whether it's open or not."""
+    a, b = w.project("cuts"), w.project("reel")
+    movie(a, "media/game.mp4", seconds=4)
+    a.do("add", "media/game.mp4", "--id", "game", "--at", 5, "--length", 1, "--from", 1); a.do("set", "game", "volume=-6", "scale=0.6")
+    a.do("add", "media/game.mp4", "--id", "end", "--at", 7, "--length", 1, "--from", 2)
+    w.open(a); w.open(b, "--background"); before = a.state()["project"]; there = b.state()
+    assert "new track" in a.do("copy", "end", "game", "--to", b.dir, "--at", 6)
+    assert [round(b.clip(x)["start"]) for x in ("end", "game")] == [6, 7] and b.clip("game")["volume"] == -6 and b.clip("end")["track"] == b.clip("game")["track"]
+    assert b.clip("end")["src"] == b.clip("game")["src"] and b.clip("game")["src"].startswith("media/") and a.state()["project"] == before and w.front() == a.dir
+    b.do("check"); b.do("undo"); assert b.state()["project"] == there["project"]
+    b.do("close"); wait_for(lambda: len(w.tabs()) == 1)
+    a.do("copy", "title", "game", "--to", b.dir, "--at", 10); assert len(b.file()["clips"]) == 3
+    assert "no clip called" in a.refuse("copy", "nobody", "--to", b.dir) and "Leave out --to" in a.refuse("copy", "game", "--to", a.dir)
 
 
 def check_workers():

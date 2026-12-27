@@ -25,6 +25,11 @@ pub struct TabInfo {
     /// Everything has arrived, and nobody has looked since.
     ready: bool = false
     exporting: bool = false
+    /// Background tasks at work, with a question, and those that failed or are done and nobody has looked at since.
+    tasks: u64 = 0
+    tasks_asking: u64 = 0
+    tasks_failed: u64 = 0
+    tasks_done: u64 = 0
 }
 
 /// What the timeline's picture depends on. If none of it changes, the picture stays.
@@ -190,10 +195,12 @@ pub fn Tab.tend(mut t: Tab, mut desks: Vec<Desk>, hidden: bool, mut ask: [u8], m
         if desks[k].lib.tick() { news = true; t.films += 1; desks[k].meet(mut t.u.e) }
     }
     // Behind others, where nothing is being made, it needn't look so often.
-    if t.u.now - t.looked_ns > (if t.front || t.info.loading > 0 { 500000000 } else { 2000000000 }) {
+    if t.u.now - t.looked_ns > (if t.front || t.info.loading > 0 || t.info.tasks > 0 { 500000000 } else { 2000000000 }) {
         t.looked_ns = t.u.now
         if t.u.refresh_assets(mut catalog_buf) { news = true }
+        if t.u.see_jobs(t.front) { news = true }
         if t.front && t.u.look() { news = true }
+        if t.front && t.u.look_job() { news = true }
         if !t.u.e.holding && t.u.swap_ready() { news = true }
         if t.u.refresh_pending() { news = true; t.drawn = -1i64 }
         if t.desk is .Some(k) { if desks[k].lib.fresh() { news = true; t.films += 1; t.drawn = -1i64; desks[k].meet(mut t.u.e) } }
@@ -312,8 +319,7 @@ priv fn Tab.compiled(mut t: Tab, mut d: Desk) -> bool needs { std.sys.Fs, std.sy
             else {
                 d.prove(t.u.e.p)
                 d.meet(mut t.u.e)
-                let said = t.u.command(x.w)?
-                t.u.outside()
+                let said = t.u.command_from_outside(x.w)?
                 "0$said"
             }
         } catch { Oops { said } => "1$said", bloodshot.Error { detail, .. } => "1$detail" }
@@ -339,6 +345,11 @@ priv fn Tab.count(mut t: Tab) {
     let asking: u64 = 0
     for a in t.u.assets { if a.question.len() > 0 { asking += 1 } }
     t.info.asking = asking
+    let (tasks, tasks_asking, tasks_failed, tasks_done) = t.u.count_jobs()
+    t.info.tasks = tasks
+    t.info.tasks_asking = tasks_asking
+    t.info.tasks_failed = tasks_failed
+    t.info.tasks_done = tasks_done
     if making.len() > 0 || t.front { t.info.ready = false }
     else if t.info.loading > 0 && failed == 0 { t.info.ready = true }
     t.info.loading = making.len()
@@ -438,6 +449,10 @@ pub fn tab_list(tabs: Vec<Tab>, json: bool) -> str {
         if x.asking > 0 { o.push("  ${x.asking} with a question") }
         if x.failed > 0 { o.push("  ${x.failed} failed") }
         if x.ready { o.push("  ready") }
+        if x.tasks > 0 { o.push("  ${x.tasks} background ${if x.tasks == 1 { "task" } else { "tasks" }} working") }
+        if x.tasks_asking > 0 { o.push("  ${x.tasks_asking} background ${if x.tasks_asking == 1 { "task" } else { "tasks" }} with a question") }
+        if x.tasks_failed > 0 { o.push("  ${x.tasks_failed} background ${if x.tasks_failed == 1 { "task" } else { "tasks" }} failed") }
+        if x.tasks_done > 0 { o.push("  ${x.tasks_done} background ${if x.tasks_done == 1 { "task" } else { "tasks" }} done") }
         o.push("  ${x.dir}")
     }
     o

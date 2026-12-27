@@ -92,7 +92,17 @@ bloodline task list
 bloodline library
 ```
 
-Background tasks use a running T3 Code and `~/bin/t3`. Those of all videos are in one T3 project, and the files stay with their video. `bloodline task model` shows and sets the model that they use. If a task has a question, press **Answer** on its block and type the answer there, or use `bloodline task answer <id> "..."`. Use `bloodline task iterate <id> "Make it dusk"` for another version in the same thread. With `--at`, a placeholder is on the timeline and in the picture at once, so editing goes on while the asset is made. See [the skill](skills/bloodline/SKILL.md) for placement and version paths.
+These tasks use a running T3 Code and `~/bin/t3`. Those of all videos are in one T3 project, and the files stay with their video. `bloodline task model` shows and sets the model that they use. If a task has a question, press **Answer** on its block and type the answer there, or use `bloodline task answer <id> "..."`. Use `bloodline task iterate <id> "Make it dusk"` for another version in the same thread. With `--at`, a placeholder is on the timeline and in the picture at once, so editing goes on while the asset is made. See [the skill](skills/bloodline/SKILL.md) for placement and version paths.
+
+### Background tasks for larger jobs
+
+**Tasks** in the bar (⌘K) hands a whole job to an agent: find five clips and file them in a folder, make a first cut, or spread clips out in a new video. It works in the background until it's done, starts a task of its own for each asset, and edits the open project like you do, with undo. The button and the project's tab say when it's working, has a question, failed or is done, and the panel has its report.
+
+```sh
+bloodline job start "Find five rain sounds and file them in Audio/Rain" --label "Rain sounds"
+bloodline job list
+bloodline job stop <id>
+```
 
 ### Instructions for asset threads
 

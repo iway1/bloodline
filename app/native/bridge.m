@@ -14,6 +14,7 @@
 #include <signal.h>
 #include <spawn.h>
 #include <stdatomic.h>
+#include <sys/file.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/un.h>
@@ -27,6 +28,17 @@ void bl_seat(uint32_t k) { bl_at = k < SEATS ? (int)k : 0; }
 extern char **environ;
 
 static NSString *text(Bytes p, size_t n) { return [[NSString alloc] initWithBytes:p length:n encoding:NSUTF8StringEncoding] ?: @""; }
+
+// Two commands may change a project that nobody has open. The second one waits until the first has written it down.
+// The lock goes away with the process.
+int32_t bl_hold(Bytes p, size_t n) {
+    int fd = open(text(p, n).fileSystemRepresentation, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    if (fd < 0) return 0;
+    for (int i = 0; i < 3000; i++) { if (!flock(fd, LOCK_EX | LOCK_NB)) return 1; usleep(10000); }
+    close(fd);
+    return 0;
+}
+
 static double seconds(void) { static mach_timebase_info_data_t t; if (!t.denom) mach_timebase_info(&t); return (double)mach_absolute_time() * t.numer / t.denom / 1e9; }
 
 // ── Files ────────────────────────────────────────────────────────────────────────────────────

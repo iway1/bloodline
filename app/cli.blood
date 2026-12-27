@@ -30,29 +30,97 @@ pub fn Words.check_options(w: Words) fails { Oops } {
         "add" => "at track length from id live"
         "link" | "pin" | "override" => ""
         "new" | "script" => "at track length from id film"
-        "move" | "copy" | "duplicate" => "at track"
+        "move" | "duplicate" => "at track"
+        "copy" => "at track to"
+        "replace" => "from"
+        "paste-cuts" => "at"
         "trim" => "start end length"
         "split" => "at"
         "remove" | "delete" => "close"
         "track" => "id"
-        "state" | "library" => "json"
-        "task" => "json output provider model label size at length track id swap"
+        "state" => "json"
+        "library" => "json folder"
+        "task" => "json output provider model label size at length track id swap folder if"
+        "job" => "json label provider model"
         "still" => "at width"
         "export" => "progress"
         "create" => "from"
         "tabs" | "new-task" => "json"
         "check" => "snapshot"
         "task-check" | "task-levels" | "task-state" | "task-apply" => ""
-        "fx" | "effect" | "set" | "undo" | "redo" | "select" | "seek" | "play" | "pause" | "effects" | "shot" | "close" | "allow" | "levels" | "save" | "where" | "poke" | "swap" => ""
+        "fx" | "effect" | "set" | "undo" | "redo" | "select" | "seek" | "play" | "pause" | "effects" | "shot" | "close" | "allow" | "levels" | "save" | "where" | "poke" | "swap" | "do" => ""
         _ => "background window hidden quiet"
     }
     for name in w.named.keys_view() {
-        if name == "project" { continue }
+        if name == "project" || (name == "if" && edits(verb)) { continue }
         let known = false
         for x in own.split(" ") { if x == name { known = true } }
         if known { continue }
         fail oops("$verb has no option --$name.${if own.len() > 0 { " It has --${own.replace(" ", ", --")}." } else { "" }} See: bloodline help")
     }
+}
+
+/// Does this command change the timeline? Those take `--if`, and `do` makes one step of several.
+pub fn edits(verb: str) -> bool {
+    for x in ["add", "new", "script", "move", "copy", "duplicate", "trim", "split", "remove", "delete", "set", "fx", "effect", "track", "link", "pin", "override", "replace", "swap", "paste-cuts", "do"] { if verb == x { return true } }
+    false
+}
+
+/// A line in pieces, as a shell would do it: quotes keep words together.
+priv fn split_line(line: str) -> Vec<str> fails { Oops } {
+    let all: Vec<str> = []
+    let word = std.bytes.Bytes.with_capacity(64)
+    let some = false
+    let quote = 0u8
+    let i: u64 = 0
+    while i < line.len() {
+        let c = line.byte(i)
+        i += 1
+        if quote != 0u8 && c == quote { quote = 0u8; continue }
+        if quote == 0u8 && (c == 34u8 || c == 39u8) { quote = c; some = true; continue }
+        if quote == 0u8 && (c == 32u8 || c == 9u8 || c == 10u8) {
+            if some { all.push(word.to_str() ?? ""); word = std.bytes.Bytes.with_capacity(64); some = false }
+            continue
+        }
+        // A backslash takes the next one as it is.
+        if c == 92u8 && quote != 39u8 && i < line.len() { c = line.byte(i); i += 1 }
+        word.push_byte(c)
+        some = true
+    }
+    if quote != 0u8 { fail oops("A quote isn't closed in: $line") }
+    if some { all.push(word.to_str() ?? "") }
+    all
+}
+
+/// Several edits that belong together. They're one step of undo, and if one of them can't be done, none is.
+priv fn Ui.do_all(mut u: Ui, w: Words) -> str needs { Mac, std.sys.Fs } fails { Oops } {
+    if w.all.len() < 2 { fail oops("Give do its edits, each in quotes: bloodline do \"move title --at 3\" \"trim cat --length 2\"") }
+    let (was, undo, redo, pick) = (u.e.p.clone(), u.e.undo.clone(), u.e.redo.clone(), u.pick.clone())
+    let o: str = ""
+    let why: Option<str> = .None
+    for i in 1..w.all.len() {
+        why = try {
+            let one = words_of(split_line(w.all[i])?)
+            if !edits(one.at(0)) || one.at(0) == "do" { fail oops("do only takes edits of the timeline.") }
+            if one.named.contains("if") || one.named.contains("project") || one.named.contains("to") { fail oops("--if, --project and --to don't go into an edit of do.") }
+            one.check_options()?
+            let said = u.command(one)?
+            o.push("${if o.len() > 0 { "\n" } else { "" }}$said")
+            .None
+        } catch { Oops { said } => .Some("${w.all[i]}: $said The timeline stays as it was.") }
+        if why.is_some() { break }
+    }
+    let done = u.e.p.clone()
+    let changed = done != was
+    u.e.p = move was
+    u.e.undo = move undo
+    u.e.redo = move redo
+    u.e.tag = ""
+    // Whoever looks at the revision has to look again.
+    if changed { u.e.rev += 1 }
+    if why is .Some(s) { u.pick = move pick; u.e.touched.clear(); fail oops(s) }
+    u.e.commit(move done, "", u.now)?
+    o
 }
 
 priv fn Words.need(w: Words, i: u64, what: str) -> str fails { Oops } {
@@ -78,7 +146,24 @@ pub fn Ui.command(mut u: Ui, w: Words) -> str needs { Mac, std.sys.Fs } fails { 
     let fps = u.e.p.fps
     let at = w.option("at")
     let track = w.option("track")
+    if w.named.contains("if") && w.option("if") != u.token() { fail oops("The timeline has changed since then, so nothing was done. Read it again with state --json.") }
     if verb == "task-apply" { return u.task_apply(w)? }
+    if verb == "do" { return u.do_all(w)? }
+    if verb == "replace" {
+        let id = w.need(1, "the name of a clip")?
+        let src = u.bring(w.need(2, "a file or an asset")?)?
+        let from: Option<f64> = if w.option("from").len() > 0 { .Some(read_time(w.option("from"), 0.0, fps)?) } else { .None }
+        let p = u.e.p.clone()
+        let i = replace_media(mut p, u.dir, id, src, from)?
+        let waits = p.clips[i].next == src
+        u.e.commit(move p, "", u.now)?
+        return "${u.where_is(id)}${if waits { " It changes over when that's ready." } else { "" }}"
+    }
+    if verb == "paste-cuts" {
+        let cuts = try { std.json.decode<Vec<Clip>>(w.need(1, "cuts")?)? } catch { _ => fail oops("These cuts can't be read.") }
+        u.paste_shots(cuts, if at.len() > 0 { read_time(at, u.at, fps)? } else { u.at })?
+        return "Copied ${cuts.len()} to a new track in ${u.name}."
+    }
     if verb == "link" || verb == "pin" || verb == "override" { return u.asset_edit(verb, w.need(1, "a block")?)? }
     if verb == "add" || verb == "new" || verb == "script" {
         let src: str = ""
@@ -197,6 +282,13 @@ pub fn Ui.command(mut u: Ui, w: Words) -> str needs { Mac, std.sys.Fs } fails { 
 
 /// Is this about something that only the clip's script can know?
 pub fn Ui.names_a_control(u: Ui, w: Words) -> bool {
+    if w.at(0) == "do" {
+        for i in 1..w.all.len() {
+            let one = words_of(split_line(w.all[i]) catch { _ => return false })
+            if one.at(0) == "set" && u.names_a_control(one) { return true }
+        }
+        return false
+    }
     let .Some(i) = u.e.p.clip(w.at(1)) else { return false }
     if !is_script(u.e.p.clips[i].src) { return false }
     for k in 2..w.all.len() {
@@ -400,7 +492,7 @@ pub fn Ui.state(u: Ui, json: bool) -> str {
     if json {
         let fresh: str = ""
         for id in u.flashes.keys_view() { if u.flashes.lookup(id) is .Some(f) { if u.now - f.ns < 3000000000 { fresh.push("${if fresh.len() > 0 { ", " } else { "" }}${std.json.encode<str>(id)}") } } }
-        let o: str = "{\n\"open\": ${u.open}, \"front\": ${u.open && u.behind.len() == 0}, \"playhead\": ${short(u.at)}, \"playing\": ${u.playing}, \"selected\": ${std.json.encode<str>(u.pick)}, \"length\": ${short(u.e.p.long())},\n\"frames\": { \"shown\": ${u.shown}, \"missed\": ${u.missed}, \"slowest_ms\": ${short(u.slowest)} }, \"flashing\": [$fresh], \"zoom\": ${u.zoom}, \"left\": ${u.left}, \"down\": ${u.down},\n\"scripts\": ["
+        let o: str = "{\n\"token\": \"${u.token()}\", \"open\": ${u.open}, \"front\": ${u.open && u.behind.len() == 0}, \"playhead\": ${short(u.at)}, \"playing\": ${u.playing}, \"selected\": ${std.json.encode<str>(u.pick)}, \"length\": ${short(u.e.p.long())},\n\"frames\": { \"shown\": ${u.shown}, \"missed\": ${u.missed}, \"slowest_ms\": ${short(u.slowest)} }, \"flashing\": [$fresh], \"zoom\": ${u.zoom}, \"left\": ${u.left}, \"down\": ${u.down},\n\"scripts\": ["
         for i in 0..u.scripts.len() {
             let s = u.scripts[i]
             let note = if u.loading(s.src) { "loading" } else { s.note.clone() }
@@ -506,7 +598,8 @@ pub const HELP: str = r#"bloodline: a video editor whose blocks can be Blood scr
       --window                  a window of its own, without tabs from before
   bloodline create <folder>     make a new project. --from <project> makes it a copy of another, with its assets.
                                 --from <edit.json> takes over an edit made for Bloodshot (bloodshot project), and says what it couldn't.
-  bloodline tabs [--json]       the projects in the window: which one is in front, and how many assets of each are loading or failed
+  bloodline tabs [--json]       the projects in the window: which one is in front, how many assets of each are loading or failed, and how
+                                its background tasks are doing
   bloodline close               close this project's tab. The window closes with the last one.
 
 Each tab is a video of its own. Every command works on its project, in front or behind. Only play and shot need the front.
@@ -514,13 +607,15 @@ In the editor: Command-T opens a project in a tab, Command-W closes one, Control
 Shift-Command-D duplicates the project into a new tab.
 Command-I opens the Inspector: every value, control and effect of the chosen block or track, or of the video. Ask an agent changes a
 block. Export in the bar exports, stops, and plays the movie afterwards.
+Tasks in the bar or Command-K opens the background tasks of this project: start one, answer its question, read its report, stop it or
+try it again. The button says how many are working, have a question, failed or are done.
 
 In the editor, click Terminal or press Command-J for a zsh shell below the timeline, in the project's folder.
 Return runs a command. Control-C interrupts it. Click the timeline to use editing keys. Command-J hides the shell and keeps it running.
 
 These work with the editor open or closed. They find the project in this folder or above it, or use --project <folder>.
 
-  state [--json]                tracks, clips, playhead, mistakes
+  state [--json]                tracks, clips, playhead, mistakes. "token" in the JSON stands for the timeline as it is now.
   check [--snapshot]            Check project in the video Inspector. Missing media, source overruns or script errors exit 1.
                                 --snapshot checks the open cut independently without saving or switching tabs. Use regular check for 3D films.
                                 Stop checking cancels it in the Inspector. Open checks report a wait after 60 seconds.
@@ -530,10 +625,26 @@ These work with the editor open or closed. They find the project in this folder 
                                 Stop measuring cancels the report. The Inspector stops after two minutes without progress. New Task levels times out after three minutes.
   export [file.mp4]             the finished movie, with sound. A source overrun alone does not block export.
 
+Background tasks: an agent that carries a larger job through in this project, to the end. It isn't an asset. It uses the commands of this
+help, also on the project that's open, so it can start assets, file them, edit the timeline and make other projects. All take --json.
+
+  job start "what to do" [--label name]    answers at once. The agent works in a T3 Code thread. Tasks in the editor shows how it's doing, asks
+                                its questions and has its report, so nobody needs to wait for it or look. --provider and --model as in task start.
+  job list, job show <id>       starting, running, waiting (it has a question), completed (with a report) or failed (with an error)
+  job answer <id> "answer"      answer its question. It goes on with that.
+  job continue <id> "more"      give the same agent something else to do after it's done
+  job stop <id>                 stop the agent and what it waits for. What it did so far stays, and undo takes that back as usual.
+  job retry <id>                go on after a failure or a stop. continue and retry take --provider and --model, for a new thread.
+  job remove <id>               take one that has ended out of the list. What it made stays.
+
   library [list]                assets, versions and loading states in this project. All library and task commands take --json.
   Select media blocks and click Queue shot in Library. Paste N in a row in another tab copies the cuts to one new track.
   In Library, Make global shares a file or all versions of a task. Global > Add at playhead pins a local copy when ready.
-  library import <file>         copy a file into library/ without placing it
+  library import <file>         copy a file into library/ without placing it. --folder Clips/Cats files it there.
+  library folder <name>         make a folder, such as Clips/Cats with the one around it. It's fine if it's there already.
+  library move <src or task id> <folder>    file an asset with all its versions. / takes it out of its folder. src stays the same.
+  library remove-folder <name>  only if it's empty
+  library global [<src>]        share an asset with all projects, as Make global does. Without one, list what others share. add takes their src.
   library source <src>         print the editable .blood path for an asset. Save here to update all its live blocks.
   library check <src>          compile and try the shared Blood source separately, even without a placement
   add <library-file.blood> --live    follow the shared source. Without --live, add pins a snapshot.
@@ -552,6 +663,8 @@ These work with the editor open or closed. They find the project in this folder 
                                 T3 gets the job in the background. The thread ID is in task show once it's running.
       --at 3 --length 2.5 --track front --id name    also put it on the timeline right away. A placeholder shows until the file is there.
       --label Reaction --size 1080x1920              what the placeholder says, and how large the file is going to be
+      --folder Clips/Cats                            file it there in the library. The folder is made if it isn't there.
+                                Each clip, picture or sound is a task of its own. Don't ask one task for several.
                                 Uses ~/bin/t3 and the model from task model, or give --provider <id> --model <slug>.
                                 Without --output, a written reply goes into result.md.
   Starts and iterations read ~/.bloodline/AGENTS.md (or $BLOODLINE_CONFIG/AGENTS.md), then library/AGENTS.md.
@@ -594,6 +707,9 @@ These work with the editor open or closed. They find the project in this folder 
   trim <clip> --start 1 --end 3 (times on the timeline), or --length 2
   split <clip> --at 2.5
   copy <clip> [--at 6]
+  copy <clip>... --to <project> [--at 6]    the cuts, in this order, one after the other on a new track of another project, with their files
+  replace <clip> <src or file>  another video or picture for a visual block, or another sound for a sound. The cut and all settings stay, and
+                                so does the in-point if it fits. --from 3 begins there. An asset that's still loading changes over when it's ready.
   remove <clip>... [--close]    --close moves up what comes after it
   set game volume=-6           set the clip named game to -6 dB. Range -60 to 24, original level 0.
                                 Select a sound or video block and use Clip volume above the timeline.
@@ -604,6 +720,8 @@ These work with the editor open or closed. They find the project in this folder 
   set <clip> opacity=0.5 x=200 "Title=Hello"     values and script controls; also set T1 volume=-6, set video fps=60
   set video width=1080 height=1920     the size of the video, here portrait. Even numbers from 16 to 7680. Blocks keep their values.
   fx <clip|track|video> add compressor threshold=-24     and: set, on, off, remove, list
+  do "move title --at 3" "trim cat --length 2"    several of these edits, which are one step of undo. If one can't be done, none is.
+  Every edit takes --if <token> from state --json: it's refused if somebody has changed the timeline since.
   effects                       every effect, with its knobs. punch makes a block begin larger and settle, for a hit on a cut.
   track add [front|back], track remove T2, track move T2 1     (1 is in front of all others)
 

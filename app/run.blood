@@ -84,6 +84,16 @@ pub fn Ui.outside(mut u: Ui) {
     u.tell(if ids.len() == 1 { "${ids[0]} changed." } else { "${ids.len()} clips changed." }, false)
 }
 
+/// Does a command that came from an agent or a terminal. Whatever the person at this window has chosen stays chosen, or
+/// their next key would go to a block that somebody else just made. Only `select` is meant to change that.
+pub fn Ui.command_from_outside(mut u: Ui, w: Words) -> str needs { Mac, std.sys.Fs } fails { Oops } {
+    let pick = u.pick.clone()
+    let said = u.command(w)?
+    if w.at(0) != "select" { u.pick = move pick }
+    u.outside()
+    said
+}
+
 /// What only the tab in front can do.
 priv const IN_FRONT: [str; 4] = ["play", "shot", "where", "poke"]
 
@@ -171,7 +181,7 @@ pub fn edit(home: Home, others: Session, shared: bool, quiet: bool, hidden: bool
                     let ready = false
                     if tabs[i].desk is .Some(k) { ready = desks[k].s.settled() }
                     // Controls are only known once their script has drawn something.
-                    if verb == "check" || verb == "task-check" || verb == "still" || (verb == "set" && (i != front || !ready) && tabs[i].u.names_a_control(w)) { tabs[i].waiting.push(Waiting { who, w: move w, since: now }); continue }
+                    if verb == "check" || verb == "task-check" || verb == "still" || ((verb == "set" || verb == "do") && (i != front || !ready) && tabs[i].u.names_a_control(w)) { tabs[i].waiting.push(Waiting { who, w: move w, since: now }); continue }
                     for x in IN_FRONT { if verb == x && i != front { fail oops("${tabs[i].home.name} is in a tab behind ${tabs[front].home.name}. Bring it to the front with: bloodline open ${tabs[i].home.dir}") } }
                     if verb == "task-state" { "0${tabs[i].u.task_state()}" }
                     else if verb == "state" { tabs[i].u.behind = if i == front { "" } else { tabs[front].home.name.clone() }; "0${tabs[i].u.state(w.option("json").len() > 0)}" }
@@ -184,8 +194,7 @@ pub fn edit(home: Home, others: Session, shared: bool, quiet: bool, hidden: bool
                     else if verb == "where" { "0${where_label(scene, w.at(1))?}" }
                     else if verb == "poke" { poke(mut scene, mut tabs[i].u, w)?; "0" }
                     else {
-                        let said = tabs[i].u.command(w)?
-                        tabs[i].u.outside()
+                        let said = tabs[i].u.command_from_outside(w)?
                         "0$said"
                     }
                 } catch { Oops { said } => "1$said", bloodshot.Error { detail, .. } => "1$detail" }
@@ -232,7 +241,7 @@ pub fn edit(home: Home, others: Session, shared: bool, quiet: bool, hidden: bool
                 }
                 .ClearShots => shots.clear()
                 .PasteShots => {
-                    try { tabs[front].u.paste_shots(shots)?; shots.clear() }
+                    try { let at = tabs[front].u.at; tabs[front].u.paste_shots(shots, at)?; shots.clear() }
                     catch { Oops { said } => tabs[front].u.tell(said, true) }
                 }
                 .OpenTab => { if !hidden { Mac.pick_open() } }
@@ -399,11 +408,11 @@ priv fn Ui.flashing(u: Ui) -> bool {
 
 /// A window-local queue. Clone each distinct file once and commit the entire row
 /// as one edit. A queued shot describes the current cut, never a future swap.
-priv fn Ui.paste_shots(mut u: Ui, shots: [Clip]) needs { Mac, std.sys.Fs } fails { Oops } {
+pub fn Ui.paste_shots(mut u: Ui, shots: [Clip], from: f64) needs { Mac, std.sys.Fs } fails { Oops } {
     if shots.len() == 0 { return }
     let p = u.e.p.clone()
     let track = p.add_track(true)
-    let at = p.frame_at(u.at)
+    let at = p.frame_at(from)
     let files: Map<str, str> = Map.new<str, str>()
     for shot in shots {
         let c = shot.clone()
@@ -418,6 +427,8 @@ priv fn Ui.paste_shots(mut u: Ui, shots: [Clip]) needs { Mac, std.sys.Fs } fails
         c.id = p.free_id(shot.id)
         c.track = track.clone()
         c.next = ""
+        // What it's linked to stays in the other library.
+        c.asset = ""
         c.start = at
         at += c.length
         p.clips.push(move c)
@@ -540,7 +551,8 @@ priv fn Tab.grant(mut t: Tab, move x: Wish, hidden: bool) needs { std.sys.Fs, st
             let cmd = if replace { Words { all: ["set", t.u.pick.clone(), "src=$src"] } } else { Words { all: ["add", src.clone()] } }
             try { let _ = t.u.command(cmd)? } catch { Oops { said } => t.u.tell(said, true) }
         }
-        .Look => { t.u.read_usual(); let _ = t.u.look() }
+        .Look => { t.u.read_usual(); let _ = t.u.look(); t.looked_ns = 0 }
+        .Task { what } => { try { t.u.job_grant(t.home.root, what)?; t.looked_ns = 0 } catch { Oops { said } => t.u.tell(said, true) } }
         .Asset { what } => {
             try { t.u.asset_do(t.home.root, what)?; t.looked_ns = 0 } catch { Oops { said } => t.u.tell(said, true) }
             if t.u.refresh_pending() { t.drawn = -1i64 }

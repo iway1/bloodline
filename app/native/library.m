@@ -49,8 +49,13 @@ static NSString *inbox(NSString *dir, NSUInteger n, NSDictionary *v) {
     int tries = [v[@"tries"] isKindOfClass:NSNumber.class] ? [v[@"tries"] intValue] : 0;
     return join(dir, [NSString stringWithFormat:tries ? @".%@-%d" : @".%@", version(n), tries + 1]);
 }
+// A job is an agent that carries a larger piece of work through in this video. It has no file to deliver, so it's no
+// asset: its record and its reports lie apart from the library, and what it makes gets there by commands.
+static NSString *const JOBS = @".jobs";
+static BOOL isJob(NSDictionary *t) { return [t[@"job"] isEqual:@YES]; }
+static NSString *records(NSString *project, BOOL job) { return join(project, job ? JOBS : @"library"); }
 static NSString *source(NSDictionary *t, NSUInteger n) {
-    return join(join(join(@"library", t[@"id"]), version(n)), t[@"name"]);
+    return join(join(join(isJob(t) ? JOBS : @"library", t[@"id"]), version(n)), t[@"name"]);
 }
 static BOOL blood(NSString *name) { return [name.pathExtension.lowercaseString isEqual:@"blood"]; }
 static NSString *shared(NSString *key, NSString *name) {
@@ -158,13 +163,15 @@ static NSString *readyHome(void) {
 
 // Agents ask by ending their reply with this. A question asked with a tool of T3's could only be answered there.
 static NSString *const ASKS = @"BLOODLINE QUESTION:";
-static NSString *questionIn(NSString *reply) {
+// A job has no missing file that would tell a failure from a success, so its agent says it.
+static NSString *const GIVES_UP = @"BLOODLINE FAILED:";
+static NSString *after(NSString *mark, NSString *reply) {
     if (![reply isKindOfClass:NSString.class]) return nil;
-    NSRange at = [reply rangeOfString:ASKS options:NSBackwardsSearch];
+    NSRange at = [reply rangeOfString:mark options:NSBackwardsSearch];
     if (at.location == NSNotFound) return nil;
     NSRange line = [reply lineRangeForRange:NSMakeRange(at.location, 0)];
     NSString *before = [reply substringWithRange:NSMakeRange(line.location, at.location - line.location)];
-    // Bold or a heading is fine. The words in the middle of a sentence aren't a question.
+    // Bold or a heading is fine. The words in the middle of a sentence don't count.
     if ([before stringByTrimmingCharactersInSet:[NSCharacterSet characterSetWithCharactersInString:@" \t*_#>`"]].length) return nil;
     NSString *asked = [reply substringFromIndex:NSMaxRange(at)];
     NSUInteger from = 0;
@@ -191,9 +198,10 @@ static NSString *publish(NSString *dir, NSMutableDictionary *t, NSMutableDiction
         if (renamex_np(stage.fileSystemRepresentation, dest.fileSystemRepresentation, RENAME_EXCL)) return nil;
     }
     if (!file(dest, YES) || !file(join(dest, t[@"name"]), NO)) {
-        v[@"error"] = [NSString stringWithFormat:@"Finished without %@.", t[@"name"]];
+        v[@"error"] = isJob(t) ? @"It ended without saying what it did. Its thread in T3 Code has the details." : [NSString stringWithFormat:@"Finished without %@.", t[@"name"]];
         return @"failed";
     }
+    if (isJob(t)) return @"completed";
     for (NSString *name in [NSFileManager.defaultManager contentsOfDirectoryAtPath:dest error:nil]) {
         if (!component(name) || !blood(name) || !file(join(dest,name),NO)) continue;
         if (!publishSource(dir,name,n))
@@ -270,19 +278,30 @@ static void refresh(NSString *project, NSString *dir, NSMutableDictionary *t) {
         NSString *status = update[@"status"];
         if ([update[@"link"] isKindOfClass:NSString.class]) t[@"link"] = update[@"link"];
         if (update[@"model"]) v[@"model"] = update[@"model"];
-        NSString *asked = [status isEqual:@"completed"] && !file(join(inbox(dir, [t[@"versions"] count], v), t[@"name"]), NO) ? questionIn(update[@"reply"]) : nil;
-        if (asked && update[@"latest"] && ![update[@"latest"] isEqual:v[@"runId"]]) {
+        NSString *asked = [status isEqual:@"completed"] && !file(join(inbox(dir, [t[@"versions"] count], v), t[@"name"]), NO) ? after(ASKS, update[@"reply"]) : nil;
+        if (isJob(t) && [v[@"past"] containsObject:update[@"latest"] ?: @""]) {
+            // T3 doesn't show the run yet that was just asked for, only the one before.
+            status = @"running"; asked = nil;
+        } else if ((asked || isJob(t)) && update[@"latest"] && ![update[@"latest"] isEqual:v[@"runId"]]) {
             // Somebody answered in the thread itself. That run goes on with this version.
+            // The thread of a job also has a new run whenever something that it waited for is finished.
             v[@"runId"] = update[@"latest"];
             status = @"running"; asked = nil;
         }
         if (asked) { status = @"waiting"; v[@"question"] = asked; } else [v removeObjectForKey:@"question"];
+        NSString *why = isJob(t) && [status isEqual:@"completed"] ? after(GIVES_UP, update[@"reply"]) : nil;
+        if (why) { status = @"failed"; v[@"error"] = why; }
         if ([status isEqual:@"completed"]) {
             status = publish(dir, t, v, update[@"reply"]);
             if (!status) { t[@"notice"] = @"Couldn't publish the task output."; close(fd); return; }
         }
         v[@"status"] = status;
         if (!active(v)) v[@"reply"] = update[@"reply"];
+        if (!active(v) && isJob(t)) {
+            v[@"ended"] = @((long long)NSDate.date.timeIntervalSince1970);
+            // Its last words aren't the reason.
+            if ([status isEqual:@"failed"] && !v[@"error"]) v[@"error"] = @"The agent stopped in T3 Code before it was done.";
+        }
         pending = [status isEqual:@"completed"] && [update[@"canSettle"] boolValue];
         if (pending) v[@"settlementPending"] = @YES;
         if (![current isEqual:t] && !save(dir, t)) {
@@ -343,10 +362,18 @@ static NSString *guidance(NSString *root, NSString *projectLibrary, NSString **e
 // with this process until `release` hands it to the one that talks to the controller, or `drop` gives up.
 static int held = -1;
 static NSString *const BUSY = @"This task is still running. See task show first.";
+static NSString *const BUSY_JOB = @"This background task is still at work. Answer or stop it first.";
 static NSString *const ELSEWHERE = @"T3 Code itself is asking for a permission or an answer, and only its window can give that:";
+static NSString *orders(NSString *project, NSString *root, NSString *previous, NSString *prompt);
+// The runs of a job's thread that are over once it gets another message.
+static NSArray *over(NSDictionary *v) {
+    NSArray *past = [v[@"past"] isKindOfClass:NSArray.class] ? v[@"past"] : @[];
+    return [v[@"runId"] length] ? [past arrayByAddingObject:v[@"runId"]] : past;
+}
 static NSMutableDictionary *reserve(NSString *project, NSDictionary *q, NSString **error) {
-    NSString *root = join(project, @"library"), *action = q[@"action"];
-    NSString *rules = guidance(q[@"root"], root, error);
+    BOOL job = [q[@"job"] boolValue];
+    NSString *root = records(project, job), *action = q[@"action"], *busy = job ? BUSY_JOB : BUSY;
+    NSString *rules = job ? @"" : guidance(q[@"root"], root, error);
     if (!rules) return nil;
     BOOL again = [action isEqual:@"iterate"], retry = [action isEqual:@"retry"], fresh = !again && !retry;
     NSString *key = fresh ? NSUUID.UUID.UUIDString.lowercaseString : q[@"id"];
@@ -357,7 +384,7 @@ static NSMutableDictionary *reserve(NSString *project, NSDictionary *q, NSString
     // The window checks on tasks now and then, and only for a moment.
     for (int i = 0; fd < 0 && i < 20 && !active([readTask(dir)[@"versions"] lastObject]); i++) { usleep(25000); fd = lock(dir); }
     if (fd < 0) {
-        *error = active([readTask(dir)[@"versions"] lastObject]) ? BUSY : @"No such task or another request is updating it.";
+        *error = active([readTask(dir)[@"versions"] lastObject]) ? busy : @"No such task or another request is updating it.";
         return nil;
     }
     BOOL good = NO;
@@ -365,9 +392,10 @@ static NSMutableDictionary *reserve(NSString *project, NSDictionary *q, NSString
         NSMutableDictionary *t;
         if (fresh) {
             BOOL plain = ![q[@"output"] length];
-            NSString *name = plain ? @"result.md" : q[@"output"];
+            NSString *name = job ? @"report.md" : plain ? @"result.md" : q[@"output"];
             if (!component(name)) { *error = @"--output needs a filename without folders."; return nil; }
             t = [@{@"id":key, @"controller":@"t3", @"name":name, @"text":@(plain), @"title":q[@"title"], @"versions":[NSMutableArray array]} mutableCopy];
+            if (job) t[@"job"] = @YES;
             for (NSString *k in @[@"label", @"provider", @"model"]) if ([q[k] length]) t[k] = q[k];
             if ([q[@"w"] intValue] > 0) { t[@"w"] = q[@"w"]; t[@"h"] = q[@"h"]; }
         } else {
@@ -375,8 +403,8 @@ static NSMutableDictionary *reserve(NSString *project, NSDictionary *q, NSString
             [t removeObjectForKey:@"follow"];
             if (!t || !local(dir, t)) { *error = @"No local controller for this task."; return nil; }
             NSString *status = [t[@"versions"] lastObject][@"status"];
-            if (active([t[@"versions"] lastObject])) { *error = [t[@"versions"] lastObject][@"question"] ? @"This task has a question. Answer it first with task answer." : BUSY; return nil; }
-            if (retry && ![status isEqual:@"failed"]) { *error = @"Only a failed task can be retried. Use task iterate for another version."; return nil; }
+            if (active([t[@"versions"] lastObject])) { *error = !job && [t[@"versions"] lastObject][@"question"] ? @"This task has a question. Answer it first with task answer." : busy; return nil; }
+            if (retry && ![status isEqual:@"failed"]) { *error = job ? @"Only one that failed or was stopped can be tried again. Use job continue for more." : @"Only a failed task can be retried. Use task iterate for another version."; return nil; }
         }
         // A thread keeps its model, so another one needs another thread. The old one stays until T3 has the new one.
         if (!fresh && [q[@"model"] length]) { t[@"provider"] = q[@"provider"]; t[@"model"] = q[@"model"]; if (t[@"threadId"]) t[@"fresh"] = @YES; }
@@ -390,13 +418,14 @@ static NSMutableDictionary *reserve(NSString *project, NSDictionary *q, NSString
             !renamex_np(dest.fileSystemRepresentation, stage.fileSystemRepresentation, RENAME_EXCL)));
         if (!reuse && mkdir(stage.fileSystemRepresentation, 0755)) { *error = @"Can't reserve the next version."; return nil; }
         NSString *prompt = retry ? failed[@"prompt"] : q[@"prompt"];
-        NSString *previous = n == 1 ? @"" : [NSString stringWithFormat:@"Previous published versions are in %@ (v1, v2, etc.). ",dir];
-        if (retry) previous = [previous stringByAppendingString:@"The last attempt at this version failed, so do it again. "];
+        NSString *previous = n == 1 ? @"" : [NSString stringWithFormat:job ? @"You have reported on earlier parts of this in %@ (v1/report.md etc.).\n" : @"Previous published versions are in %@ (v1, v2, etc.). ",dir];
+        if (retry) previous = [previous stringByAppendingString:job ? [NSString stringWithFormat:@"The last attempt didn't get to the end: %@\nLook at what's there already and go on from that. Don't make anything twice.\n", reason(failed)] :
+            @"The last attempt at this version failed, so do it again. "];
         // A thread that hasn't seen the first request needs it to understand the changes.
-        if (again && (!t[@"threadId"] || t[@"fresh"])) previous = [previous stringByAppendingFormat:@"The first request was: %@\n", [t[@"versions"] firstObject][@"prompt"]];
+        if ((again || (job && n > 1)) && (!t[@"threadId"] || t[@"fresh"])) previous = [previous stringByAppendingFormat:@"The first request was: %@\n", [t[@"versions"] firstObject][@"prompt"]];
         for (NSDictionary *a in failed[@"answers"]) previous = [previous stringByAppendingFormat:@"You asked: %@\nThe answer was: %@\n", a[@"question"], a[@"answer"]];
         if (again && blood(t[@"name"])) previous = [previous stringByAppendingFormat:@"Use the editable asset at %@ as your starting point if present. ", join(project,t[@"source"])];
-        NSString *message = [NSString stringWithFormat:
+        NSString *message = job ? orders(project, q[@"root"], previous, prompt) : [NSString stringWithFormat:
             @"Bloodline background task, version %lu. Video project (absolute path): %@\n%@"
              "Even if your working directory differs, write the deliverables only in this video project. The T3 project is shared by other videos, so leave nothing in its folder. Leave project.json, other files and previous versions untouched. "
              "Put all new outputs directly in this existing absolute folder: %@\n"
@@ -407,6 +436,7 @@ static NSMutableDictionary *reserve(NSString *project, NSDictionary *q, NSString
              [t[@"text"] boolValue] ? @"For a text answer simply reply in this thread." : @"Write the finished file there before replying.", ASKS, [rules stringByAppendingString:prompt]];
         NSMutableDictionary *v = [@{@"runId":@"", @"prompt":prompt, @"status":@"starting", @"started":@((long long)NSDate.date.timeIntervalSince1970), @"src":source(t,n), @"version":@(n)} mutableCopy];
         for (NSString *k in @[@"answers", @"tries"]) if (failed[k]) v[k] = failed[k];
+        if (job) v[@"past"] = over([t[@"versions"] lastObject]);
         [[t[@"versions"] lastObject] removeObjectForKey:@"settlementPending"];
         if (retry) [t[@"versions"] removeLastObject];
         [t[@"versions"] addObject:v];
@@ -424,6 +454,7 @@ static NSMutableDictionary *fail(NSString *dir, NSMutableDictionary *t, NSString
     NSMutableDictionary *v = [t[@"versions"] lastObject];
     v[@"status"] = @"failed";
     v[@"error"] = [why stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+    if (isJob(t)) v[@"ended"] = @((long long)NSDate.date.timeIntervalSince1970);
     save(dir, t);
     return t;
 }
@@ -441,7 +472,7 @@ static void release(NSString *project, NSString *dir, NSMutableDictionary *t) {
         posix_spawn_file_actions_adddup2(&files, fd, 3);
         posix_spawnattr_t how; posix_spawnattr_init(&how);
         posix_spawnattr_setflags(&how, POSIX_SPAWN_SETSID | POSIX_SPAWN_CLOEXEC_DEFAULT);
-        const char *args[] = {me, "--project", project.fileSystemRepresentation, "task", "launch", [t[@"id"] UTF8String], NULL};
+        const char *args[] = {me, "--project", project.fileSystemRepresentation, isJob(t) ? "job" : "task", "launch", [t[@"id"] UTF8String], NULL};
         if (posix_spawn(&pid, me, &files, &how, (char **)args, environ)) pid = 0;
         posix_spawn_file_actions_destroy(&files); posix_spawnattr_destroy(&how);
     }
@@ -466,8 +497,8 @@ static void drop(NSString *dir, NSMutableDictionary *t) {
 }
 
 // The process that `release` started. It owns the version until the controller confirms a run.
-static NSDictionary *launch(NSString *project, NSString *key, NSString **error) {
-    NSString *dir = join(join(project, @"library"), key);
+static NSDictionary *launch(NSString *project, NSString *key, BOOL job, NSString **error) {
+    NSString *dir = join(records(project, job), key);
     struct stat a, b;
     BOOL given = component(key) && !fstat(3, &a) && !lstat(dir.fileSystemRepresentation, &b) && a.st_ino == b.st_ino && a.st_dev == b.st_dev;
     int fd = given ? 3 : -1;
@@ -507,15 +538,15 @@ static NSDictionary *launch(NSString *project, NSString *key, NSString **error) 
 }
 
 // The answer goes to the thread that asked, and its next run goes on with the same version.
-static NSDictionary *reply(NSString *project, NSString *key, NSString *text, NSString **error) {
-    NSString *dir = component(key) ? join(join(project, @"library"), key) : nil;
+static NSDictionary *reply(NSString *project, NSString *key, NSString *text, BOOL job, NSString **error) {
+    NSString *dir = component(key) ? join(records(project, job), key) : nil;
     NSMutableDictionary *t = dir ? readTask(dir) : nil;
     if (!t) { *error = @"No such task in this project."; return nil; }
     refresh(project, dir, t);
     NSMutableDictionary *v = [t[@"versions"] lastObject];
     NSString *asked = v[@"question"];
     if (!asked) {
-        *error = t[@"notice"] ?: [v[@"status"] isEqual:@"waiting"] ? [NSString stringWithFormat:@"%@ %@", ELSEWHERE, t[@"link"] ?: @""] : @"This task isn't asking anything. See task show.";
+        *error = t[@"notice"] ?: [v[@"status"] isEqual:@"waiting"] ? [NSString stringWithFormat:@"%@ %@", ELSEWHERE, t[@"link"] ?: @""] : [NSString stringWithFormat:@"This task isn't asking anything. See %@ show.", job ? @"job" : @"task"];
         return nil;
     }
     if (!text.length && isatty(STDIN_FILENO)) {
@@ -526,7 +557,7 @@ static NSDictionary *reply(NSString *project, NSString *key, NSString *text, NSS
         free(line);
     }
     text = [text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
-    if (!text.length) { *error = [NSString stringWithFormat:@"Give an answer: bloodline task answer %@ \"...\"\n%@", key, asked]; return nil; }
+    if (!text.length) { *error = [NSString stringWithFormat:@"Give an answer: bloodline %@ answer %@ \"...\"\n%@", job ? @"job" : @"task", key, asked]; return nil; }
     // The window checks on tasks now and then, and only for a moment.
     int fd = lock(dir);
     for (int i = 0; fd < 0 && i < 40; i++) { usleep(25000); fd = lock(dir); }
@@ -536,7 +567,8 @@ static NSDictionary *reply(NSString *project, NSString *key, NSString *text, NSS
         [t removeObjectForKey:@"notice"];
         if (![readTask(dir) isEqual:t]) { *error = @"This task has changed in the meantime. See task show."; return nil; }
         NSUInteger n = [t[@"versions"] count];
-        NSString *message = [NSString stringWithFormat:
+        NSString *message = job ? [NSString stringWithFormat:
+            @"The answer to your question: %@\n\nGo on with the job. Everything said before still holds, and the video may have changed in the meantime.", text] : [NSString stringWithFormat:
             @"The answer to your question about version %lu: %@\n\nGo on with the request. Everything said before still holds. Primary output: %@. If you need another decision, ask again with %@",
             (unsigned long)n, text, join(inbox(dir, n, v), t[@"name"]), ASKS];
         NSDictionary *handle = [bl_controller(t[@"controller"], project) resume:t[@"threadId"] message:message error:error];
@@ -544,6 +576,7 @@ static NSDictionary *reply(NSString *project, NSString *key, NSString *text, NSS
         if (![handle[@"threadId"] isEqual:t[@"threadId"]] || ![handle[@"runId"] isKindOfClass:NSString.class] || ![handle[@"runId"] length]) {
             *error = @"T3 Code didn't confirm the answer. See task show before answering again."; return nil;
         }
+        if (job) v[@"past"] = over(v);
         v[@"runId"] = handle[@"runId"];
         v[@"status"] = @"running";
         v[@"answers"] = [v[@"answers"] ?: @[] arrayByAddingObject:@{@"question":asked, @"answer":text}];
@@ -553,10 +586,25 @@ static NSDictionary *reply(NSString *project, NSString *key, NSString *text, NSS
     } @finally { close(fd); }
 }
 
-// Gives up on a version, so that it can be tried again. T3's command can't stop an agent, so the old one may go on for
+// The agent of a job changes the video itself, so it has to end and not just be forgotten.
+static void halt(NSString *project, NSString *dir, NSString *controller, NSString *thread) {
+    if ([bl_controller(controller, project) stop:thread]) return;
+    int fd = lock(dir);
+    for (int i = 0; fd < 0 && i < 40; i++) { usleep(25000); fd = lock(dir); }
+    if (fd < 0) return;
+    NSMutableDictionary *t = readTask(dir), *v = [t[@"versions"] lastObject];
+    if ([v[@"status"] isEqual:@"failed"]) {
+        v[@"error"] = @"Stopped here, but T3 Code didn't confirm it. The agent may still be changing this video. Stop its thread in T3 Code.";
+        save(dir, t);
+    }
+    close(fd);
+}
+
+// Gives up on a version, so that it can be tried again. The agent of an asset may go on for
 // a while. It writes into a folder where nobody looks any more, and the next try has a thread and a folder of its own.
-static NSDictionary *stop(NSString *project, NSString *key, NSString **error) {
-    NSString *dir = component(key) ? join(join(project, @"library"), key) : nil;
+// `later`: don't wait for T3 Code, because a window is waiting.
+static NSDictionary *stop(NSString *project, NSString *key, BOOL job, BOOL later, NSString **error) {
+    NSString *dir = component(key) ? join(records(project, job), key) : nil;
     NSMutableDictionary *t = dir ? readTask(dir) : nil;
     if (!t) { *error = @"No such task in this project."; return nil; }
     if (!local(dir, t)) { *error = @"No local controller for this task."; return nil; }
@@ -568,14 +616,48 @@ static NSDictionary *stop(NSString *project, NSString *key, NSString **error) {
         NSMutableDictionary *v = [t[@"versions"] lastObject];
         if (!active(v)) { *error = @"This task isn't running."; return nil; }
         v[@"status"] = @"failed";
-        v[@"error"] = @"Stopped here. Its agent may go on for a while in T3 Code, but nothing of that arrives any more. Retry begins again in a new thread.";
-        v[@"tries"] = @([v[@"tries"] intValue] + 1);
         for (NSString *k in @[@"question", @"reply"]) [v removeObjectForKey:k];
         [t removeObjectForKey:@"follow"];
-        if (t[@"threadId"]) t[@"fresh"] = @YES;
+        if (job) {
+            v[@"error"] = @"Stopped. What it did so far stays. Try again goes on from there.";
+            v[@"ended"] = @((long long)NSDate.date.timeIntervalSince1970);
+        } else {
+            v[@"error"] = @"Stopped here. Its agent may go on for a while in T3 Code, but nothing of that arrives any more. Retry begins again in a new thread.";
+            v[@"tries"] = @([v[@"tries"] intValue] + 1);
+            if (t[@"threadId"]) t[@"fresh"] = @YES;
+        }
         if (!save(dir, t)) { *error = @"Couldn't save the task."; return nil; }
-        return t;
     } @finally { close(fd); }
+    NSString *thread = t[@"threadId"], *controller = t[@"controller"];
+    if (job && thread && later) dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED,0), ^{ @autoreleasepool { halt(project, dir, controller, thread); } });
+    else if (job && thread) { halt(project, dir, controller, thread); return readTask(dir); }
+    return t;
+}
+
+// What the agent of a job has to know. It works in T3's folder, so it gets every path. It uses the same commands as
+// anybody else: they reach the open editor, are steps of undo, and refuse what doesn't fit.
+static NSString *orders(NSString *project, NSString *root, NSString *previous, NSString *prompt) {
+    NSString *skill = join(root, @"skills/bloodline");
+    return [NSString stringWithFormat:
+        @"Bloodline background task for the whole video in this folder (absolute path): %@\n"
+         "Carry the job through by yourself, to the end, in this thread. Whoever asked goes on with other things and doesn't check on you.\n\n"
+         "- Your command is %@ (quote the path). Your working directory is another one, so pass --project with the video's path to every command. "
+         "Read %@ first, then AGENTS.md in the video's folder. Before you write a script, read %@.\n"
+         "- Change timelines, libraries, folders and projects only with that command. Never open or edit project.json or files whose names begin with a dot. "
+         "If the command can't do something, say so in your report and don't work around it. Keep temporary files outside the video's folder.\n"
+         "- Somebody may be watching and editing this video right now. Your commands reach the open editor. Run state --json right before you change the timeline "
+         "and pass its token as --if, so that a change from the meantime isn't overwritten. If that's refused, read the state again. Put edits that belong together into "
+         "one do command, which is one step of undo. Don't use undo, redo, select, seek or play, and don't bring another tab to the front: open projects with open <folder> --background.\n"
+         "- Each clip, picture, sound or script is an asset of its own: one task start for each, never several in one. Start all of them before you wait for any. "
+         "Give each one --output, --label and, if they belong together, --folder. With --at it also gets a placeholder on the timeline, so do that if it belongs there. "
+         "A file that you have already goes in with library import.\n"
+         "- Wait with a single task wait <id>... for all of them. It returns when they're finished or one has a question. If a command of yours may not take that long, run it in the background. "
+         "Answer a question with task answer if this request settles it. Don't poll, and don't end while something that you started is still being made.\n"
+         "- Nobody watches this thread. If you can't go on without a decision, don't use a question tool. End your reply with a line that begins with %@ "
+         "followed by the question and its choices. The answer comes as your next message.\n"
+         "- If the job can't be done, end your reply with a line that begins with %@ followed by why.\n"
+         "- Otherwise your last reply ends the task. It's the report that people read in the editor: in a few sentences what you did, where it is, and what's missing.\n\n"
+         "%@Request:\n%@", project, join(root, @"target/bloodline"), join(skill, @"SKILL.md"), join(skill, @"scripts.md"), ASKS, GIVES_UP, previous, prompt];
 }
 
 // Everything about one asset, for the window: the row only has room for its first line.
@@ -661,6 +743,90 @@ static NSDictionary *settings(NSString *project, NSDictionary *q, NSString **err
     return all;
 }
 
+static NSArray *names(NSString *dir);
+// How a job is doing, in short. `more`: also all that was said.
+static NSMutableDictionary *jobRow(NSString *dir, NSDictionary *t, BOOL more) {
+    NSUInteger n = [t[@"versions"] count];
+    NSDictionary *v = t[@"versions"][n-1];
+    BOOL mine = local(dir, t);
+    NSMutableDictionary *row = [@{@"id":t[@"id"], @"label":label(t), @"round":@(n), @"mine":mine ? @YES : @NO, @"status":!mine && active(v) ? @"elsewhere" : v[@"status"],
+        @"age":@(age(v)), @"request":more ? upTo(v[@"prompt"], 6000) : request(v), @"link":t[@"link"] ?: @""} mutableCopy];
+    for (NSString *k in @[@"started", @"ended"]) if ([v[k] isKindOfClass:NSNumber.class]) row[k] = v[k];
+    if ([v[@"question"] isKindOfClass:NSString.class]) row[@"question"] = upTo(v[@"question"], more ? 8000 : 400);
+    if ([v[@"status"] isEqual:@"failed"]) row[@"error"] = more ? upTo(v[@"error"] ?: reason(v), 8000) : reason(v);
+    NSString *report = [v[@"reply"] isKindOfClass:NSString.class] ? v[@"reply"] : @"";
+    if (report.length && !active(v)) row[@"report"] = upTo([report stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet], more ? 12000 : 240);
+    if (!more) return row;
+    if ([t[@"notice"] isKindOfClass:NSString.class]) row[@"notice"] = t[@"notice"];
+    if ([v[@"answers"] isKindOfClass:NSArray.class]) row[@"answers"] = v[@"answers"];
+    row[@"model"] = [v[@"model"] isKindOfClass:NSString.class] ? v[@"model"] : [t[@"model"] length] ? [NSString stringWithFormat:@"%@ %@", t[@"provider"], t[@"model"]] : @"";
+    // What was asked for and reported before, the latest first.
+    NSMutableArray *earlier = [NSMutableArray array];
+    for (NSUInteger i = n-1; i > 0 && earlier.count < 5; i--) [earlier addObject:@{@"question":upTo(t[@"versions"][i-1][@"prompt"], 2000), @"answer":upTo(t[@"versions"][i-1][@"reply"], 4000)}];
+    row[@"earlier"] = earlier;
+    return row;
+}
+// The jobs of a project, the latest first.
+static NSArray *jobs(NSString *project, BOOL poll) {
+    NSString *root = records(project, YES);
+    NSMutableArray *rows = [NSMutableArray array];
+    if (file(root, YES)) for (NSString *key in names(root)) {
+        NSString *dir = join(root, key);
+        NSMutableDictionary *t = component(key) ? readTask(dir) : nil;
+        if (!t || !isJob(t)) continue;
+        if (poll) refresh(project, dir, t);
+        [rows addObject:jobRow(dir, t, NO)];
+    }
+    [rows sortWithOptions:NSSortStable usingComparator:^NSComparisonResult(NSDictionary *a, NSDictionary *b) { return [b[@"started"] ?: @0 compare:a[@"started"] ?: @0]; }];
+    return rows;
+}
+// Takes the record of a job that has ended out of the list. What it made stays.
+static BOOL forget(NSString *project, NSString *key, NSString **error) {
+    NSString *dir = component(key) ? join(records(project, YES), key) : nil;
+    NSDictionary *t = dir ? readTask(dir) : nil;
+    int fd = t && isJob(t) ? lock(dir) : -1;
+    if (fd < 0) { *error = t ? @"This background task is just being updated. Try again." : @"No such background task in this project."; return NO; }
+    BOOL ends = !active([readTask(dir)[@"versions"] lastObject]) || !local(dir, t);
+    if (ends) { [NSFileManager.defaultManager removeItemAtPath:dir error:nil]; unlink(binding(dir).fileSystemRepresentation); }
+    else *error = @"This background task is still at work. Stop it first.";
+    close(fd);
+    return ends;
+}
+static NSString *jobSays(NSDictionary *row) {
+    NSString *status = row[@"status"], *key = row[@"id"];
+    NSMutableString *s = [NSMutableString stringWithFormat:@"%@  %@  %@", key, status, row[@"label"]];
+    if ([status isEqual:@"running"]) [s appendFormat:@", for %lld:%02lld", [row[@"age"] longLongValue] / 60, [row[@"age"] longLongValue] % 60];
+    if (row[@"question"]) [s appendFormat:@"\n  It asks: %@\n  Answer with: bloodline job answer %@ \"...\"", row[@"question"], key];
+    else if ([status isEqual:@"waiting"]) [s appendFormat:@"\n  %@ %@", ELSEWHERE, row[@"link"]];
+    if (row[@"error"]) [s appendFormat:@"\n  %@\n  Go on with: bloodline job retry %@", row[@"error"], key];
+    if (row[@"report"] && ![row[@"report"] isEqual:row[@"error"]]) [s appendFormat:@"\n  %@", row[@"report"]];
+    if (row[@"notice"]) [s appendFormat:@"\n  %@", row[@"notice"]];
+    return s;
+}
+// The `job` commands. Like those for assets, they run outside of the window.
+static id work(NSString *project, NSDictionary *q, NSString **error) {
+    NSString *action = q[@"action"], *root = records(project, YES), *key = q[@"id"];
+    if ([action isEqual:@"list"]) return jobs(project, YES);
+    if ([action isEqual:@"remove"]) return forget(project, key, error) ? @[] : nil;
+    if ([action isEqual:@"start"] && !mkdirOne(root)) { *error = @"Can't write into the project's folder."; return nil; }
+    if (![action isEqual:@"start"] && !(component(key) && isJob(readTask(join(root,key))))) { *error = @"No such background task in this project. See: bloodline job list"; return nil; }
+    NSMutableDictionary *t;
+    if ([@[@"start", @"iterate", @"retry"] containsObject:action]) {
+        if ([action isEqual:@"iterate"]) refresh(project, join(root,key), readTask(join(root,key)));
+        t = reserve(project, q, error);
+        if (t) release(project, join(root,t[@"id"]), t);
+    }
+    else if ([action isEqual:@"answer"]) t = [reply(project,key,q[@"prompt"],YES,error) mutableCopy];
+    else if ([action isEqual:@"stop"]) t = [stop(project,key,YES,[q[@"hold"] boolValue],error) mutableCopy];
+    else if ([action isEqual:@"launch"]) t = [launch(project,key,YES,error) mutableCopy];
+    else {
+        t = readTask(join(root,key));
+        // The window reads what's there. Its own looks around keep that up to date.
+        if ([action isEqual:@"show"]) refresh(project, join(root,key), t);
+    }
+    return t && !*error ? jobRow(join(root,t[@"id"]), t, [action isEqual:@"show"] || [action isEqual:@"detail"]) : nil;
+}
+
 static NSArray *names(NSString *dir) {
     return [[NSFileManager.defaultManager contentsOfDirectoryAtPath:dir error:nil] sortedArrayUsingSelector:@selector(localizedStandardCompare:)];
 }
@@ -684,7 +850,7 @@ static NSDictionary *organization(NSString *root) {
     return book;
 }
 
-static id organize(NSString *root, NSString *folder, NSString *key, NSString *name, NSString **error) {
+static id arrange(NSString *root, NSString *folder, NSString *key, NSString *name, NSString **error) {
     NSDictionary *book = organization(root);
     if (!book) { *error = @"Can't read the library folders."; return nil; }
     NSMutableArray *folders = [book[@"folders"] mutableCopy];
@@ -713,6 +879,43 @@ static id organize(NSString *root, NSString *folder, NSString *key, NSString *na
         *error = @"Can't save the library folders."; return nil;
     }
     return @[];
+}
+
+// The window and several agents may file things at the same moment. Each of them reads all of it and writes all of it.
+static int gate(NSString *root, NSString **error) {
+    int fd = lock(root);
+    for (int i = 0; fd < 0 && i < 200; i++) { usleep(10000); fd = lock(root); }
+    if (fd < 0) *error = @"The library's folders are busy. Try again.";
+    return fd;
+}
+static id organize(NSString *root, NSString *folder, NSString *key, NSString *name, NSString **error) {
+    int fd = gate(root, error);
+    if (fd < 0) return nil;
+    id done = arrange(root, folder, key, name, error);
+    close(fd);
+    return done;
+}
+// The folder that somebody calls `Clips/xQc`, with those around it. What isn't there yet is made.
+static NSString *folderAt(NSString *root, NSString *path, NSString **error) {
+    int fd = gate(root, error);
+    if (fd < 0) return nil;
+    NSString *at = @"";
+    for (NSString *part in [path componentsSeparatedByString:@"/"]) {
+        NSString *name = [part stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+        if (!name.length) continue;
+        NSString *next = at.length ? join(at,name) : name, *known = nil;
+        for (NSString *f in organization(root)[@"folders"]) if ([f caseInsensitiveCompare:next] == NSOrderedSame) known = f;
+        if (!known && !arrange(root,at,nil,name,error)) { at = nil; break; }
+        at = known ?: next;
+    }
+    close(fd);
+    return at;
+}
+// What an asset is filed under: the first part of its path in the library, which all of its versions share.
+static NSString *filed(NSString *root, NSString *what) {
+    NSArray *parts = what.pathComponents;
+    NSString *key = parts.count > 1 && [parts[0] isEqual:@"library"] ? parts[1] : what;
+    return component(key) && [key caseInsensitiveCompare:@"AGENTS.md"] != NSOrderedSame && (readTask(join(root,key)) || file(join(root,key),NO)) ? key : nil;
 }
 
 static NSDictionary *catalog(NSString *project, BOOL poll, NSString *only) {
@@ -961,6 +1164,13 @@ int64_t bl_catalog(const uint8_t *p, size_t len, const uint8_t *request, size_t 
     NSDictionary *q = [NSJSONSerialization JSONObjectWithData:[NSData dataWithBytes:request length:n] options:0 error:nil];
     NSString *error, *action = q[@"action"], *root = join(project,@"library");
     id value;
+    if ([q[@"job"] boolValue]) {
+        value = work(project,q,&error);
+        NSMutableArray *said = [NSMutableArray array];
+        for (NSDictionary *row in [value isKindOfClass:NSDictionary.class] ? @[value] : value) [said addObject:jobSays(row)];
+        NSString *text = said.count ? [said componentsJoinedByString:@"\n"] : [action isEqual:@"list"] ? @"No background tasks in this project." : @"Done.";
+        return answer(error ? [error dataUsingEncoding:NSUTF8StringEncoding] : [q[@"json"] boolValue] ? json(value) : [text dataUsingEncoding:NSUTF8StringEncoding],out,cap,error != nil);
+    }
     if ([action isEqual:@"show"] && !component(q[@"id"])) error = @"Give the task ID.";
     else if ([action isEqual:@"model"] || [action isEqual:@"project"]) {
         NSDictionary *all = settings(project,q,&error);
@@ -982,7 +1192,22 @@ int64_t bl_catalog(const uint8_t *p, size_t len, const uint8_t *request, size_t 
     }
     else if ([action isEqual:@"organize"] || [action isEqual:@"removeFolder"])
         value = organize(root,q[@"folder"],q[@"id"],[action isEqual:@"organize"] ? q[@"title"] : nil,&error);
-    else if ([action isEqual:@"import"]) value = importFile(root,q[@"id"],&error);
+    else if ([action isEqual:@"folder"]) { NSString *at = folderAt(root,q[@"folder"],&error); value = at ? @{@"folder":at} : nil; }
+    else if ([action isEqual:@"file"]) {
+        NSString *key = filed(root,q[@"id"]);
+        if (!key) error = [NSString stringWithFormat:@"There's no asset %@ in this library.",q[@"id"]];
+        else if (organize(root,q[@"folder"],key,nil,&error)) value = @{@"id":key, @"folder":q[@"folder"]};
+    }
+    else if ([action isEqual:@"globals"]) {
+        globalRows(project,YES,nil);
+        NSMutableArray *rows = [NSMutableArray array];
+        for (NSDictionary *row in globalRows(project,NO,catalog(project,NO,nil)[@"assets"])) if (row[@"origin"]) [rows addObject:row];
+        value = rows;
+    }
+    else if ([action isEqual:@"import"]) {
+        value = importFile(root,q[@"id"],&error);
+        if (value && [q[@"folder"] length]) organize(root,q[@"folder"],[value[@"src"] lastPathComponent],nil,&error);
+    }
     else if ([@[@"start", @"iterate", @"retry"] containsObject:action]) {
         if ([action isEqual:@"iterate"] && component(q[@"id"])) {
             NSString *dir = join(root,q[@"id"]);
@@ -1003,11 +1228,11 @@ int64_t bl_catalog(const uint8_t *p, size_t len, const uint8_t *request, size_t 
         else if ([action isEqual:@"drop"]) { drop(dir,t); value = @[]; }
         else { release(project,dir,t); if ([q[@"clip"] length]) t[@"clip"] = q[@"clip"]; value = t; }
     }
-    else if ([action isEqual:@"answer"]) value = reply(project,q[@"id"],q[@"prompt"],&error);
+    else if ([action isEqual:@"answer"]) value = reply(project,q[@"id"],q[@"prompt"],NO,&error);
     else if ([action isEqual:@"usual"]) { NSArray *now = chosenModel(); value = now ? @{@"provider":now[0], @"model":now[1]} : @{}; }
-    else if ([action isEqual:@"stop"]) value = stop(project,q[@"id"],&error);
+    else if ([action isEqual:@"stop"]) value = stop(project,q[@"id"],NO,NO,&error);
     else if ([action isEqual:@"detail"]) { value = detail(project,q[@"id"]); if (!value) error = @"This asset isn't in the library any more."; }
-    else if ([action isEqual:@"launch"]) value = launch(project,q[@"id"],&error);
+    else if ([action isEqual:@"launch"]) value = launch(project,q[@"id"],NO,&error);
     else {
         if ([action isEqual:@"assets"]) globalRows(project,YES,nil);
         NSDictionary *c = catalog(project,YES,q[@"id"]);
@@ -1030,13 +1255,18 @@ int64_t bl_catalog_poll(const uint8_t *p, size_t len, uint8_t *out, size_t cap) 
     int64_t count = [seen[k].project isEqual:project] ? answer(seen[k].assets,out,cap,NO) : 0;
     if (seen[k].tick++ % 6 == 0 && !atomic_exchange(&seen[k].asking,true))
         dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY,0), ^{ @autoreleasepool {
+            // Jobs first: somebody may wait for their questions and reports.
+            jobs(project,YES);
             catalog(project,YES,nil);
             globalRows(project,YES,nil);
             atomic_store(&seen[k].asking,false);
         } });
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY,0), ^{ @autoreleasepool {
         NSDictionary *snapshot = catalog(project,NO,nil);
-        seen[k].assets = json(@{@"assets":globalRows(project,NO,snapshot[@"assets"]), @"folders":snapshot[@"folders"]});
+        // The window shows the latest ones. `job list` has all of them.
+        NSArray *working = jobs(project,NO);
+        if (working.count > 60) working = [working subarrayWithRange:NSMakeRange(0,60)];
+        seen[k].assets = json(@{@"assets":globalRows(project,NO,snapshot[@"assets"]), @"folders":snapshot[@"folders"], @"jobs":working});
         seen[k].project = project;
         atomic_store(&seen[k].busy,false);
     } });
@@ -1158,8 +1388,8 @@ static NSString *copyProject(NSString *from, NSString *to) {
     if (mkdir(part.fileSystemRepresentation, 0755)) return [NSString stringWithFormat:@"Can't write to %@.", to.stringByDeletingLastPathComponent];
     NSString *movie = [from.lastPathComponent stringByAppendingPathExtension:@"mp4"];
     for (NSString *name in [fm contentsOfDirectoryAtPath:from error:nil]) {
-        // The finished movie is the other video's, and so is its history.
-        if ([@[@".git", @".DS_Store", movie] containsObject:name]) continue;
+        // The finished movie is the other video's, and so are its history and the agents that work on it.
+        if ([@[@".git", @".DS_Store", JOBS, movie] containsObject:name]) continue;
         if (![fm copyItemAtPath:join(from,name) toPath:join(part,name) error:&why]) { [fm removeItemAtPath:part error:nil]; return why.localizedDescription; }
     }
     NSMutableArray *made = [NSMutableArray array];
