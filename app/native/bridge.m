@@ -298,6 +298,17 @@ static void task_free(int32_t k) { free(tasks[k].data); tasks[k].data = NULL; at
 void bl_task_sound(int32_t k, float *to, size_t n) { if (k >= 0 && k < TASKS && atomic_load(&tasks[k].state) == 2) memcpy(to, tasks[k].data, (n < tasks[k].n * 2 ? n : tasks[k].n * 2) * sizeof(float)); if (k >= 0 && k < TASKS && atomic_load(&tasks[k].state) >= 2) task_free(k); }
 void bl_task_bytes(int32_t k, uint8_t *to, size_t n) { if (k >= 0 && k < TASKS && atomic_load(&tasks[k].state) == 2) memcpy(to, tasks[k].data, n < tasks[k].n ? n : tasks[k].n); if (k >= 0 && k < TASKS && atomic_load(&tasks[k].state) >= 2) task_free(k); }
 
+// A long audio tail cannot supply the missing frames of a shorter video track.
+double bl_source_end(Bytes path, size_t n, int32_t audio) { @autoreleasepool {
+    AVURLAsset *a = [AVURLAsset URLAssetWithURL:[NSURL fileURLWithPath:text(path, n)] options:nil];
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+    AVAssetTrack *track = [a tracksWithMediaType:audio ? AVMediaTypeAudio : AVMediaTypeVideo].firstObject;
+    double end = track ? CMTimeGetSeconds(CMTimeRangeGetEnd(track.timeRange)) : 0;
+#pragma clang diagnostic pop
+    return isfinite(end) ? end : 0;
+} }
+
 /// What's in a file: 1 for a picture that moves, 2 for sound, 3 for both. Then its length in milliseconds. This one waits.
 int64_t bl_media(Bytes path, size_t n) { @autoreleasepool {
     AVURLAsset *a = [AVURLAsset URLAssetWithURL:[NSURL fileURLWithPath:text(path, n)] options:nil];

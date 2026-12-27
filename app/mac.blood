@@ -32,6 +32,7 @@ pub extern service Mac {
     fn sound_now() -> i64 = "bl_sound_now"
     fn sound_peak(side: u32) -> f32 = "bl_sound_peak"
 
+    fn source_end(path: [u8], audio: i32) -> f64 = "bl_source_end"
     fn media(path: [u8]) -> i64 = "bl_media"
     fn size(path: [u8]) -> i64 = "bl_size"
     fn decode(path: [u8]) -> i32 = "bl_decode"
