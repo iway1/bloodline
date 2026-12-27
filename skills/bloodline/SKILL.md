@@ -107,7 +107,7 @@ Work in the video folder or pass `--project <folder>`. Run `bloodline library --
 
 ### Asset instructions and tools
 
-For separate deliverables, start one task per output. Start independent jobs without waiting for the others. For revisions find the asset ID and use `task iterate` in the original video folder. Include the requested dimensions, timing, voice and any reference paths. Use MP4 for a game clip or reaction, PNG for a game still and MP3 for narration.
+For separate deliverables, start one task per output. Start independent jobs without waiting for the others. For revisions find the asset ID and use `task iterate` in the original video folder. Include the requested dimensions, timing, voice and any reference paths. Use MP4 for a game clip or reaction, PNG for a game still, MP3 for narration and WAV or MP3 for a sound effect.
 
 Every start and iteration includes the current `~/.bloodline/AGENTS.md` (or `$BLOODLINE_CONFIG/AGENTS.md`), then this video's `library/AGENTS.md`, then the request. Both files are optional regular UTF-8 files up to 32 KiB each. They're sent to the task agent. Keep secrets out and review instructions from other people before launching. Library instructions are hidden from the asset list.
 
@@ -122,6 +122,7 @@ Every start and iteration includes the current `~/.bloodline/AGENTS.md` (or `$BL
 
 - Capture runs Vibe Party's `./slop capture` in `$BLOODLINE_GAME` (default `~/.t3/projects/slappy-hand-game`). Use ticks at 60 Hz, `300..` through the end, optional `--seed`, `--seat 0` to `3`, `--clean` to hide overlays, `--phone` for landscape touch layout or `--size` for explicit dimensions. Use `--final` for release captures.
 - Reactions use Seedance 2.5 draft at 480p, 4–30 seconds (default 5), default 16:9, silent unless `--audio`. Narration uses ElevenLabs Turbo v2.5 with a voice name or ID, default Rachel. Both spend fal credits. Use only when requested. The helper reads `FAL_KEY` or runs the user's private `fal-key` executable in the global config folder. Never print the key. Preserve the request ID and any draft ID in your reply. Check a failed job before retrying to avoid duplicate charges.
+- **Sound effects come from Codex's sound generation**, never from fal or `$tool`. The message to every asset thread says so, on each start, iteration and retry, so a request only has to describe the sound: `bloodline task start "A short wooden knock, dry, no music" --output knock.wav --label Knock --at 3`. Inside the thread, use Codex's `generate-audio` skill with the Sound plugin's `generate_audio` tool. An agent that isn't Codex, or doesn't have the tool, runs `codex exec` with the brief. Submit each sound once and check an unclear job before another. Keep takes and the tool's other files in a temporary folder, since every file in the output folder becomes an asset, and convert the result to the format of `$output`. If Codex can't make it, stop and say why. Narration stays with `narrate`, and a capture or reaction keeps its own sound.
 - Verify the output and report any failure. Never write to an earlier version or substitute a different provider.
 
 ### Start a background task and place it at once

@@ -1006,12 +1006,26 @@ def test_asset_instructions(e):
     message = e.sent(thread, "message")
     assert message.index("Global test preference") < message.index("Local test preference") < message.index("One request")
     assert os.path.join(ROOT, "skills/bloodline/asset.py") in message
+    def sounds(message):
+        """Sound effects come from Codex, whoever does the task, and narration doesn't."""
+        line = next(l for l in message.splitlines() if "sound effect" in l)
+        assert "Generate every sound effect with Codex's own sound generation" in line
+        assert "generate-audio" in line and "generate_audio" in line and "codex exec" in line
+        assert "narration, which stays with narrate" in line
+        assert "narrate for ElevenLabs Turbo v2.5" in message
+        assert message.index(line) < message.index("Global test preference")
+    sounds(message)
     e.write(task["versions"][0]["runId"], "completed")
     e.do("task", "show", task["id"])
     e.write("library/AGENTS.md", "New preference")
     e.task("iterate", task["id"], "Another request")
     message = e.sent(thread, "message")
     assert "New preference" in message and "Local test preference" not in message and message.endswith("Another request")
+    sounds(message)
+    e.write(json.loads(e.do("task", "show", task["id"], "--json"))["versions"][-1]["runId"], "failed")
+    e.do("task", "show", task["id"])
+    e.task("retry", task["id"])
+    sounds(e.sent(thread, "message"))
     os.unlink(e.dir + "/library/AGENTS.md")
     os.symlink(e.dir + "/clips/title.blood", e.dir + "/library/AGENTS.md")
     assert "regular UTF-8" in e.refuse("task", "start", "Do not send")

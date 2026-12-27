@@ -91,9 +91,10 @@ Write defaults in `~/.bloodline/AGENTS.md` and per-video preferences in `library
 bloodline task start "Capture Waddle ticks 300..600, clean vertical" --output play.mp4
 bloodline task start "Make a five-second surprised reaction" --output reaction.mp4 --label Reaction --at 3 --length 2.5
 bloodline task start "Narrate: Watch the last penguin." --output voice.mp3
+bloodline task start "A short wooden knock, dry" --output knock.wav
 ```
 
-Each thread gets the [asset helper](skills/bloodline/asset.py). Gameplay uses a local Vibe Party checkout with `./slop capture` (set `BLOODLINE_GAME` in the agent environment). Seedance 2.5 Draft and ElevenLabs Turbo v2.5 both use paid fal requests. Set `FAL_KEY` in the agent environment or supply a private executable at `~/.bloodline/fal-key` that prints the key to the helper. See the [skill](skills/bloodline/SKILL.md) for flags and defaults.
+Each thread gets the [asset helper](skills/bloodline/asset.py). Gameplay uses a local Vibe Party checkout with `./slop capture` (set `BLOODLINE_GAME` in the agent environment). Seedance 2.5 Draft and ElevenLabs Turbo v2.5 both use paid fal requests. Set `FAL_KEY` in the agent environment or supply a private executable at `~/.bloodline/fal-key` that prints the key to the helper. Sound effects are made with Codex's sound generation, whichever model the task runs on, so they need `codex` with its Sound plugin. See the [skill](skills/bloodline/SKILL.md) for flags and defaults.
 
 ### Editable Blood assets
 
