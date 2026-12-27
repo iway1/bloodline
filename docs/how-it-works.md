@@ -86,6 +86,12 @@ The usual script watcher compiles a shared path once for all live placements. Wh
 
 The library sits beside the picture. Command-L toggles it. **New asset** opens a form in it. What's sent goes through the same `start` as `task start`, in the window's own process, like Retry: the reservation is local and quick, and the detached launcher talks to T3. So the window has no code of its own for projects, models or threads. An agent has to know which file to write, which is why the form asks for a kind and makes the filename from the words. It adds a line to the request with what the words can't say: the size of the video, or where a script's rules are. The asset isn't placed, because nobody said where. The words are kept until a task has them, so neither Escape nor an error loses them. Clicking a ready filename reveals that version in Finder. Add at playhead and Replace use the same commands as agents. Blocks can be dragged and keys still work. Letting a project's 3D films run is a person's decision.
 
+### Watching an asset
+
+The play button in the library makes a project with one block, which is never saved (`app/preview.blood`). The usual desk draws it and the usual mixer plays it, so an asset looks and sounds as it would in the video, and there's no second player. The real project, the playhead and undo aren't involved. The preview has its own time, and only one of the two can play. Whatever goes somewhere in the video closes the preview, so what's shown is always what the controls are for.
+
+The files it opens are marked as guests of that preview. When it closes, or another one opens, they're closed too, unless a block uses them by now. Otherwise looking through a large library would fill the memory with sound and use up the 64 places for pictures. A guest that can't be read is an error of the preview and never one of the project.
+
 ## The terminal
 
 **Terminal** or Command-J makes room below the timeline. The picture, the tracks and the places where files can be dropped all use the same pane height. The focused pane gets keystrokes before the editor's shortcuts. A click on the timeline gives them back.

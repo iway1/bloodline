@@ -45,6 +45,9 @@ pub struct Tab {
     waiting: Vec<Waiting> = []
     /// It plays, and can be heard.
     going: bool = false
+    /// The number of the preview that it got ready for, and whether that can be heard.
+    previewed: u32 = 0u32
+    heard: bool = false
     seen: Seen = Seen {}
     films: u64 = 1
     turn: u64 = 1000000
@@ -111,7 +114,8 @@ pub fn rest(mut tabs: Vec<Tab>, mut desks: Vec<Desk>, i: u64) needs { Mac, blood
     desks.swap(k, last)
     for t in mut tabs { if t.desk == .Some(last) { t.desk = .Some(k) } }
     let d = try { desks.pop_linear()? } catch { std.NotFound { .. } => return }
-    tabs[i].cover = std.mem.take(mut d.px)
+    // Unless the last thing it drew was an asset that somebody watched.
+    tabs[i].cover = if tabs[i].previewed == 0u32 { std.mem.take(mut d.px) } else { [] }
     tabs[i].cover_w = d.scene.rig.w.to_u32()
     tabs[i].cover_h = d.scene.rig.h.to_u32()
     d.close()
@@ -138,6 +142,8 @@ pub fn go_to(mut tabs: Vec<Tab>, mut desks: Vec<Desk>, front: u64, to: u64) need
     if front == to { return }
     tabs[to].wake(mut desks)?
     if tabs[front].going { tabs[front].going = false; Mac.sound_end() }
+    if tabs[front].heard { tabs[front].heard = false; Mac.sound_end() }
+    tabs[front].u.preview = .None
     tabs[front].u.playing = false
     tabs[front].u.at = tabs[front].u.e.p.frame_at(tabs[front].u.at)
     let typing = tabs[front].u.term.active
@@ -243,7 +249,7 @@ priv fn Tab.compiled(mut t: Tab, mut d: Desk) -> bool needs { std.sys.Fs, std.sy
         d.meet(mut t.u.e)
     }
     let bad: Vec<FileNote> = []
-    for f in d.lib.files { if f.bad.len() > 0 && (!f.src.starts_with("library/") || uses(t.u.e.p, f.src)) { bad.push(FileNote { src: f.src.clone(), bad: f.bad.clone() }) } }
+    for f in d.lib.files { if f.bad.len() > 0 && f.guest == 0u32 && (!f.src.starts_with("library/") || uses(t.u.e.p, f.src)) { bad.push(FileNote { src: f.src.clone(), bad: f.bad.clone() }) } }
     if bad.len() != t.u.files.len() { news = true }
     t.u.files = move bad
     if t.waiting.len() == 0 { return news }
@@ -310,7 +316,11 @@ pub fn Tab.paint(mut t: Tab, mut d: Desk, mut sh: ui.Window, mut b: Board) -> bo
     let n = t.u.frame()
     // One that just woke up shows its last picture until its scripts are here.
     let wait = t.cover.len() > 0 && !(d.s.settled() && !d.lib.busy()) && t.u.now < t.woke_ns + 2000000000
-    if wait && t.cover_w > 0u32 { show_picture(mut sh, 1u32, t.cover, t.cover_w, t.cover_h); t.cover_w = 0u32; news = true }
+    if t.u.preview.is_some() {
+        let busy = if t.u.preview is .Some(q) { q.runs() } else { false }
+        if t.paint_preview(mut d, mut sh) { news = true } else if !busy && !t.u.e.holding && d.film(t.u.e.p) { t.films += 1 }
+    }
+    else if wait && t.cover_w > 0u32 { show_picture(mut sh, 1u32, t.cover, t.cover_w, t.cover_h); t.cover_w = 0u32; news = true }
     else if !wait && (n != t.drawn || t.u.e.rev != t.drawn_rev) {
         t.cover = []
         if t.u.playing { t.u.shown += 1; if t.drawn >= 0i64 && n > t.drawn + 1i64 && t.u.shown > 1 { t.u.missed += (n - t.drawn - 1i64).to_u64() } }

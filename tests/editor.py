@@ -1390,6 +1390,124 @@ def test_new_asset(e):
     assert placed["src"] == v["src"] and placed["start"] == 1, placed
 
 
+def movie(e, path, color="blue", seconds=3):
+    """A video with a tone in it."""
+    os.makedirs(os.path.dirname(f"{e.dir}/{path}"), exist_ok=True)
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", f"color={color}:size=640x360:rate=30:duration={seconds}", "-f", "lavfi", "-i", f"sine=440:duration={seconds}", "-pix_fmt", "yuv420p", f"{e.dir}/{path}"], check=True)
+
+
+def preview(e): return e.state()["preview"]
+def middle(e): return pixel(e.shot(), 1740, 500)
+def open_library(e, label):
+    if not shows(e, "New asset"): e.poke("key", "l", "cmd")
+    wait_for(lambda: shows(e, label))
+
+
+def test_preview(e):
+    """An asset plays where the video is, with controls of its own. The timeline, its playhead and undo don't notice."""
+    movie(e, "library/walk.mp4")
+    e.do("seek", 1); e.do("select", "title"); before = e.state()
+    open_library(e, "Play library/walk.mp4")
+    red = middle(e); assert alike(red, (255, 0, 0)), red
+    click_button(e, "Play library/walk.mp4")
+    wait_for(lambda: preview(e)["at"] > 0.2)
+    q = preview(e); assert q["src"] == "library/walk.mp4" and q["playing"] and q["ready"] and q["error"] == "", q
+    is_near("length", q["length"], 3, 0.05); assert alike(middle(e), (0, 0, 255)), "the asset isn't in the picture"
+    # The button in its row, the one below the picture and Space are the same.
+    for press in (lambda: e.poke("key", "space"), lambda: click_button(e, "Play preview"), lambda: click_button(e, "Pause library/walk.mp4")):
+        was = preview(e)["playing"]; press(); wait_for(lambda: preview(e)["playing"] != was)
+    at = preview(e)["at"]; time.sleep(0.2); assert preview(e)["at"] == at, "it goes on"
+    # To the middle by mouse, on by one frame, and to the end, where Space begins again.
+    x, y, _, h = e.where("Play preview"); x += 196 + 280 / 2; e.poke("down", x, y + h / 2); e.poke("up", x, y + h / 2)
+    wait_for(lambda: near(preview(e)["at"], 1.5, 0.05)); at = preview(e)["at"]
+    e.poke("key", "right"); wait_for(lambda: near(preview(e)["at"], at + 1 / 30, 0.002))
+    e.poke("key", "end"); wait_for(lambda: near(preview(e)["at"], 3, 0.05)); assert alike(middle(e), (0, 0, 255)), "the last frame is missing"
+    e.poke("key", "space"); wait_for(lambda: 0 < preview(e)["at"] < 1.5)
+    # Dragging in its picture would move the chosen block if the video were there.
+    e.drag(870, 300, 60, 40)
+    now = e.state()
+    for key in ("project", "playhead", "playing", "selected"): assert now[key] == before[key], f"{key} changed: {now[key]}"
+    click_button(e, "Close preview")
+    wait_for(lambda: preview(e) is None); wait_for(lambda: alike(middle(e), red))
+    # Escape closes it too, and leaves the choice alone. It also stops by itself.
+    click_button(e, "Play library/walk.mp4"); wait_for(lambda: preview(e)["at"] > 0); e.poke("key", "escape")
+    wait_for(lambda: preview(e) is None); assert e.state()["selected"] == "title"
+    click_button(e, "Play library/walk.mp4"); wait_for(lambda: preview(e)["at"] > 0); e.poke("key", "end"); e.poke("key", "left", "shift"); e.poke("key", "space")
+    wait_for(lambda: not preview(e)["playing"] and preview(e)["at"] == preview(e)["length"])
+    # Playing the video shows the video, and watching an asset stops that.
+    click_button(e, "Play"); wait_for(lambda: e.state()["playing"] and preview(e) is None)
+    click_button(e, "Play library/walk.mp4"); wait_for(lambda: preview(e) and preview(e)["at"] > 0); at = e.state()["playhead"]; time.sleep(0.2)
+    now = e.state(); assert not now["playing"] and now["playhead"] == at and now["project"] == before["project"], now
+    # The playhead is still good for placing it, also while it's shown.
+    click_button(e, "Add at playhead"); wait_for(lambda: len(e.state()["project"]["clips"]) == 2)
+    assert preview(e) and near(e.state()["project"]["clips"][-1]["start"], at)
+    e.poke("key", "escape"); wait_for(lambda: alike(middle(e), (0, 0, 255))); e.do("undo"); wait_for(lambda: alike(middle(e), red)); e.do("check")
+
+
+def test_preview_kinds(e):
+    """Scripts, pictures and sounds too. One takes the place of the other."""
+    e.write("clips/green.blood", SCRIPT.replace("0xff0000", "0x00ff00")); e.do("library", "import", "clips/green.blood")
+    subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "color=cyan:size=640x360", "-frames:v", "1", e.dir + "/library/card.png"], check=True)
+    e.sound("library/bell.wav", 2)
+    before = e.state()["project"]
+    open_library(e, "Play library/green.blood")
+    click_button(e, "Play library/green.blood"); wait_for(lambda: preview(e)["at"] > 0); assert alike(middle(e), (0, 255, 0)) and preview(e)["length"] == 4
+    click_button(e, "View library/card.png"); wait_for(lambda: preview(e)["src"] == "library/card.png" and preview(e)["ready"]); wait_for(lambda: alike(middle(e), (0, 255, 255)))
+    # There's nothing to play in a picture.
+    assert not shows(e, "Play preview") and not preview(e)["playing"]
+    e.poke("key", "space"); assert not preview(e)["playing"] and not e.state()["playing"]
+    click_button(e, "Play library/bell.wav"); wait_for(lambda: preview(e)["at"] > 0.1); is_near("length", preview(e)["length"], 2, 0.05)
+    # What an agent draws for itself is the video, whatever is being watched.
+    assert alike(pixel(e.still(1), 320, 180), (255, 0, 0))
+    # A command that goes somewhere in the video shows it.
+    e.do("seek", 2); wait_for(lambda: preview(e) is None and alike(middle(e), (255, 0, 0)))
+    click_button(e, "View library/card.png"); wait_for(lambda: preview(e)); click_button(e, "View library/card.png"); wait_for(lambda: preview(e) is None)
+    assert e.state()["project"] == before; e.do("check")
+
+
+def test_preview_errors(e):
+    """What can't be played says why, and neither the timeline nor the next preview suffers from it."""
+    subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "nullsrc=size=640x360,geq=random(1)*255:128:128", "-frames:v", "1", e.dir + "/noise.png"], check=True)
+    os.makedirs(e.dir + "/library", exist_ok=True)
+    e.write("library/a.mp4", "not a video"); e.write("library/b.wav", "not a sound"); e.write("library/c.png", "not a picture")
+    e.write("library/d.blood", SCRIPT.replace("p.box", "p.bax"))
+    open_library(e, "Play library/d.blood")
+    for button, why in (("Play library/a.mp4", "can't be played"), ("Play library/b.wav", "no sound"), ("View library/c.png", "isn't a picture"), ("Play library/d.blood", "line 5")):
+        click_button(e, button); wait_for(lambda: preview(e)["src"] in button and why in preview(e)["error"])
+        assert not preview(e)["playing"] and not shows(e, "Play preview") and shows(e, "Close preview") and e.dir not in preview(e)["error"], preview(e)
+    assert "All is well" in e.do("check")
+    # Mended while it's open, it goes on by itself.
+    e.write("library/d.blood", SCRIPT.replace("0xff0000", "0x00ff00")); wait_for(lambda: preview(e)["error"] == "" and alike(middle(e), (0, 255, 0)))
+    # It begins like a picture and breaks off. What comes after it still has to work.
+    with open(e.dir + "/noise.png", "rb") as f: half = f.read()
+    with open(e.dir + "/library/c.png", "wb") as f: f.write(half[:len(half) // 3])
+    click_button(e, "View library/c.png"); wait_for(lambda: preview(e)["src"] == "library/c.png" and (preview(e)["ready"] or preview(e)["error"]))
+    e.poke("key", "escape"); wait_for(lambda: alike(middle(e), (255, 0, 0)))
+    movie(e, "library/a.mp4", seconds=1); click_button(e, "Play library/a.mp4"); wait_for(lambda: preview(e)["at"] > 0); assert alike(middle(e), (0, 0, 255))
+    # Gone while it's shown.
+    os.remove(e.dir + "/library/a.mp4"); wait_for(lambda: "There's no file" in preview(e)["error"])
+    e.poke("key", "escape"); wait_for(lambda: alike(middle(e), (255, 0, 0))); assert "All is well" in e.do("check")
+
+
+def test_preview_loading(e):
+    """A long sound takes a moment to read. Until then it waits at the beginning, and it can be closed."""
+    os.makedirs(e.dir + "/library", exist_ok=True)
+    subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "sine=440:duration=1200", "-b:a", "64k", e.dir + "/library/talk.mp3"], check=True)
+    open_library(e, "Play library/talk.mp3")
+    click_button(e, "Play library/talk.mp3"); q = preview(e); assert not q["ready"] and q["at"] == 0 and q["error"] == "", q
+    e.poke("key", "escape"); wait_for(lambda: preview(e) is None)
+    click_button(e, "Play library/talk.mp3"); wait_for(lambda: preview(e)["at"] > 0, 20); assert preview(e)["ready"]
+
+
+def test_preview_task(e):
+    """There's nothing to play while an agent makes it. Then there is, without a place on the timeline."""
+    t = e.task("start", "A clip", "--output", "clip.mp4"); src = t["versions"][0]["src"]
+    open_library(e, "Add at playhead"); assert not shows(e, f"Play {src}")
+    movie(e, f"library/{t['id']}/.v1/clip.mp4", seconds=2); e.write(t["versions"][0]["runId"], "completed"); wait_for(lambda: shows(e, f"Play {src}"))
+    click_button(e, f"Play {src}"); wait_for(lambda: preview(e)["at"] > 0); assert alike(middle(e), (0, 0, 255))
+    assert len(e.state()["project"]["clips"]) == 1
+
+
 def test_new_asset_kinds(e):
     """Each kind of asset gets the file it needs, and its agent hears what the words don't say."""
     for words, kind, name, hint in [("A streamer gasps and grins", "Video", "streamer-gasps-grins.mp4", "640x360"),
@@ -1691,6 +1809,15 @@ def test_tabs_switch(w):
     assert b.file()["clips"][0]["start"] == 0.5
     c.do("close"); w.window.wait(10); assert w.window.returncode == 0
     assert w.tabs() == []
+
+def test_tabs_preview(w):
+    """What's watched in one tab ends when somebody goes to another."""
+    a, b = w.project("a"), w.project("b", "0x00ff00"); movie(a, "library/walk.mp4")
+    w.open(b); w.open(a); w.shows(a)
+    open_library(a, "Play library/walk.mp4"); click_button(a, "Play library/walk.mp4"); wait_for(lambda: preview(a)["at"] > 0)
+    w.click(a, "Tab " + os.path.basename(b.dir)); w.shows(b); wait_for(lambda: alike(middle(b), (0, 255, 0))); assert preview(a) is None and preview(b) is None
+    b.poke("key", "tab", "ctrl"); w.shows(a); wait_for(lambda: alike(middle(a), (255, 0, 0)))
+
 
 def test_tabs_open(w):
     """A project is in one tab at most. Agents open theirs behind."""
