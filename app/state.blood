@@ -17,6 +17,9 @@ pub enum Msg {
     Reveal { src: str }
     Retry { task: str }
     /// What somebody writes under New asset, and what kind of file it should be.
+    Browse { path: str }
+    MoveAsset { key: str }
+    FolderName { name: str }
     OrderWords { words: str }
     OrderKind { end: str }
     Do { what: Act }
@@ -29,10 +32,10 @@ pub enum Msg {
 }
 
 @derive(Copy, Eq)
-pub enum Act { Play, First, Last, Back, On, BackMore, OnMore, Quieter, Louder, ResetVolume, MuteClip, Split, Delete, CloseGap, Twice, Undo, Redo, In, Out, Fit, New, Export, Nothing, Snap, Allow, LocalAssets, GlobalAssets, Catalog, Folder, Terminal, NewTab, CopyTab, EndTab, NextTab, TabBefore, Order, SendOrder }
+pub enum Act { Play, First, Last, Back, On, BackMore, OnMore, Quieter, Louder, ResetVolume, MuteClip, Split, Delete, CloseGap, Twice, Undo, Redo, In, Out, Fit, New, Export, Nothing, Snap, Allow, LocalAssets, GlobalAssets, Catalog, Folder, Terminal, NewTab, CopyTab, EndTab, NextTab, TabBefore, Order, SendOrder, NewFolder, SaveFolder, RemoveFolder }
 
 /// What the window asks of the part that can reach files and other programs.
-pub enum Wish { Promote { src: str }, Allow, New, Export, Seek, Folder, CopyBlock { id: str, split: bool }, BloodAction { src: str, what: str }, Reveal { src: str }, UseAsset { src: str, replace: bool }, Retry { task: str }, Order { words: str, end: str }, Tab { i: u64 }, CloseTab { i: u64 }, OpenTab, CopyTab }
+pub enum Wish { Promote { src: str }, Organize { remove: bool }, Allow, New, Export, Seek, Folder, CopyBlock { id: str, split: bool }, BloodAction { src: str, what: str }, Reveal { src: str }, UseAsset { src: str, replace: bool }, Retry { task: str }, Order { words: str, end: str }, Tab { i: u64 }, CloseTab { i: u64 }, OpenTab, CopyTab }
 
 @derive(Copy, Eq)
 pub enum Part { All, Start, End }
@@ -76,6 +79,12 @@ pub struct Ui {
     files: Vec<FileNote> = []
     globals: bool = false
     catalog: bool = false
+    folders: Vec<str> = []
+    folder: str = ""
+    naming: bool = false
+    folder_focus: bool = false
+    folder_name: str = ""
+    moving: str = ""
     assets: Vec<Asset> = []
     order: Order = Order {}
     /// What tasks haven't delivered yet, for blocks that show it or wait for it.
@@ -178,6 +187,9 @@ pub fn Ui.on(mut u: Ui, move m: Msg) {
         }
         .Reveal { src } => u.wishes.push(.Reveal { src: src.clone() })
         .Retry { task } => u.wishes.push(.Retry { task: task.clone() })
+        .Browse { path } => { u.folder = path.clone(); u.naming = false }
+        .MoveAsset { key } => { u.moving = key.clone(); u.naming = false; u.order.open = false }
+        .FolderName { name } => u.folder_name = name.clone()
         .OrderWords { words } => u.order.words = words.clone()
         .OrderKind { end } => u.order.end = end.clone()
         .BloodAction { src, what } => u.wishes.push(.BloodAction { src: src.clone(), what: what.clone() })
@@ -267,7 +279,10 @@ pub fn Ui.act(mut u: Ui, what: Act) {
         .GlobalAssets => u.globals = true
         .Catalog => u.catalog = !u.catalog
         .Folder => u.wishes.push(.Folder)
-        .Order => { u.order.open = !u.order.open; u.order.want_focus = u.order.open }
+        .NewFolder => { u.naming = !u.naming; u.folder_focus = u.naming; u.folder_name = ""; u.order.open = false }
+        .SaveFolder => u.wishes.push(.Organize { remove: false })
+        .RemoveFolder => u.wishes.push(.Organize { remove: true })
+        .Order => { u.naming = false; u.moving = ""; u.order.open = !u.order.open; u.order.want_focus = u.order.open }
         .SendOrder => {
             if u.order.words.trim().len() == 0 { u.tell("Say what the asset should be first.", true); u.order.want_focus = true; return }
             u.wishes.push(.Order { words: u.order.words.clone(), end: u.order.end.clone() })

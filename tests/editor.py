@@ -834,6 +834,98 @@ def test_terminal_library(e):
     assert "library/bell.wav" in e.do("library")
 
 
+def make_folder(e, name):
+    click_button(e, "New folder")
+    wait_for(lambda: shows(e, "Folder name"))
+    click_button(e, "Folder name")
+    e.poke("text", name)
+    click_button(e, "Create")
+    wait_for(lambda: shows(e, "▸  " + name))
+
+
+def test_library_folders(e):
+    """Move an already placed asset into nested folders, reopen, place again and move back."""
+    e.sound("sounds/bell.wav", 1)
+    e.do("library", "import", "sounds/bell.wav")
+    click_button(e, "Project library")
+    wait_for(lambda: shows(e, "Add at playhead"))
+    click_button(e, "Add at playhead")
+    before = e.state()["project"]
+    make_folder(e, "Audio")
+    for invalid in ["audio", "../escape"]:
+        click_button(e, "New folder")
+        click_button(e, "Folder name")
+        e.poke("text", invalid)
+        click_button(e, "Create")
+        assert shows(e, "Folder name")
+        click_button(e, "Cancel")
+    click_button(e, "Move")
+    click_button(e, "▸  Audio")
+    make_folder(e, "Bells")
+    click_button(e, "▸  Bells")
+    click_button(e, "Move here")
+    wait_for(lambda: shows(e, "Add at playhead"))
+    assert e.state()["project"] == before
+    click_button(e, "Up")
+    assert not shows(e, "Move")
+    e.do("close")
+    e.window.wait(10)
+    e.window.stdout.close()
+    e.open()
+    click_button(e, "Project library")
+    wait_for(lambda: shows(e, "▸  Audio"))
+    assert not shows(e, "Add at playhead")
+    click_button(e, "▸  Audio")
+    click_button(e, "▸  Bells")
+    click_button(e, "Add at playhead")
+    assert e.state()["project"]["clips"][-1]["src"] == "library/bell.wav"
+    e.do("undo")
+    click_button(e, "Move")
+    click_button(e, "Library / Audio/Bells")
+    click_button(e, "Move here")
+    wait_for(lambda: shows(e, "Move"))
+    click_button(e, "▸  Audio")
+    click_button(e, "▸  Bells")
+    click_button(e, "Remove empty folder")
+    wait_for(lambda: not shows(e, "▸  Bells"))
+    assert e.state()["project"] == before
+
+
+def test_folder_versions(e):
+    """New assets inherit the folder. Moving one version carries the whole task."""
+    click_button(e, "Project library")
+    click_button(e, "New folder")
+    wait_for(lambda: shows(e, "Folder name"))
+    e.poke("text", "Cards")
+    e.poke("key", "enter")
+    wait_for(lambda: shows(e, "▸  Cards"))
+    click_button(e, "▸  Cards")
+    ask_for(e, "Red card", "Script")
+    click_button(e, "Create asset")
+    wait_for(lambda: tasks(e) and tasks(e)[0]["versions"][0]["status"] == "running")
+    task = tasks(e)[0]
+    v = task["versions"][0]
+    wait_for(lambda: shows(e, "Add at playhead"))
+    click_button(e, "Add at playhead")
+    e.write(f'library/{task["id"]}/.v1/{task["name"]}', SCRIPT)
+    e.write(v["runId"], "completed")
+    wait_for(lambda: not e.state()["loading"])
+    e.task("iterate", task["id"], "Make it blue")
+    def rows(): return json.loads(e.do("library", "--json"))
+    assert [a["folder"] for a in rows()] == ["Cards", "Cards"]
+    wait_for(lambda: shows(e, "Replace"))
+    click_button(e, "Move")
+    click_button(e, "Up")
+    click_button(e, "Move here")
+    wait_for(lambda: shows(e, "Replace"))
+    assert [a.get("folder", "") for a in rows()] == ["", ""]
+    assert e.state()["project"]["clips"][-1]["src"] == v["src"]
+    click_button(e, "Replace")
+    assert e.state()["project"]["clips"][-1]["src"] == rows()[0]["src"]
+    e.do("undo")
+    assert e.state()["project"]["clips"][-1]["src"] == v["src"]
+
+
 def test_library(e):
     """Loose files, collision-free imports, explicit placement and isolation across projects."""
     e.sound("one/same.wav", 1)
