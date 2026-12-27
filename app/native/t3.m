@@ -52,21 +52,27 @@ id<BLController> bl_controller(NSString *name, NSString *project) {
     return nil;
 }
 
+// One T3 project for all videos. It has to be there itself, or its path would pick a project around it.
+- (BOOL)add:(NSString *)home title:(NSString *)title error:(NSString **)error {
+    NSString *why;
+    if ([self call:title ? @[@"project", @"add", @"--title", title, home] : @[@"project", @"add", home] error:&why] ||
+        [why containsString:@"ProjectAlreadyExistsError"] || [why containsString:@"already exists"]) return YES;
+    *error = why;
+    return NO;
+}
+
 - (NSDictionary *)start:(NSString *)message options:(NSDictionary *)options error:(NSString **)error {
-    // One T3 project for all videos. It has to be there itself, or its path would pick a project around it.
-    NSString *home = options[@"home"], *why;
-    NSArray *add = options[@"homeTitle"] ? @[@"project", @"add", @"--title", options[@"homeTitle"], home] : @[@"project", @"add", home];
-    if (![self call:add error:&why] &&
-        ![why containsString:@"ProjectAlreadyExistsError"] && ![why containsString:@"already exists"]) {
-        *error = why;
-        return nil;
-    }
+    NSString *home = options[@"home"];
+    if (![self add:home title:options[@"homeTitle"] error:error]) return nil;
     NSMutableArray *args = [@[@"thread", @"start", @"--json", @"--title", options[@"title"]] mutableCopy];
     if ([options[@"model"] length]) [args addObjectsFromArray:@[@"--provider", options[@"provider"], @"--model", options[@"model"]]];
     [args addObjectsFromArray:@[home, message]];
     NSDictionary *started = [self json:args error:error];
     if (!started && [*error containsString:@"no default model"])
-        *error = @"No model is chosen. See: bloodline task model\nT3 Code has no default for this. bloodline task model <provider> <model> sets one for all videos, and task retry takes --provider <id> --model <slug> for this task alone.";
+        *error = @"No model is chosen. Pick one with Change model, or see: bloodline task model\nT3 Code has no default for this. bloodline task model <provider> <model> sets one for all videos, and task retry takes --provider <id> --model <slug> for this task alone.";
+    // What agents of T3 could do about it is no help here.
+    NSRange tail = started ? NSMakeRange(NSNotFound, 0) : [*error rangeOfString:@"; orchestrator_capabilities"];
+    if (tail.location != NSNotFound) *error = [[*error substringToIndex:tail.location] stringByAppendingString:@"."];
     return started;
 }
 
@@ -105,7 +111,30 @@ id<BLController> bl_controller(NSString *name, NSString *project) {
     return answer;
 }
 
-// The T3 CLI can't list models. What its threads ran on is known to work, and a wrong name gets T3's own list.
+// The T3 CLI can't list models. But it refuses a name that a provider doesn't have, before it makes a thread, and then
+// says which there are: "Advertised models: a, b, c and 2 more; …". No model is called `?`.
+- (NSArray *)modelsOf:(NSArray *)providers in:(NSString *)home title:(NSString *)title error:(NSString **)error {
+    if (![self add:home title:title error:error]) return @[];
+    NSMutableArray *found = [NSMutableArray array];
+    for (NSUInteger i = 0; i < providers.count; i++) [found addObject:NSNull.null];
+    dispatch_apply(providers.count, dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^(size_t i) { @autoreleasepool {
+        NSString *why;
+        [self call:@[@"thread", @"start", @"--json", @"--title", @"Which models are there?", @"--provider", providers[i], @"--model", @"?", home, @"Bloodline only asks which models there are. There's nothing to do."] error:&why];
+        NSRange at = [why rangeOfString:@"Advertised models: "];
+        if (at.location == NSNotFound) return;
+        NSString *list = [[why substringFromIndex:NSMaxRange(at)] componentsSeparatedByCharactersInSet:NSCharacterSet.newlineCharacterSet].firstObject;
+        list = [[list componentsSeparatedByString:@";"].firstObject stringByTrimmingCharactersInSet:[NSCharacterSet characterSetWithCharactersInString:@" ."]];
+        NSRange rest = [list rangeOfString:@" and [0-9]+ more$" options:NSRegularExpressionSearch];
+        int more = rest.location == NSNotFound ? 0 : [[list substringFromIndex:rest.location + 5] intValue];
+        if (more) list = [list substringToIndex:rest.location];
+        NSDictionary *one = @{@"provider":providers[i], @"models":[list componentsSeparatedByString:@", "], @"more":@(more)};
+        @synchronized (found) { found[i] = one; }
+    } });
+    [found removeObject:NSNull.null];
+    return found;
+}
+
+// What its threads ran on is known to work.
 - (NSArray *)modelsUsedIn:(NSArray *)folders {
     NSMutableArray *all = [NSMutableArray array];
     for (NSString *folder in folders) {

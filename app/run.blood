@@ -238,6 +238,8 @@ pub fn edit(home: Home, others: Session, shared: bool, quiet: bool, hidden: bool
                 } catch { Oops { said } => tabs[front].u.tell(said, true) }
                 news = true
             }
+            n = Mac.picked_files(mut ask)
+            if n > 0 { tabs[front].u.import_files(std.text.from_utf8_slice(ask[0..n]) ?? ""); news = true }
             let at: Vec<f32> = [0.0, 0.0]
             n = Mac.dropped(mut ask, mut at)
             if n > 0 { tabs[front].u.drop_files(std.text.from_utf8_slice(ask[0..n]) ?? "", at[0], at[1]); news = true }
@@ -268,6 +270,7 @@ pub fn edit(home: Home, others: Session, shared: bool, quiet: bool, hidden: bool
             Mac.seat(seat)
             Mac.term_close()
             Mac.job_stop(1u32)
+            Mac.job_stop(ERRAND)
             Mac.unlisten()
             try { let _ = tabs.remove(i)? } catch { _ => () }
             if front > i { front -= 1 }
@@ -313,6 +316,14 @@ pub fn edit(home: Home, others: Session, shared: bool, quiet: bool, hidden: bool
                 scene.input_with(mut tabs[front].u, .Focus { id }, { u, mut v => draw(u, mut v) }, { mut u, move m, move c => u.on(move m); c })
             }
         }
+        if tabs[front].u.focus.len() > 0 {
+            let id = ui.key("window")
+            for part in tabs[front].u.focus.split("/") { id = id.child(part) }
+            if scene.control(id).is_some() {
+                tabs[front].u.focus = ""
+                scene.input_with(mut tabs[front].u, .Focus { id }, { u, mut v => draw(u, mut v) }, { mut u, move m, move c => u.on(move m); c })
+            }
+        }
         if tabs[front].u.folder_focus {
             let id = ui.key("window").child("stage").child("assets").child("naming").child("name")
             if scene.control(id).is_some() {
@@ -334,6 +345,7 @@ pub fn edit(home: Home, others: Session, shared: bool, quiet: bool, hidden: bool
         Mac.seat(tabs[i].seat)
         Mac.term_close()
         Mac.job_stop(1u32)
+        Mac.job_stop(ERRAND)
         if tabs[i].u.e.rev != tabs[i].u.saved { try { tabs[i].u.save()? } catch { Oops { said } => trouble = said.clone() } }
     }
     if trouble.len() > 0 { fail oops(trouble) }
@@ -369,10 +381,11 @@ priv fn Tab.grant(mut t: Tab, move x: Wish, hidden: bool) needs { std.sys.Fs, st
             // A second press can come before the first one is done.
             if !t.u.order.open { return }
             try {
-                let name = t.u.order_asset(t.home.root, words, end)?
-                t.u.order = Order { end: end.clone() }
+                let place = t.u.order.place
+                let name = t.u.order_asset(t.home.root, words, end, place)?
+                t.u.order = Order { end: end.clone(), place }
                 t.looked_ns = 0
-                t.u.tell("An agent is making $name. Its row in the library says how far it is.", false)
+                t.u.tell("An agent is making $name. ${if place { "Its block and its row say" } else { "Its row in the library says" }} how far it is.", false)
             } catch { Oops { said } => t.u.tell(said, true) }
         }
         .Organize { remove } => {
@@ -400,6 +413,19 @@ priv fn Tab.grant(mut t: Tab, move x: Wish, hidden: bool) needs { std.sys.Fs, st
             let cmd = if replace { Words { all: ["set", t.u.pick.clone(), "src=$src"] } } else { Words { all: ["add", src.clone()] } }
             try { let _ = t.u.command(cmd)? } catch { Oops { said } => t.u.tell(said, true) }
         }
+        .Look => { t.u.read_usual(); let _ = t.u.look() }
+        .Asset { what } => {
+            try { t.u.asset_do(t.home.root, what)?; t.looked_ns = 0 } catch { Oops { said } => t.u.tell(said, true) }
+            if t.u.refresh_pending() { t.drawn = -1i64 }
+        }
+        .Usual { model } => { try { t.u.usual_model(t.home.root, model)? } catch { Oops { said } => t.u.tell(said, true) } }
+        .Run { words } => { try { let said = t.u.command(Words { all: words.clone() })?; if words[0] == "track" { t.u.tell(said, false) }; t.u.renamed(words) } catch { Oops { said } => t.u.tell(said, true) } }
+        .ChangeBlock { id, words } => {
+            try { t.u.change_block(t.home.root, id, words)?; t.u.look_at.change = ""; t.looked_ns = 0 } catch { Oops { said } => t.u.tell(said, true) }
+            if t.u.refresh_pending() { t.drawn = -1i64 }
+        }
+        .Import => { if !hidden { Mac.pick_files() } }
+        .StopExport => { if t.u.exporting.is_some() { Mac.job_stop(1u32); t.u.exporting = .None; t.u.tell("The export was stopped, so its movie isn't complete.", false) } }
         .Allow => t.u.allow()
         .New => {
             let why: Option<str> = try { let _ = t.u.command(words_of(["new", "scene"]))?; .None } catch { Oops { said } => .Some(said.clone()) }
@@ -416,6 +442,9 @@ priv fn Tab.grant(mut t: Tab, move x: Wish, hidden: bool) needs { std.sys.Fs, st
         _ => ()
     }
 }
+
+/// A block or a track with another name stays chosen.
+priv fn Ui.renamed(mut u: Ui, words: Vec<str>) { if words.len() == 3 && words[0] == "set" && words[2].starts_with("id=") && u.pick == words[1] { u.pick = words[2][3..words[2].len()].clone() } }
 
 /// Files that somebody dropped on the window. On the timeline they go where they were dropped, and anywhere else to the playhead.
 priv fn Ui.drop_files(mut u: Ui, names: str, x: f32, y: f32) needs { Mac, std.sys.Fs } {
@@ -505,6 +534,8 @@ priv fn where_label(scene: ui.Scene<Msg>, label: str) -> str fails { Oops } {
 /// Presses in the window that come from a test: `poke down 100 200`, `poke move 120 200`, `poke up 120 200`, `poke key space`.
 priv fn poke(mut scene: ui.Scene<Msg>, mut u: Ui, w: Words) fails { Oops } {
     let what = w.at(1)
+    // What somebody picks in the panel for files.
+    if what == "pick" { u.import_files(w.at(2)); return }
     let x = (std.num.parse_f64(w.at(2)) ?? 0.0).to_f32()
     let y = (std.num.parse_f64(w.at(3)) ?? 0.0).to_f32()
     let e: ui.Input = if what == "down" { .Down { x, y } } else if what == "move" { .Move { x, y } } else if what == "up" { .Up { x, y } }

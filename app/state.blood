@@ -19,8 +19,19 @@ pub enum Msg {
     BloodAction { src: str, what: str }
     Reveal { src: str }
     Retry { task: str }
-    /// Opens the terminal with the command that shows a task's question and asks for the answer.
+    /// Opens the asset of a task, where its question can be answered.
     Answer { task: str }
+    /// All about one asset: opens it, writes in one of its fields, and presses its buttons.
+    OpenAsset { src: str }
+    Write { slot: Slot, words: str }
+    Sheet { what: Sheet }
+    PickModel { model: str }
+    /// The panel at the right: a command, what somebody writes into a field of it, and Return or Escape there.
+    Run { words: Vec<str> }
+    Jot { name: str, words: str }
+    KeepJot
+    DropJot
+    Wanted { words: str }
     /// What somebody writes under New asset, and what kind of file it should be.
     Browse { path: str }
     MoveAsset { key: str }
@@ -37,10 +48,10 @@ pub enum Msg {
 }
 
 @derive(Copy, Eq)
-pub enum Act { Play, First, Last, Back, On, BackMore, OnMore, Quieter, Louder, ResetVolume, MuteClip, Split, Delete, CloseGap, Twice, Undo, Redo, In, Out, Fit, New, Export, Nothing, Snap, Allow, Catalog, Folder, Terminal, NewTab, CopyTab, EndTab, NextTab, TabBefore, Order, SendOrder, NewFolder, SaveFolder, RemoveFolder, PreviewPlay, PreviewEnd }
+pub enum Act { Play, First, Last, Back, On, BackMore, OnMore, Quieter, Louder, ResetVolume, MuteClip, Split, Delete, CloseGap, Twice, Undo, Redo, In, Out, Fit, New, Export, Nothing, Snap, Allow, Catalog, Folder, Terminal, NewTab, CopyTab, EndTab, NextTab, TabBefore, Order, SendOrder, NewFolder, SaveFolder, RemoveFolder, PreviewPlay, PreviewEnd, Inspector, Effects, Measure, ChangeBlock, Import, StopExport, Watch, PlaceOrder }
 
 /// What the window asks of the part that can reach files and other programs.
-pub enum Wish { Organize { remove: bool }, Allow, New, Export, Seek, Folder, CopyBlock { id: str, split: bool }, BloodAction { src: str, what: str }, Reveal { src: str }, UseAsset { src: str, replace: bool }, Retry { task: str }, Order { words: str, end: str }, Tab { i: u64 }, CloseTab { i: u64 }, OpenTab, CopyTab }
+pub enum Wish { Organize { remove: bool }, Allow, New, Export, Seek, Folder, CopyBlock { id: str, split: bool }, BloodAction { src: str, what: str }, Reveal { src: str }, UseAsset { src: str, replace: bool }, Retry { task: str }, Order { words: str, end: str }, Tab { i: u64 }, CloseTab { i: u64 }, OpenTab, CopyTab, Look, Asset { what: Sheet }, Usual { model: str }, Run { words: Vec<str> }, ChangeBlock { id: str, words: str }, Import, StopExport }
 
 @derive(Copy, Eq)
 pub enum Part { All, Start, End }
@@ -94,6 +105,13 @@ pub struct Ui {
     previews: u32 = 0u32
     assets: Vec<Asset> = []
     order: Order = Order {}
+    /// The asset that's open in the library, the models to choose from, and what's on its way to T3 Code.
+    detail: Detail = Detail {}
+    models: Models = Models {}
+    errands: Vec<Errand> = []
+    look_at: Inspector = Inspector {}
+    /// The control that gets the keys as soon as it's there: its keys below the window, with / between them.
+    focus: str = ""
     /// What tasks haven't delivered yet, for blocks that show it or wait for it.
     pending: Vec<Ghost> = []
     peak: f32 = 0.0
@@ -104,6 +122,8 @@ pub struct Ui {
     bad: bool = false
     /// How far an export is, from 0 to 1.
     exporting: Option<f64> = .None
+    /// The movie that came of the last one, as a file of this project.
+    movie: str = ""
     wishes: Vec<Wish> = []
     /// Is this an open editor, or a command that works on the file alone?
     open: bool = false
@@ -159,6 +179,8 @@ pub fn Ui.x_of(u: Ui, t: f64) -> f64 { (t - u.left) * u.zoom }
 // ── What a press does ────────────────────────────────────────────────────────────────────────
 
 pub fn Ui.on(mut u: Ui, move m: Msg) {
+    // What's in a field counts as soon as somebody does something else.
+    if !(m is .Jot { .. } | .DropJot | .Scroll { .. } | .Do { .. }) || (m is .Do { what } && !(what is .Nothing)) { u.keep_jot() }
     // From the press to the release, everything is one step back.
     let grip: Option<ui.DragKind> = match m { .Block { ev, .. } => .Some(ev.kind), .Place { ev, .. } => .Some(ev.kind), _ => .None }
     if grip is .Some(k) { if k is .Start { u.e.holding = true; u.e.tag = "" } }
@@ -194,12 +216,16 @@ pub fn Ui.on(mut u: Ui, move m: Msg) {
         }
         .Reveal { src } => u.wishes.push(.Reveal { src: src.clone() })
         .Retry { task } => u.wishes.push(.Retry { task: task.clone() })
-        .Answer { task } => {
-            if !u.term.open { u.act(.Terminal) } else { u.term.want_focus = true }
-            // Return is for the person, because something else may be running in there.
-            u.term.typed.push("bloodline task answer $task")
-            u.tell("Press Return in the terminal to read the question and answer it.", false)
-        }
+        .Answer { task } => u.open_task(task)
+        .OpenAsset { src } => u.open_asset(src)
+        .Write { slot, words } => u.write(slot, words)
+        .Sheet { what } => u.sheet(what)
+        .PickModel { model } => u.pick_model(model)
+        .Run { words } => u.wishes.push(.Run { words: words.clone() })
+        .Jot { name, words } => u.jot(name, words)
+        .KeepJot => ()
+        .DropJot => u.look_at.name = ""
+        .Wanted { words } => u.look_at.change = words.clone()
         .Browse { path } => { u.folder = path.clone(); u.naming = false }
         .MoveAsset { key } => { u.moving = key.clone(); u.naming = false; u.order.open = false }
         .FolderName { name } => u.folder_name = name.clone()
@@ -214,7 +240,7 @@ pub fn Ui.on(mut u: Ui, move m: Msg) {
             if u.preview is .Some(q) { let t = part.to_f64() * q.long; u.preview_to(t) }
         }
         .PreviewStep { by } => u.preview_step(by)
-        .Choose { id } => u.pick = id.clone()
+        .Choose { id } => { if u.pick != id { u.look_at.change = "" }; u.pick = id.clone() }
         .Tab { i } => u.wishes.push(.Tab { i })
         .CloseTab { i } => u.wishes.push(.CloseTab { i })
         .Do { what } => u.act(what)
@@ -294,6 +320,14 @@ pub fn Ui.act(mut u: Ui, what: Act) {
             u.pick = ""
         }
         .Snap => u.snap = !u.snap
+        .Inspector => u.look_at.open = !u.look_at.open
+        .Effects => u.look_at.adding = !u.look_at.adding
+        .Measure => { if !u.at_it("levels") { u.errands.push(Errand { kind: "levels", about: "levels", args: ["levels"] }) } }
+        .ChangeBlock => u.wishes.push(.ChangeBlock { id: u.pick.clone(), words: u.look_at.change.clone() })
+        .Import => u.wishes.push(.Import)
+        .StopExport => u.wishes.push(.StopExport)
+        .Watch => { if u.movie.len() > 0 { let m = u.movie.clone(); u.preview = .None; u.preview_open(m) } }
+        .PlaceOrder => u.order.place = !u.order.place
         .PreviewPlay => u.preview_play()
         .PreviewEnd => u.preview = .None
         .Catalog => u.catalog = !u.catalog
@@ -301,7 +335,7 @@ pub fn Ui.act(mut u: Ui, what: Act) {
         .NewFolder => { u.naming = !u.naming; u.folder_focus = u.naming; u.folder_name = ""; u.order.open = false }
         .SaveFolder => u.wishes.push(.Organize { remove: false })
         .RemoveFolder => u.wishes.push(.Organize { remove: true })
-        .Order => { u.naming = false; u.moving = ""; u.order.open = !u.order.open; u.order.want_focus = u.order.open }
+        .Order => { u.naming = false; u.moving = ""; u.detail = Detail {}; u.models.open = false; u.order.open = !u.order.open; u.order.want_focus = u.order.open; u.wishes.push(.Look) }
         .SendOrder => {
             if u.order.words.trim().len() == 0 { u.tell("Say what the asset should be first.", true); u.order.want_focus = true; return }
             u.wishes.push(.Order { words: u.order.words.clone(), end: u.order.end.clone() })

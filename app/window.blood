@@ -50,6 +50,7 @@ pub fn draw(u: Ui, mut v: ui.View<Msg>) {
         v.row("stage", ui.Box { w: .Fill, h: .Fill }) { mut v =>
             if u.catalog { asset_list(mut v, u) }
             picture(mut v, u)
+            if u.look_at.open { inspector(mut v, u) }
         }
         timeline(mut v, u)
         if u.term.open { terminal(mut v, u) }
@@ -97,6 +98,7 @@ priv fn keys(mut v: ui.View<Msg>, u: Ui) {
     v.key(letter("0"), cmd, .Do { what: .Fit })
     v.key(letter("n"), no, .Do { what: .Snap })
     v.key(letter("l"), cmd, .Do { what: .Catalog })
+    v.key(letter("i"), cmd, .Do { what: .Inspector })
     v.key(letter("e"), cmd, .Do { what: .Export })
     v.key(letter("n"), cmd, .Do { what: .New })
     // A block in somebody's hand goes back first.
@@ -195,7 +197,12 @@ priv fn bar(mut v: ui.View<Msg>, u: Ui) {
         }
         v.row("right", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .End, gap: 4.0 }) { mut v =>
             press(mut v, "catalog", "Project library", "books.vertical", "Library", u.catalog, .Catalog)
-            if u.exporting is .Some(x) { say(mut v, "busy", "Exporting ${(x * 100.0).to_u64()}%", 12.5, FRESH, ui.FACE_MEDIUM) }
+            press(mut v, "inspector", "Inspector", "slider.horizontal.3", "Inspector", u.look_at.open, .Inspector)
+            if u.exporting is .Some(x) { press(mut v, "stop", "Stop the export", "stop.fill", "Exporting ${(x * 100.0).to_u64()}%", true, .StopExport) }
+            else {
+                if u.movie.len() > 0 { press(mut v, "movie", "Watch the exported movie", "play.rectangle", "", false, .Watch) }
+                press(mut v, "export", "Export the movie", "square.and.arrow.up", "Export", false, .Export)
+            }
         }
     }
 }
@@ -203,7 +210,7 @@ priv fn bar(mut v: ui.View<Msg>, u: Ui) {
 // ── The picture ──────────────────────────────────────────────────────────────────────────────
 
 priv fn picture(mut v: ui.View<Msg>, u: Ui) {
-    let room_w = std.num.max<f32>(u.w - 36.0 - (if u.catalog { 300.0 } else { 0.0 }), 80.0)
+    let room_w = std.num.max<f32>(u.w - 36.0 - (if u.catalog { 300.0 } else { 0.0 }) - (if u.look_at.open { SIDE } else { 0.0 }), 80.0)
     let room_h = std.num.max<f32>(u.h - TABS - BAR - u.timeline_h() - u.panel_h() - 28.0, 60.0)
     if u.preview is .Some(q) { preview_pane(mut v, u, q, room_w, room_h); return }
     let (pw, ph) = (u.e.p.width.to_f32(), u.e.p.height.to_f32())
@@ -220,7 +227,7 @@ priv fn picture(mut v: ui.View<Msg>, u: Ui) {
                 v.col("empty", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, gap: 8.0 }) { mut v =>
                     v.decorative()
                     say(mut v, "a", "Nothing here yet", 17.0, TEXT, ui.FACE_MEDIUM)
-                    say(mut v, "b", "Ask your agent for a video. It can read how with: bloodline help", 13.0, QUIET, ui.FACE_REGULAR)
+                    say(mut v, "b", "Drop files here, press New asset in the library, or ask your agent, who can read how with: bloodline help", 13.0, QUIET, ui.FACE_REGULAR)
                 }
             }
         }
@@ -460,11 +467,14 @@ priv fn block(mut v: ui.View<Msg>, u: Ui, c: Clip) {
             if wrong && tall > 40.0 && wide > 60.0 {
                 v.row("why", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: 8.0, right: 6.0, top: 22.0 } }) { mut v => v.decorative(); say(mut v, "t", said, 11.0, 0xffffff, ui.FACE_REGULAR) }
             }
-            let again = if ghost is .Some(g) { if g.failed() { g.task.clone() } else { "" } } else if update is .Some(g) { if g.failed() { g.task.clone() } else { "" } } else { "" }
-            if again.len() > 0 && wide > 90.0 && tall > 40.0 {
+            let failed = if ghost is .Some(g) { if g.failed() { g.task.clone() } else { "" } } else if update is .Some(g) { if g.failed() { g.task.clone() } else { "" } } else { "" }
+            if failed.len() > 0 && wide > 90.0 && tall > 40.0 {
                 v.col("again", ui.Box { w: .Fill, h: .Fill, align: .End, justify: .End, pad: ui.Insets.xy(6.0, 5.0) }) { mut v =>
+                  v.row("two", ui.Box { w: .Hug, h: .Fixed { pt: 20.0 }, gap: 5.0 }) { mut v =>
                     let small = v.style(ui.Style { radius: 5.0, bg: .Some(hue(RAISED)), hover_bg: .Some(hue(LINES)), font: ui.Font.sized(11.0, ui.FACE_MEDIUM), color: .Some(hue(TEXT)) })
-                    v.button_box("retry", "Retry", .Fixed { pt: 50.0 }, .Fixed { pt: 20.0 }, small, .Retry { task: again.clone() })
+                    v.button_box("retry", "Retry", .Fixed { pt: 50.0 }, .Fixed { pt: 20.0 }, small, .Retry { task: failed.clone() })
+                    if wide > 150.0 { v.button_box("details", "Details", .Fixed { pt: 58.0 }, .Fixed { pt: 20.0 }, small, .Answer { task: failed.clone() }) }
+                  }
                 }
             }
             let asking = if ghost is .Some(g) { if g.question.len() > 0 { g.task.clone() } else { "" } } else if update is .Some(g) { if g.question.len() > 0 { g.task.clone() } else { "" } } else { "" }
@@ -502,8 +512,11 @@ priv fn asset_list(mut v: ui.View<Msg>, u: Ui) {
             say(mut v, "name", "Library", 14.0, TEXT, ui.FACE_BOLD)
             v.spacer("gap", .Fill, .Fill)
             press(mut v, "make", "New asset", "plus", "New asset", u.order.open, .Order)
-            press(mut v, "finder", "Open library folder", "folder", "Finder", false, .Folder)
+            press(mut v, "import", "Import files into the library", "square.and.arrow.down", "", false, .Import)
+            press(mut v, "finder", "Open library folder", "folder", "", false, .Folder)
         }
+        if u.detail.src.len() > 0 { asset_sheet(mut v, u); return }
+        for x in u.errands { if x.kind == "import" { say(mut v, "importing", "Importing ${file_name(x.args[2])}…", 12.0, 0xffd23e, ui.FACE_MEDIUM); break } }
         let small = v.style(ui.Style { radius: 5.0, bg: .Some(faint(0xffffff, 0.07)), hover_bg: .Some(faint(0xffffff, 0.15)), font: ui.Font.sized(11.5, ui.FACE_MEDIUM), color: .Some(hue(TEXT)) })
         v.row("path", ui.Box { w: .Fill, h: .Fixed { pt: 26.0 }, gap: 5.0, align: .Center }) { mut v =>
             if u.folder.len() > 0 {
@@ -579,10 +592,11 @@ priv fn asset_list(mut v: ui.View<Msg>, u: Ui) {
                             v.row("file", ui.Box { w: .Fill, h: .Fill, align: .Center, gap: 6.0 }) { mut v =>
                                 v.decorative()
                                 v.system_symbol("icon", if loading { "hourglass" } else { symbol(a.src) }, 15.0, 11.0, ui.FACE_MEDIUM, ui.IconTint.Color { color: hue(tint(a.src)) })
-                                if a.version > 0 && a.id.len() >= 6 { say(mut v, "version", "${a.id[0..6]} · v${a.version}", 11.5, QUIET, ui.FACE_MONO) }
+                                if a.version > 0 { say(mut v, "version", "v${a.version}", 11.5, QUIET, ui.FACE_MONO) }
                                 say(mut v, "file", file_name(a.src), 12.5, TEXT, ui.FACE_MEDIUM)
                             }
                         }
+                        v.button_box("details", "Details", .Fixed { pt: 64.0 }, .Fill, small, .OpenAsset { src: a.src.clone() })
                         v.button_box("move", "Move", .Fixed { pt: 46.0 }, .Fill, small, .MoveAsset { key: if a.id.len() > 0 { a.id.clone() } else { file_name(a.src) } })
                     }
                     if asked { v.text_box("request", a.request, .Fill, .Fixed { pt: 16.0 }, v.style(ui.Style { font: ui.Font.sized(11.5, ui.FACE_REGULAR), color: .Some(hue(QUIET)) })) }
@@ -660,6 +674,8 @@ priv fn order_form(mut v: ui.View<Msg>, u: Ui) {
                 v.describe(if on { ui.SELECTED } else { 0u8 }, "")
             }
         }
+        v.button_box("place", if u.order.place { "✓ Place it at the playhead" } else { "Only in the library for now" }, .Fill, .Fixed { pt: 24.0 }, if u.order.place { picked_chip(mut v) } else { chip(mut v) }, .Do { what: .PlaceOrder })
+        model_row(mut v, u, u.models.usual, "Model")
         v.row("go", ui.Box { w: .Fill, h: .Fixed { pt: 26.0 }, gap: 6.0, align: .Center }) { mut v =>
             v.spacer("gap", .Fill, .Fill)
             let plain = v.style(ui.Style { radius: 5.0, bg: .Some(faint(0xffffff, 0.07)), hover_bg: .Some(faint(0xffffff, 0.15)), text_align: .Some(.Center), font: ui.Font.sized(11.5, ui.FACE_MEDIUM), color: .Some(hue(TEXT)) })

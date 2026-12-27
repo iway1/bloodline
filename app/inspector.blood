@@ -1,0 +1,293 @@
+/// The panel at the right: every value of the block, the track or the video that's chosen, with its effects and mistakes.
+///
+/// What it changes goes through the same commands as the terminal and agents, so the same rules hold, and undo works.
+namespace bloodline
+
+pub struct Inspector {
+    open: bool = false
+    /// The field that somebody is writing in: what it's about, which of its values, and the words until Return.
+    who: str = ""
+    name: str = ""
+    words: str = ""
+    /// The list of effects to add is open.
+    adding: bool = false
+    /// How this block should be different.
+    change: str = ""
+    /// What the last measuring of the loudness said.
+    levels: str = ""
+}
+
+pub const SIDE: f32 = 264.0
+
+/// What the panel is about: a block, a track or `video`.
+pub fn Ui.subject(u: Ui) -> str { if u.pick.len() > 0 && (u.e.p.clip(u.pick).is_some() || u.e.p.track(u.pick).is_some()) { u.pick.clone() } else { "video" } }
+
+// ── What a press does ────────────────────────────────────────────────────────────────────────
+
+/// Somebody writes in a field. It counts on Return, or as soon as they do anything else.
+pub fn Ui.jot(mut u: Ui, name: str, words: str) {
+    let who = u.subject()
+    if u.look_at.name != name || u.look_at.who != who { u.keep_jot() }
+    u.look_at.who = move who
+    u.look_at.name = name.clone()
+    u.look_at.words = words.clone()
+}
+
+/// Does what's in the field. `fx 2 threshold` is a knob of the second effect, and everything else a value.
+pub fn Ui.keep_jot(mut u: Ui) {
+    if u.look_at.name.len() == 0 { return }
+    let (who, name, words) = (u.look_at.who.clone(), u.look_at.name.clone(), u.look_at.words.trim().clone())
+    u.look_at.name = ""
+    if words == u.stands(who, name).trim() { return }
+    u.wishes.push(.Run { words: put_words(who, name, words) })
+}
+
+priv fn put_words(who: str, name: str, value: str) -> Vec<str> {
+    if name.starts_with("fx ") { let p = name.split(" "); ["fx", who.clone(), "set", p[1].clone(), "${p[2]}=$value"] } else { ["set", who.clone(), "$name=$value"] }
+}
+
+/// Where a value stands, in the words that `set` takes.
+priv fn Ui.stands(u: Ui, who: str, name: str) -> str {
+    if name.starts_with("fx ") {
+        let p = name.split(" ")
+        let all = u.e.effects_of(who) catch { _ => return "" }
+        let i = std.num.parse_u64(p[1]) ?? 0
+        return if i > 0 && i <= all.len() { short(all[i - 1].at(p[2])) } else { "" }
+    }
+    if who == "video" { return if name == "width" { "${u.e.p.width}" } else if name == "height" { "${u.e.p.height}" } else { "${u.e.p.fps}" } }
+    if u.e.p.track(who) is .Some(i) { return if name == "id" { who.clone() } else { short(u.e.p.tracks[i].volume) } }
+    let .Some(i) = u.e.p.clip(who) else { return "" }
+    let c = u.e.p.clips[i]
+    for (n, x) in [("start", c.start), ("length", c.length), ("from", c.from), ("speed", c.speed), ("x", c.x), ("y", c.y), ("scale", c.scale), ("turn", c.turn), ("opacity", c.opacity), ("fade_in", c.fade_in), ("fade_out", c.fade_out), ("volume", c.volume)] { if n == name { return short(x) } }
+    if name == "id" { return c.id.clone() }
+    if c.controls.lookup(name) is .Some(x) { return x.clone() }
+    for k in u.controls_of(c.src) { if k.name == name { return k.usual() } }
+    ""
+}
+
+/// What a script begins with, before anybody changes it.
+priv fn Control.usual(k: Control) -> str {
+    if k.kind == 1u32 { return k.color() }
+    if k.kind == 2u32 { return k.words.clone() }
+    if k.kind == 3u32 { return if k.value > 0.5 { "1" } else { "0" } }
+    short(k.value)
+}
+priv fn Control.color(k: Control) -> str {
+    let n = k.value.to_u64()
+    let o: str = "#"
+    let digits: str = "0123456789abcdef"
+    for i in 0..6u64 { let d = (n >> ((5 - i) * 4)) & 15; o.push(digits[d..d + 1]) }
+    o
+}
+priv fn Ui.controls_of(u: Ui, src: str) -> Vec<Control> {
+    let all: Vec<Control> = []
+    if u.e.controls.lookup(src) is .Some(list) { for k in list { all.push(Control { kind: k.kind, name: k.name.clone(), value: k.value, words: k.words.clone(), from: k.from, to: k.to }) } }
+    all
+}
+
+/// How far one press of plus goes.
+priv fn step_of(name: str, from: f64, to: f64) -> f64 {
+    for (n, s) in [("start", 0.1f64), ("length", 0.1f64), ("from", 0.1f64), ("speed", 0.1f64), ("x", 10.0f64), ("y", 10.0f64), ("scale", 0.05f64), ("turn", 5.0f64), ("opacity", 0.1f64), ("fade_in", 0.1f64), ("fade_out", 0.1f64), ("volume", 1.0f64)] { if n == name { return s } }
+    let span = to - from
+    if span > 2000.0 { 100.0 } else if span > 400.0 { 20.0 } else if span > 80.0 { 5.0 } else if span > 15.0 { 1.0 } else if span > 4.0 { 0.1 } else { 0.05 }
+}
+
+// ── What it looks like ───────────────────────────────────────────────────────────────────────
+
+pub fn inspector(mut v: ui.View<Msg>, u: Ui) {
+    let who = u.subject()
+    v.col("side", ui.Box { w: .Fixed { pt: SIDE }, h: .Fill, gap: 6.0, style: v.style(ui.Style { bg: .Some(hue(SURFACE)), pad: ui.Insets.xy(12.0, 8.0) }) }) { mut v =>
+        v.row("top", ui.Box { w: .Fill, h: .Fixed { pt: 28.0 }, align: .Center }) { mut v =>
+            v.row("name", ui.Box { w: .Fill, h: .Fill, align: .Center, style: v.style(ui.Style { clip_children: true }) }) { mut v => say(mut v, "t", if who == "video" { "Video" } else if u.e.p.track(who).is_some() { "Track $who" } else { who.clone() }, 14.0, TEXT, ui.FACE_BOLD) }
+            press(mut v, "close", "Close inspector", "xmark", "", false, .Inspector)
+        }
+        v.scroll("of/$who", ui.Box { w: .Fill, h: .Fill, gap: 7.0 }) { mut v =>
+            if u.e.p.clip(who) is .Some(i) { of_clip(mut v, u, u.e.p.clips[i]) }
+            else if u.e.p.track(who) is .Some(i) { of_track(mut v, u, i) }
+            else { of_video(mut v, u) }
+            v.spacer("end", .Fill, .Fixed { pt: 8.0 })
+        }
+    }
+}
+
+priv fn heading(mut v: ui.View<Msg>, key: str, words: str) { v.col(key, ui.Box { w: .Fill, h: .Fixed { pt: 20.0 }, justify: .End }) { mut v => say(mut v, "t", words, 11.0, QUIET, ui.FACE_BOLD) } }
+
+/// A button for a command.
+priv fn does(mut v: ui.View<Msg>, key: str, label: str, on: bool, move words: Vec<str>) {
+    let st = if on { picked_chip(mut v) } else { chip(mut v) }
+    v.button_box(key, label, .Fill, .Fixed { pt: 24.0 }, st, .Run { words: words.clone() })
+    v.describe(if on { ui.SELECTED } else { 0u8 }, "")
+}
+
+/// A small button that shows less than what VoiceOver calls it.
+priv fn named(mut v: ui.View<Msg>, key: str, label: str, shown: str, wide: f32, on: bool, move words: Vec<str>) {
+    v.stack(key, ui.Box { w: .Fixed { pt: wide }, h: .Fill }) { mut v =>
+        let st = v.style(ui.Style { font: ui.Font.sized(0.0, 0u8), radius: 5.0, bg: .Some(if on { faint(BLOOD, 0.28) } else { faint(0xffffff, 0.07) }), hover_bg: .Some(faint(0xffffff, 0.15)) })
+        v.button_box("go", label, .Fill, .Fill, st, .Run { words: words.clone() })
+        v.describe(if on { ui.SELECTED } else { 0u8 }, "")
+        v.col("face", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }) { mut v => v.decorative(); say(mut v, "t", shown, 11.5, TEXT, ui.FACE_MEDIUM) }
+    }
+}
+
+/// A name, a field, and for numbers a press less or more.
+priv fn value(mut v: ui.View<Msg>, u: Ui, who: str, name: str, label: str, from: f64, to: f64, number: bool) {
+    let now = u.stands(who, name)
+    let writing = u.look_at.name == name && u.look_at.who == who
+    let shown = if writing { u.look_at.words.clone() } else { now.clone() }
+    v.row(name, ui.Box { w: .Fill, h: .Fixed { pt: 26.0 }, align: .Center, gap: 4.0 }) { mut v =>
+        v.row("l", ui.Box { w: .Fixed { pt: 82.0 }, h: .Fill, align: .Center, style: v.style(ui.Style { clip_children: true }) }) { mut v => say(mut v, "t", label, 12.0, QUIET, ui.FACE_MEDIUM) }
+        let st = field_look(mut v)
+        v.field("v", label, shown, ui.FieldSpec { h: .Fixed { pt: 26.0 }, style: st }, { move s => .Jot { name: name.clone(), words: move s } })
+        v.on_key(.Enter, ui.Mods {}, .KeepJot)
+        v.on_key(.Escape, ui.Mods {}, .DropJot)
+        if number {
+            let x = std.num.parse_f64(now) ?? 0.0
+            let s = step_of(name, from, to)
+            for (key, sign, y) in [("less", "−", x - s), ("more", "+", x + s)] {
+                let there = short(std.num.clamp<f64>(std.f64.round(y * 1000.0) / 1000.0, from, to))
+                named(mut v, key, "$label ${if key == "less" { "down" } else { "up" }}", sign, 24.0, false, put_words(who, name, there))
+            }
+        }
+    }
+}
+
+priv fn of_clip(mut v: ui.View<Msg>, u: Ui, c: Clip) {
+    let id = c.id
+    say(mut v, "src", c.src, 11.0, QUIET, ui.FACE_REGULAR)
+    let kind = kind_of(c.src)
+    for g in u.pending {
+        if g.src != c.src && g.src != c.next { continue }
+        v.col("task/${g.src}", ui.Box { w: .Fill, h: .Hug, gap: 5.0 }) { mut v =>
+            passage(mut v, "says", "", "${if g.src == c.next { "Next version: " } else { "" }}${g.says()}${if g.failed() { ". ${g.error}" } else if g.question.len() > 0 { ": ${g.question}" } else { "" }}", if g.failed() { ALARM } else { 0xffd23e })
+            v.button_box("open", if g.question.len() > 0 { "Answer in the library" } else { "Open in the library" }, .Fill, .Fixed { pt: 24.0 }, chip(mut v), .OpenAsset { src: g.src.clone() })
+        }
+    }
+    // All of it. The block itself only has room for a line.
+    for s in u.scripts { if s.src == c.src && s.state is .Wrong && !u.ghost(c.src).is_some() { passage(mut v, "wrong", "MISTAKE", if s.full.len() > 0 { s.full.clone() } else { s.said.clone() }, ALARM) } }
+    for f in u.files { if f.src == c.src && f.bad.len() > 0 && !u.ghost(c.src).is_some() { passage(mut v, "broken", "MISTAKE", f.bad, ALARM) } }
+
+    let all = u.controls_of(c.src)
+    if is_script(c.src) && all.len() > 0 {
+        heading(mut v, "own", "CONTROLS OF ITS SCRIPT")
+        for i in 0..all.len() {
+            let k = all[i]
+            if k.kind == 3u32 {
+                let on = u.stands(id, k.name) == "1"
+                does(mut v, "toggle/${k.name}", "${k.name}: ${if on { "on" } else { "off" }}", on, ["set", id.clone(), "${k.name}=${if on { "false" } else { "true" }}"])
+            } else {
+                v.col_at("control", i, ui.Box { w: .Fill, h: .Hug, gap: 4.0 }) { mut v =>
+                    value(mut v, u, id, k.name, k.name, k.from, k.to, k.kind == 0u32)
+                    if k.kind == 1u32 {
+                        v.row("colors", ui.Box { w: .Fill, h: .Fixed { pt: 20.0 }, gap: 4.0 }) { mut v =>
+                            for (n, name) in [(0xffffffu32, "white"), (0x111418u32, "black"), (0xff4d2eu32, "red"), (0xffb020u32, "orange"), (0xffe14du32, "yellow"), (0x33dd88u32, "green"), (0x2ea8ffu32, "blue"), (0xa56bffu32, "purple")] {
+                                let hex = Control { kind: 1u32, name: "", value: n.to_f64() }.color()
+                                v.button_box(name, "${k.name} $name", .Fill, .Fill, v.style(ui.Style { font: ui.Font.sized(0.0, 0u8), radius: 5.0, bg: .Some(hue(n)), border_w: 1.0, border: .Some(hue(LINES)) }), .Run { words: ["set", id.clone(), "${k.name}=$hex"] })
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    let (far, seen, heard) = (86000.0f64, !(kind is .Sound), kind is .Sound || kind is .Video)
+    heading(mut v, "when", "TIME")
+    value(mut v, u, id, "start", "Start", 0.0, far, true)
+    value(mut v, u, id, "length", "Length", SHORTEST, far, true)
+    if heard { value(mut v, u, id, "from", "From", 0.0, far, true); value(mut v, u, id, "speed", "Speed", 0.1, 10.0, true) }
+    if seen {
+        heading(mut v, "place", "PICTURE")
+        value(mut v, u, id, "x", "X", -20000.0, 20000.0, true)
+        value(mut v, u, id, "y", "Y", -20000.0, 20000.0, true)
+        value(mut v, u, id, "scale", "Scale", 0.0, 50.0, true)
+        value(mut v, u, id, "turn", "Turn", -36000.0, 36000.0, true)
+        value(mut v, u, id, "opacity", "Opacity", 0.0, 1.0, true)
+    }
+    if heard {
+        heading(mut v, "sound", "SOUND")
+        value(mut v, u, id, "volume", "Volume", -60.0, 24.0, true)
+        does(mut v, "muted", if c.muted { "Muted" } else { "Mute this block" }, c.muted, ["set", id.clone(), "muted=${!c.muted}"])
+    }
+    heading(mut v, "fades", "FADES")
+    value(mut v, u, id, "fade_in", "Fade in", 0.0, 600.0, true)
+    value(mut v, u, id, "fade_out", "Fade out", 0.0, 600.0, true)
+    effects_of(mut v, u, id, c.effects, heard, seen)
+    // A new asset that begins with this one. The block changes over when it's there.
+    if !(kind is .Film) && !u.ghost(c.src).is_some() && c.next.len() == 0 && c.binding() != "live" {
+        heading(mut v, "agent", "LET AN AGENT CHANGE IT")
+        let st = field_look(mut v)
+        v.field("change", "How should this block change?", u.look_at.change, ui.FieldSpec { h: .Fixed { pt: 28.0 }, style: st }, { move s => .Wanted { words: move s } })
+        v.on_key(.Enter, ui.Mods {}, .Do { what: .ChangeBlock })
+        if u.look_at.change.len() > 34 { v.text_box("all", u.look_at.change, .Fill, .Hug, v.style(ui.Style { font: ui.Font.sized(12.0, ui.FACE_REGULAR), color: .Some(hue(QUIET)) })) }
+        v.button_box("ask", "Ask an agent", .Fill, .Fixed { pt: 26.0 }, main_chip(mut v), .Do { what: .ChangeBlock })
+    }
+    heading(mut v, "rest", "BLOCK")
+    value(mut v, u, id, "id", "Name", 0.0, 0.0, false)
+    v.row("acts", ui.Box { w: .Fill, h: .Fixed { pt: 24.0 }, gap: 5.0 }) { mut v =>
+        for (label, act) in [("Split", Act.Split), ("Duplicate", Act.Twice), ("Delete", Act.Delete)] { v.button_box(label, label, .Fill, .Fill, chip(mut v), .Do { what: act }) }
+    }
+}
+
+priv fn of_track(mut v: ui.View<Msg>, u: Ui, i: u64) {
+    let t = u.e.p.tracks[i]
+    let id = t.id
+    value(mut v, u, id, "id", "Name", 0.0, 0.0, false)
+    value(mut v, u, id, "volume", "Volume", -60.0, 24.0, true)
+    does(mut v, "muted", if t.muted { "Muted" } else { "Mute this track" }, t.muted, ["set", id.clone(), "muted=${!t.muted}"])
+    does(mut v, "hidden", if t.hidden { "Hidden" } else { "Hide this track" }, t.hidden, ["set", id.clone(), "hidden=${!t.hidden}"])
+    effects_of(mut v, u, id, t.effects, true, false)
+    heading(mut v, "order", "ORDER")
+    v.row("acts", ui.Box { w: .Fill, h: .Fixed { pt: 24.0 }, gap: 5.0 }) { mut v =>
+        if i > 0 { does(mut v, "up", "Forward", false, ["track", "move", id.clone(), "$i"]) }
+        if i + 1 < u.e.p.tracks.len() { does(mut v, "down", "Back", false, ["track", "move", id.clone(), "${i + 2}"]) }
+        v.button_box("gone", "Remove", .Fill, .Fill, chip(mut v), .Do { what: .Delete })
+    }
+}
+
+priv fn of_video(mut v: ui.View<Msg>, u: Ui) {
+    let p = u.e.p
+    heading(mut v, "size", "SIZE")
+    for (label, w, h) in [("Landscape 1920 × 1080", 1920u32, 1080u32), ("Portrait 1080 × 1920", 1080u32, 1920u32), ("Square 1080 × 1080", 1080u32, 1080u32)] {
+        does(mut v, label, label, p.width == w && p.height == h, ["set", "video", "width=$w", "height=$h"])
+    }
+    value(mut v, u, "video", "width", "Width", 16.0, 7680.0, false)
+    value(mut v, u, "video", "height", "Height", 16.0, 7680.0, false)
+    heading(mut v, "rate", "FRAMES PER SECOND")
+    v.row("fps", ui.Box { w: .Fill, h: .Fixed { pt: 24.0 }, gap: 5.0 }) { mut v => for f in [24u32, 25u32, 30u32, 50u32, 60u32] { does(mut v, "f$f", "$f", p.fps == f, ["set", "video", "fps=$f"]) } }
+    effects_of(mut v, u, "video", p.effects, true, false)
+    heading(mut v, "tracks", "TRACKS")
+    v.row("add", ui.Box { w: .Fill, h: .Fixed { pt: 24.0 }, gap: 5.0 }) { mut v =>
+        does(mut v, "front", "Add in front", false, ["track", "add", "front"])
+        does(mut v, "back", "Add at the back", false, ["track", "add", "back"])
+    }
+    heading(mut v, "loud", "LOUDNESS")
+    if u.at_it("levels") { say(mut v, "wait", "Measuring…", 12.0, 0xffd23e, ui.FACE_MEDIUM) }
+    else { v.button_box("measure", "Measure loudness", .Fill, .Fixed { pt: 24.0 }, chip(mut v), .Do { what: .Measure }) }
+    if u.look_at.levels.len() > 0 { passage(mut v, "levels", "", u.look_at.levels, TEXT) }
+}
+
+priv fn effects_of(mut v: ui.View<Msg>, u: Ui, who: str, all: Vec<Effect>, sound: bool, seen: bool) {
+    heading(mut v, "effects", "EFFECTS")
+    for i in 0..all.len() {
+        let x = all[i]
+        let .Some(k) = effect_kind(x.kind) else { continue }
+        v.col_at("effect", i, ui.Box { w: .Fill, h: .Hug, gap: 5.0, style: v.style(ui.Style { radius: 7.0, bg: .Some(hue(RAISED)), pad: ui.Insets.xy(8.0, 7.0) }) }) { mut v =>
+            v.row("top", ui.Box { w: .Fill, h: .Fixed { pt: 24.0 }, align: .Center, gap: 4.0 }) { mut v =>
+                v.row("name", ui.Box { w: .Fill, h: .Fill, align: .Center, style: v.style(ui.Style { clip_children: true }) }) { mut v => say(mut v, "t", k.title, 12.5, if x.on { TEXT } else { QUIET }, ui.FACE_MEDIUM) }
+                named(mut v, "on", "Turn ${k.title} ${if x.on { "off" } else { "on" }}", if x.on { "On" } else { "Off" }, 40.0, x.on, ["fx", who.clone(), if x.on { "off" } else { "on" }, "${i + 1}"])
+                named(mut v, "gone", "Remove ${k.title}", "Remove", 60.0, false, ["fx", who.clone(), "remove", "${i + 1}"])
+            }
+            for n in k.knobs { value(mut v, u, who, "fx ${i + 1} ${n.name}", n.name, n.from, n.to, true) }
+        }
+    }
+    v.button_box("more", if u.look_at.adding { "Close the list" } else { "Add an effect" }, .Fill, .Fixed { pt: 24.0 }, chip(mut v), .Do { what: .Effects })
+    if u.look_at.adding {
+        for k in effect_kinds() {
+            if !(if k.does is .Sound { sound } else { seen }) { continue }
+            v.col("new/${k.kind}", ui.Box { w: .Fill, h: .Hug, gap: 2.0 }) { mut v =>
+                v.button_box("go", "Add ${k.title}", .Fill, .Fixed { pt: 24.0 }, chip(mut v), .Run { words: ["fx", who.clone(), "add", k.kind.clone()] })
+                v.text_box("about", k.about, .Fill, .Hug, v.style(ui.Style { font: ui.Font.sized(11.0, ui.FACE_REGULAR), color: .Some(hue(QUIET)) }))
+            }
+        }
+    }
+}

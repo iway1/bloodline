@@ -1,0 +1,397 @@
+/// One asset in the library, with all there is to do about it: read what was asked for and what its agent said, answer
+/// its question, pick a model, try again, stop, or ask for changes. Nobody needs T3 Code or the terminal for that.
+///
+/// What talks to T3 Code can take seconds, so it's an errand: this program once more, beside the window.
+namespace bloodline
+
+@derive(std.Json, Eq)
+pub struct Told { question: str = "", answer: str = "" }
+
+/// What `detail` in `native/library.m` says about an asset.
+@derive(std.Json, Eq)
+pub struct Facts {
+    src: str = ""
+    status: str = ""
+    id: str = ""
+    name: str = ""
+    label: str = ""
+    version: u64 = 0
+    versions: u64 = 0
+    /// Its task belongs to this project on this computer, and is at work on some version.
+    mine: bool = false
+    busy: bool = false
+    state: str = ""
+    age: u64 = 0
+    request: str = ""
+    question: str = ""
+    answers: Vec<Told> = []
+    error: str = ""
+    reply: str = ""
+    notice: str = ""
+    text: str = ""
+    model: str = ""
+    link: str = ""
+}
+
+pub struct Detail {
+    /// The asset that's open. Empty: the list.
+    src: str = ""
+    facts: Facts = Facts {}
+    answer: str = ""
+    change: str = ""
+    /// Blocks that show it go over to the next version.
+    swap: bool = true
+    /// Only for this asset: the provider and the model. Empty: as it was.
+    model: str = ""
+}
+
+@derive(std.Json, Eq)
+pub struct Offer { provider: str, models: Vec<str>, more: u64 = 0 }
+@derive(std.Json)
+priv struct Offers { provider: str = "", model: str = "", offers: Vec<Offer> = [] }
+
+/// The models to choose from. T3 Code is asked when somebody opens the list.
+pub struct Models {
+    open: bool = false
+    asking: bool = false
+    /// What new assets use. Empty: whatever T3 Code thinks.
+    usual: str = ""
+    all: Vec<Offer> = []
+    other: str = ""
+    bad: str = ""
+}
+
+/// Something that takes a while: a command of this program, and what it's about.
+pub struct Errand { kind: str, about: str, args: Vec<str> }
+
+@derive(Copy, Eq)
+pub enum Sheet { Close, Send, Change, Retry, Stop, Swap, Models, Usual, NoUsual, Link }
+
+/// The words of a field in the library.
+@derive(Copy, Eq)
+pub enum Slot { Answer, Change, Model }
+
+// ── What a press does ────────────────────────────────────────────────────────────────────────
+
+pub fn Ui.open_asset(mut u: Ui, src: str) {
+    u.catalog = true
+    u.order.open = false
+    u.naming = false
+    u.moving = ""
+    u.models.open = false
+    if u.detail.src != src { u.detail = Detail { src: src.clone() } }
+    u.wishes.push(.Look)
+}
+
+/// A block's button: the version that it waits for, or that failed.
+pub fn Ui.open_task(mut u: Ui, task: str) {
+    let src: str = ""
+    for g in u.pending { if g.task == task { src = g.src.clone() } }
+    // The newest version comes first.
+    if src.len() == 0 { for a in u.assets { if a.id == task && (a.status == "loading" || a.status == "failed" || a.question.len() > 0) { src = a.src.clone(); break } } }
+    if src.len() == 0 { u.tell("That task isn't here any more.", true); return }
+    u.open_asset(src)
+}
+
+pub fn Ui.write(mut u: Ui, slot: Slot, words: str) {
+    match slot { .Answer => u.detail.answer = words.clone(), .Change => u.detail.change = words.clone(), .Model => u.models.other = words.clone() }
+}
+
+/// Picks a model: for the asset that's open, or for all new ones.
+pub fn Ui.pick_model(mut u: Ui, model: str) {
+    if u.detail.src.len() > 0 { u.detail.model = model.clone(); u.models.open = false; u.models.other = "" }
+    else { u.wishes.push(.Usual { model: model.clone() }) }
+}
+
+pub fn Ui.sheet(mut u: Ui, what: Sheet) {
+    match what {
+        .Close => { u.detail = Detail {}; u.models.open = false }
+        .Swap => u.detail.swap = !u.detail.swap
+        .Models => {
+            u.models.open = !u.models.open
+            if u.models.open { u.models.bad = ""; if !u.models.asking { u.models.asking = true; u.errands.push(Errand { kind: "models", about: "", args: ["task", "model", "--json"] }) } }
+        }
+        .Usual => { if u.detail.model.len() > 0 { let m = u.detail.model.clone(); u.wishes.push(.Usual { model: move m }) } }
+        .NoUsual => u.wishes.push(.Usual { model: "" })
+        .Send => {
+            let words = u.detail.answer.trim().replace("\n", " ")
+            if words.len() == 0 { u.tell("Write an answer first.", true); u.focus = ANSWER_FIELD; return }
+            if u.at_it(u.detail.facts.id) { return }
+            // A dash at the beginning would make it an option.
+            u.errands.push(Errand { kind: "answer", about: u.detail.facts.id.clone(), args: ["task", "answer", u.detail.facts.id.clone(), " $words"] })
+        }
+        .Change | .Retry | .Stop | .Link => u.wishes.push(.Asset { what })
+    }
+}
+
+/// Is an errand about this still on its way?
+pub fn Ui.at_it(u: Ui, about: str) -> bool { for x in u.errands { if x.about == about && about.len() > 0 { return true } }; false }
+
+pub const ANSWER_FIELD: str = "stage/assets/asset/ask/words"
+
+/// Which model new assets use, without asking T3 Code anything.
+pub fn Ui.read_usual(mut u: Ui) needs { Mac } {
+    let now = try { std.json.decode<Offers>(ask_library(u.dir, Request { root: "", action: "usual", json: true })?)? } catch { _ => return }
+    u.models.usual = if now.model.len() > 0 { "${now.provider} ${now.model}" } else { "" }
+}
+
+// ── What it asks of the disk and of T3 Code ──────────────────────────────────────────────────
+
+/// Reads about the open asset again. True if there's something new to show.
+pub fn Ui.look(mut u: Ui) -> bool needs { Mac } {
+    if u.detail.src.len() == 0 || !u.catalog { return false }
+    let next = try { std.json.decode<Facts>(ask_library(u.dir, Request { root: "", action: "detail", id: u.detail.src.clone(), json: true })?)? } catch { _ => { u.detail = Detail {}; return true } }
+    if next == u.detail.facts { return false }
+    // Whoever opens a question wants to answer it.
+    if next.question.len() > 0 && next.question != u.detail.facts.question { u.focus = ANSWER_FIELD }
+    u.detail.facts = move next
+    true
+}
+
+/// What the buttons of an asset do. They only reserve something, so they're quick.
+pub fn Ui.asset_do(mut u: Ui, root: str, what: Sheet) needs { Mac, std.sys.Fs } fails { Oops } {
+    let id = u.detail.facts.id.clone()
+    let (provider, model) = two_words(u.detail.model)
+    if what is .Link { if u.detail.facts.link.starts_with("https://") { Mac.open_link(u.detail.facts.link) }; return }
+    if what is .Stop {
+        let _ = ask_library(u.dir, Request { root: "", action: "stop", id: move id, json: true })?
+        u.tell("Stopped. Retry begins again in a new thread.", false)
+    } else if what is .Retry {
+        let _ = ask_library(u.dir, Request { root: root.clone(), action: "retry", id: move id, provider, model, json: true })?
+        u.detail.model = ""
+        u.tell("Trying again.", false)
+    } else if what is .Change {
+        if u.detail.change.trim().len() == 0 { fail oops("Say what should be different first.") }
+        let p = reserved_task(u.dir, ask_library(u.dir, Request { root: root.clone(), action: "iterate", id: move id, prompt: u.detail.change.trim().clone(), provider, model, hold: true, json: true })?, true)?
+        let shown = false
+        for c in u.e.p.clips { if c.src.starts_with("library/${p.task}/") && c.src != c.asset { shown = true } }
+        if u.detail.swap && shown {
+            let why: Option<str> = try { let _ = u.command(Words { all: ["swap", p.task.clone(), p.src.clone()] })?; .None } catch { Oops { said } => .Some(said.clone()) }
+            if why is .Some(s) { p.drop(); fail oops(s) }
+        }
+        let _ = p.go("")?
+        u.tell(if u.detail.swap && shown { "An agent is changing it. Its blocks go over to the new version when it's there." } else { "An agent is changing it. The old version stays." }, false)
+        u.detail = Detail { src: p.src.clone() }
+    }
+    let _ = u.look()
+}
+
+/// `claudeAgent claude-sonnet-5-5` in two pieces.
+priv fn two_words(s: str) -> (str, str) { if seek(s.trim(), " ", 0) is .Some(k) { let t = s.trim(); (t[0..k].clone(), t[k + 1..t.len()].trim().clone()) } else { ("", "") } }
+
+/// Asks for something else in place of any block: another version if a task made it, and otherwise a new asset that
+/// begins with its file. The block goes over when that's there.
+pub fn Ui.change_block(mut u: Ui, root: str, id: str, words: str) needs { Mac, std.sys.Fs } fails { Oops } {
+    let .Some(i) = u.e.p.clip(id) else { fail oops("Choose a block first.") }
+    let c = u.e.p.clips[i].clone()
+    if words.trim().len() == 0 { fail oops("Say what should be different first.") }
+    if c.next.len() > 0 { fail oops("$id is waiting for a new version already.") }
+    if Mac.stamp("${u.dir}/${c.src}") == 0i64 { fail oops("$id has no file yet. Change it when that's there.") }
+    if kind_of(c.src) is .Film { fail oops("3D films can't be changed like this. Ask your agent.") }
+    if c.binding() == "live" { fail oops("$id follows the shared asset. Pin it first, or change the asset in the library.") }
+    let parts = c.src.split("/")
+    let ours = false
+    for a in u.assets { if a.src == c.src && a.id.len() > 0 { ours = true } }
+    let q = if ours && parts.len() == 4 { Request { root: root.clone(), action: "iterate", id: parts[1].clone(), prompt: words.trim().clone(), hold: true, json: true } } else {
+        let hint = if is_script(c.src) { "This is a Bloodline script. Read $root/skills/bloodline/scripts.md first: it lists everything that a script can draw with. Keep its controls and what they're called." } else { "Keep its size, its length and everything that the request doesn't mention." }
+        Request { root: root.clone(), action: "start", folder: u.folder.clone(), output: file_name(c.src), title: "${file_name(u.dir)} · ${file_name(c.src)}", hold: true, json: true
+            prompt: "${words.trim()}\n\nBegin with ${u.dir}/${c.src} and write a changed copy. Leave that file itself as it is. $hint The video is ${u.e.p.width}x${u.e.p.height} at ${u.e.p.fps} fps." }
+    }
+    let p = reserved_task(u.dir, ask_library(u.dir, q)?, true)?
+    let why: Option<str> = try { let _ = u.command(Words { all: ["set", id.clone(), "next=${p.src}"] })?; .None } catch { Oops { said } => .Some(said.clone()) }
+    if why is .Some(s) { p.drop(); fail oops(s) }
+    let _ = p.go("")?
+    u.tell("An agent is changing $id. The block goes over to it when it's there.", false)
+}
+
+/// What new assets of all videos use from now on. Nothing: T3 Code decides.
+pub fn Ui.usual_model(mut u: Ui, root: str, model: str) needs { Mac } fails { Oops } {
+    let (a, b) = two_words(model)
+    if model.len() > 0 && b.len() == 0 { fail oops("Write the provider and the model, such as claudeAgent claude-sonnet-5-5.") }
+    let _ = task_setting(u.dir, root, u.dir, if b.len() > 0 { words_of(["task", "model", a.clone(), b.clone()]) } else { words_of(["task", "model", "default"]) })?
+    u.models.usual = if b.len() > 0 { "$a $b" } else { "" }
+    u.models.open = false
+    u.models.other = ""
+    u.tell(if b.len() > 0 { "New assets of all videos use $a $b from now on." } else { "T3 Code decides which model new assets use." }, false)
+}
+
+/// One errand after the other. True if there's something new to show.
+pub fn Tab.run_errands(mut t: Tab, mut buf: [u8]) -> bool needs { Mac, std.sys.Fs } {
+    if t.u.errands.len() == 0 { return false }
+    if !t.errand {
+        let args = "${t.home.root}/target/bloodline\n--project\n${t.u.dir}\n${std.text.join(t.u.errands[0].args, "\n")}"
+        if Mac.job_start(ERRAND, t.u.dir, args) == 1i32 { t.errand = true; return true }
+        let x = t.u.errands.remove(0) catch { _ => return false }
+        t.u.returned(x, "Bloodline can't start itself for this.", true)
+        return true
+    }
+    let r = Mac.job_poll(ERRAND, mut buf)
+    if r == -1i64 { return false }
+    t.errand = false
+    let said = (std.text.from_utf8_slice(buf[0..(std.num.max<i64>(r, 0i64) & 0xffffffffi64).to_u64()]) ?? "").trim().clone()
+    let x = t.u.errands.remove(0) catch { _ => return false }
+    t.u.returned(x, said, r < 0i64 || r >> 32 != 0i64)
+    t.looked_ns = 0
+    true
+}
+/// Its job. 0 to 5 are for others.
+pub const ERRAND: u32 = 6
+
+/// What came of an errand.
+priv fn Ui.returned(mut u: Ui, x: Errand, said: str, bad: bool) needs { Mac } {
+    let line: str = said.lines().get(0) ?? said
+    if x.kind == "models" {
+        u.models.asking = false
+        if bad { u.models.bad = said.clone(); return }
+        let all = std.json.decode<Offers>(said) catch { _ => { u.models.bad = "T3 Code's answer can't be read."; return } }
+        u.models.usual = if all.model.len() > 0 { "${all.provider} ${all.model}" } else { "" }
+        u.models.all = move all.offers
+        if u.models.all.len() == 0 { u.models.bad = "T3 Code doesn't say which models it has. Write one below." }
+        return
+    }
+    if x.kind == "levels" { u.look_at.levels = said.clone(); return }
+    if bad { u.tell(line, true); return }
+    if x.kind == "answer" {
+        if u.detail.facts.id == x.about { u.detail.answer = "" }
+        u.tell("Sent. The agent goes on with this version.", false)
+        let _ = u.look()
+    }
+    if x.kind == "import" {
+        // `ready  library/walk.mov`
+        let name = if seek(said, "library/", 0) is .Some(k) { said[k + 8..said.len()].trim().clone() } else { "" }
+        if x.about.len() > 0 && name.len() > 0 { let _ = ask_library(u.dir, Request { root: "", action: "organize", folder: x.about.clone(), id: name.clone(), json: true }) catch { Oops { said } => { u.tell(said, true); "" } } }
+        u.tell("$name is in the library.", false)
+    }
+}
+
+/// Files for the library, each one an errand because a large one takes a while.
+pub fn Ui.import_files(mut u: Ui, names: str) {
+    u.catalog = true
+    for name in names.split("\n") { if name.len() > 0 { u.errands.push(Errand { kind: "import", about: u.folder.clone(), args: ["library", "import", name.clone()] }) } }
+}
+
+// ── What it looks like ───────────────────────────────────────────────────────────────────────
+
+priv fn chip(mut v: ui.View<Msg>) -> ui.StyleId { v.style(ui.Style { radius: 5.0, bg: .Some(faint(0xffffff, 0.07)), hover_bg: .Some(faint(0xffffff, 0.15)), text_align: .Some(.Center), font: ui.Font.sized(11.5, ui.FACE_MEDIUM), color: .Some(hue(TEXT)) }) }
+priv fn main_chip(mut v: ui.View<Msg>) -> ui.StyleId { v.style(ui.Style { radius: 5.0, bg: .Some(hue(BLOOD)), hover_bg: .Some(hue(0xf56b65)), text_align: .Some(.Center), font: ui.Font.sized(11.5, ui.FACE_BOLD), color: .Some(hue(0xffffff)) }) }
+priv fn picked_chip(mut v: ui.View<Msg>) -> ui.StyleId { v.style(ui.Style { radius: 5.0, bg: .Some(faint(BLOOD, 0.28)), hover_bg: .Some(faint(BLOOD, 0.36)), text_align: .Some(.Center), font: ui.Font.sized(11.5, ui.FACE_MEDIUM), color: .Some(hue(TEXT)) }) }
+priv fn field_look(mut v: ui.View<Msg>) -> ui.StyleId { v.style(ui.Style { radius: 5.0, bg: .Some(hue(GROUND)), border_w: 1.0, border: .Some(hue(LINES)), pad: ui.Insets.xy(8.0, 0.0), font: ui.Font.sized(12.5, ui.FACE_REGULAR), color: .Some(hue(TEXT)) }) }
+
+/// Words that may take several lines, below a small heading.
+priv fn passage(mut v: ui.View<Msg>, key: str, heading: str, words: str, color: u32) {
+    v.col(key, ui.Box { w: .Fill, h: .Hug, gap: 3.0 }) { mut v =>
+        if heading.len() > 0 { say(mut v, "h", heading, 11.0, QUIET, ui.FACE_BOLD) }
+        v.text_box("t", words, .Fill, .Hug, v.style(ui.Style { font: ui.Font.sized(12.5, ui.FACE_REGULAR), color: .Some(hue(color)) }))
+    }
+}
+
+/// A line to write in, and all of it below as soon as it's longer than that.
+priv fn writing(mut v: ui.View<Msg>, label: str, words: str, slot: Slot, move enter: Msg) {
+    let st = field_look(mut v)
+    v.field("words", label, words, ui.FieldSpec { h: .Fixed { pt: 30.0 }, style: st }, { move s => .Write { slot, words: move s } })
+    v.on_key(.Enter, ui.Mods {}, move enter)
+    if words.len() > 38 { v.text_box("all", words, .Fill, .Hug, v.style(ui.Style { font: ui.Font.sized(12.0, ui.FACE_REGULAR), color: .Some(hue(QUIET)) })) }
+}
+
+pub fn asset_sheet(mut v: ui.View<Msg>, u: Ui) {
+    let (d, f) = (u.detail.clone(), u.detail.facts.clone())
+    v.row("top", ui.Box { w: .Fill, h: .Fixed { pt: 32.0 }, align: .Center, gap: 8.0 }) { mut v =>
+        v.button_box("back", "‹ Library", .Fixed { pt: 74.0 }, .Fixed { pt: 24.0 }, chip(mut v), .Sheet { what: .Close })
+        say(mut v, "name", file_name(d.src), 13.0, TEXT, ui.FACE_BOLD)
+    }
+    v.scroll("asset", ui.Box { w: .Fill, h: .Fill, gap: 12.0 }) { mut v =>
+        if f.versions > 1 {
+            v.row("versions", ui.Box { w: .Fill, h: .Fixed { pt: 24.0 }, gap: 5.0 }) { mut v =>
+                // The last ones. More don't fit.
+                for n in (if f.versions > 7 { f.versions - 6 } else { 1 })..f.versions + 1 {
+                    let st = if n == f.version { picked_chip(mut v) } else { chip(mut v) }
+                    v.button_box("v$n", "v$n", .Fixed { pt: 34.0 }, .Fill, st, .OpenAsset { src: "library/${f.id}/v$n/${f.name}" })
+                }
+            }
+        }
+        let (says, color) = f.says()
+        say(mut v, "status", says, 12.5, color, ui.FACE_MEDIUM)
+        if f.question.len() > 0 {
+            v.col("ask", ui.Box { w: .Fill, h: .Hug, gap: 7.0, style: v.style(ui.Style { radius: 7.0, bg: .Some(hue(RAISED)), pad: ui.Insets.xy(9.0, 9.0) }) }) { mut v =>
+                passage(mut v, "question", "THE AGENT ASKS", f.question, TEXT)
+                writing(mut v, "Your answer", d.answer, .Answer, .Sheet { what: .Send })
+                if u.at_it(f.id) { say(mut v, "sending", "Sending…", 12.0, 0xffd23e, ui.FACE_MEDIUM) }
+                else { v.button_box("send", "Send answer", .Fill, .Fixed { pt: 26.0 }, main_chip(mut v), .Sheet { what: .Send }) }
+            }
+        } else if f.state == "waiting" {
+            passage(mut v, "elsewhere", "", "T3 Code wants a permission, or its agent asked with a tool of its own. Only T3 Code's window can answer that. You can also stop the task here and try again.", TEXT)
+            if f.link.starts_with("https://") { v.button_box("link", "Open in T3 Code", .Fill, .Fixed { pt: 26.0 }, chip(mut v), .Sheet { what: .Link }) }
+        }
+        if f.status == "failed" && f.error.len() > 0 { passage(mut v, "error", "WHAT WENT WRONG", f.error, ALARM) }
+        if f.notice.len() > 0 { passage(mut v, "notice", "", f.notice, 0xffd23e) }
+        if f.status == "ready" && !(kind_of(f.src) is .Unknown) {
+            v.row("use", ui.Box { w: .Fill, h: .Fixed { pt: 26.0 }, gap: 6.0 }) { mut v =>
+                v.button_box("watch", if kind_of(f.src) is .Picture { "Look at it" } else { "Play it" }, .Fill, .Fill, chip(mut v), .Preview { src: f.src.clone() })
+                v.button_box("add", "Place at playhead", .Fill, .Fill, chip(mut v), .AssetAction { src: f.src.clone(), replace: false })
+            }
+        }
+        let last = f.mine && !f.busy && f.version == f.versions
+        if f.mine && f.busy && f.state.len() > 0 && f.state != "starting" { v.button_box("stop", "Stop this task", .Fill, .Fixed { pt: 26.0 }, chip(mut v), .Sheet { what: .Stop }) }
+        if last {
+            model_row(mut v, u, if d.model.len() > 0 { d.model.clone() } else if f.model.len() > 0 { f.model.clone() } else { u.models.usual.clone() }, "Model")
+            if d.model.len() > 0 && d.model != u.models.usual { v.button_box("usual", "Use it for all new assets too", .Fill, .Fixed { pt: 24.0 }, chip(mut v), .Sheet { what: .Usual }) }
+            if f.status == "failed" { v.button_box("again", "Try again", .Fill, .Fixed { pt: 26.0 }, main_chip(mut v), .Sheet { what: .Retry }) }
+            v.col("change", ui.Box { w: .Fill, h: .Hug, gap: 7.0, style: v.style(ui.Style { radius: 7.0, bg: .Some(hue(RAISED)), pad: ui.Insets.xy(9.0, 9.0) }) }) { mut v =>
+                say(mut v, "h", "ANOTHER VERSION", 11.0, QUIET, ui.FACE_BOLD)
+                writing(mut v, "What should be different?", d.change, .Change, .Sheet { what: .Change })
+                v.button_box("swap", if d.swap { "✓ Blocks that show it change over" } else { "Blocks keep the version they have" }, .Fill, .Fixed { pt: 24.0 }, if d.swap { picked_chip(mut v) } else { chip(mut v) }, .Sheet { what: .Swap })
+                v.button_box("go", "Make version ${f.versions + 1}", .Fill, .Fixed { pt: 26.0 }, if f.status == "failed" { chip(mut v) } else { main_chip(mut v) }, .Sheet { what: .Change })
+            }
+        }
+        if f.request.len() > 0 { passage(mut v, "request", "ASKED FOR", f.request, TEXT) }
+        for i in 0..f.answers.len() {
+            v.col_at("answer", i, ui.Box { w: .Fill, h: .Hug, gap: 3.0 }) { mut v =>
+                passage(mut v, "q", "IT ASKED", f.answers[i].question, QUIET)
+                passage(mut v, "a", "YOU SAID", f.answers[i].answer, TEXT)
+            }
+        }
+        if f.reply.len() > 0 && f.reply != f.text { passage(mut v, "reply", "THE AGENT SAYS", f.reply, TEXT) }
+        if f.text.len() > 0 { passage(mut v, "text", "WHAT'S IN IT", f.text, TEXT) }
+        if !last && f.model.len() > 0 { passage(mut v, "model", "MADE WITH", f.model, QUIET) }
+        v.spacer("end", .Fill, .Fixed { pt: 8.0 })
+    }
+}
+
+pub fn Facts.says(f: Facts) -> (str, u32) {
+    if f.question.len() > 0 { return ("Has a question", 0xffd23e) }
+    if f.status == "loading" { return (if f.state == "waiting" { "Needs you in T3 Code" } else { "Generating ${minutes(f.age)}" }, 0xffd23e) }
+    if f.status == "ready" { return ("Ready", FRESH) }
+    if f.status == "missing" { return ("Its file is gone", ALARM) }
+    if f.status == "failed" { return ("Failed", ALARM) }
+    ("", QUIET)
+}
+
+/// Which model it is, and the list to pick another one from.
+pub fn model_row(mut v: ui.View<Msg>, u: Ui, now: str, label: str) {
+    let m = u.models
+    v.col("models", ui.Box { w: .Fill, h: .Hug, gap: 5.0 }) { mut v =>
+        v.row("now", ui.Box { w: .Fill, h: .Fixed { pt: 24.0 }, align: .Center, gap: 8.0 }) { mut v =>
+            v.stack("words", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
+                v.row("in", ui.Box { w: .Fill, h: .Fill, align: .Center }) { mut v => say(mut v, "model", "$label: ${if now.len() > 0 { now.clone() } else { "T3 Code's own" }}", 12.0, QUIET, ui.FACE_MEDIUM) }
+            }
+            v.button_box("pick", if m.open { "Close models" } else { "Change model" }, .Fixed { pt: 108.0 }, .Fill, chip(mut v), .Sheet { what: .Models })
+        }
+        if m.open {
+            if m.asking && m.all.len() == 0 { say(mut v, "asking", "Asking T3 Code…", 12.0, 0xffd23e, ui.FACE_MEDIUM) }
+            if m.bad.len() > 0 { passage(mut v, "bad", "", m.bad, ALARM) }
+            for i in 0..m.all.len() {
+                let o = m.all[i]
+                v.col_at("offer", i, ui.Box { w: .Fill, h: .Hug, gap: 4.0 }) { mut v =>
+                    say(mut v, "provider", "${o.provider}${if o.more > 0 { ", ${o.more} more by name" } else { "" }}", 11.0, QUIET, ui.FACE_BOLD)
+                    for name in o.models {
+                        let whole = "${o.provider} $name"
+                        v.button_box(name, name, .Fill, .Fixed { pt: 24.0 }, if whole == now { picked_chip(mut v) } else { chip(mut v) }, .PickModel { model: whole.clone() })
+                    }
+                }
+            }
+            let st = field_look(mut v)
+            v.field("other", "Provider and model", m.other, ui.FieldSpec { h: .Fixed { pt: 28.0 }, style: st }, { move s => .Write { slot: .Model, words: move s } })
+            v.on_key(.Enter, ui.Mods {}, .PickModel { model: m.other.clone() })
+        }
+    }
+}

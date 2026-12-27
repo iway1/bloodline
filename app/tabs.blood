@@ -47,6 +47,8 @@ pub struct Tab {
     going: bool = false
     /// The number of the preview that it got ready for, and whether that can be heard.
     previewed: u32 = 0u32
+    /// The first of its errands is on its way.
+    errand: bool = false
     heard: bool = false
     seen: Seen = Seen {}
     films: u64 = 1
@@ -181,6 +183,7 @@ pub fn Tab.tend(mut t: Tab, mut desks: Vec<Desk>, hidden: bool, mut ask: [u8], m
     if t.u.now - t.looked_ns > (if t.front || t.info.loading > 0 { 500000000 } else { 2000000000 }) {
         t.looked_ns = t.u.now
         if t.u.refresh_assets(mut catalog_buf) { news = true }
+        if t.front && t.u.look() { news = true }
         if !t.u.e.holding && t.u.swap_ready() { news = true; t.u.tell("The new version is in place. Undo brings back the one before.", false) }
         if t.u.refresh_pending() { news = true; t.drawn = -1i64 }
         if t.desk is .Some(k) { if desks[k].lib.fresh() { news = true; t.films += 1; t.drawn = -1i64; desks[k].meet(mut t.u.e) } }
@@ -209,9 +212,11 @@ pub fn Tab.tend(mut t: Tab, mut desks: Vec<Desk>, hidden: bool, mut ask: [u8], m
             news = true
             let first: str = said.lines().get(0) ?? said
             t.u.tell(first, r >> 32 != 0i64)
+            if r >> 32 == 0i64 { t.u.movie = "${t.home.name}.mp4" }
             if r >> 32 == 0i64 && !hidden { Mac.reveal(first.replace("Exported to ", "").replace(".mp4.", ".mp4"), 1u32) }
         }
     }
+    if t.run_errands(mut ask) { news = true }
     if t.shell() { news = true }
     t.count()
     news

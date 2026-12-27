@@ -63,6 +63,9 @@ pub extern service Mac {
     fn pick_open() = "bl_pick_open"
     fn picked(mut out: [u8]) -> u64 = "bl_picked"
     fn tell(words: [u8]) = "bl_tell"
+    fn open_link(url: [u8]) = "bl_open_link"
+    fn pick_files() = "bl_pick_files"
+    fn picked_files(mut out: [u8]) -> u64 = "bl_picked_files"
     fn reveal(path: [u8], show: u32) = "bl_reveal"
 
     fn listen(path: [u8]) -> i32 = "bl_listen"

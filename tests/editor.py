@@ -1624,10 +1624,11 @@ def test_task_model(e):
     configured(e); e.write("t3-no-model", ""); e.write("t3-used", "claudeAgent claude-sonnet-5-5\ncodex gpt-6-luna\nclaudeAgent claude-sonnet-5-5")
     task = e.task("start", "Draw", "--output", "card.png", "--at", 1, "--length", 2, "--track", "front")
     v = task["versions"][0]
-    assert v["status"] == "failed" and v["error"].startswith("No model is chosen. See: bloodline task model") and "threadId" not in task, v
+    assert v["status"] == "failed" and v["error"].startswith("No model is chosen. Pick one with Change model, or see: bloodline task model") and "threadId" not in task, v
     wait_for(lambda: "bloodline task model" in e.refuse("check"))
     said = json.loads(e.do("task", "model", "--json"))
-    assert said == {"used": [{"provider": "claudeAgent", "model": "claude-sonnet-5-5"}, {"provider": "codex", "model": "gpt-6-luna"}]}, said
+    assert said == {"used": [{"provider": "claudeAgent", "model": "claude-sonnet-5-5"}, {"provider": "codex", "model": "gpt-6-luna"}],
+                    "offers": [{"provider": "claudeAgent", "models": ["claude-opus-5-5", "claude-sonnet-5-5"], "more": 0}, {"provider": "codex", "models": ["gpt-6-luna", "gpt-6-sol"], "more": 3}]}, said
     assert "bloodline task model codex gpt-6-luna" in e.do("task", "model")
     for wrong in (("codex",), ("a", "b", "c"), ("two words", "x"), ("codex", "--json")): e.refuse("task", "model", *wrong)
     # A name that T3 doesn't know: the answer lists those that it does.
@@ -1677,12 +1678,11 @@ def test_task_question(e):
     now = json.loads(e.do("task", "show", key, "--json"))
     assert now["threadId"] == thread and len(now["versions"]) == 1 and now["versions"][0]["status"] == "running" and "question" not in now["versions"][0]
     assert e.sent(thread, "path") == f"{e.dir}/library/{key}/.v1/card.png"
-    # The next one is answered with the button and the terminal.
+    # The next one is answered in a terminal. The command shows the question and waits for the words.
     e.write(now["versions"][0]["runId"], "question")
-    wait_for(lambda: e.ask("where", "Answer")[0] == 0)
-    click_button(e, "Answer")
-    # The command waits at the prompt until somebody presses Return, and then shows the question.
-    time.sleep(1.5); e.poke("key", "enter"); time.sleep(1.5); e.poke("text", "Red then"); e.poke("key", "enter")
+    wait_for(lambda: shows(e, "Answer"))
+    e.poke("key", "j", "cmd"); time.sleep(1.5); e.poke("text", f"bloodline task answer {key}"); e.poke("key", "enter")
+    time.sleep(1.5); e.poke("text", "Red then"); e.poke("key", "enter")
     wait_for(lambda: "Red then" in e.sent(thread, "message"), 8)
     now = json.loads(e.do("task", "show", key, "--json"))
     assert [a["answer"] for a in now["versions"][0]["answers"]] == ['Blue, like "$HOME"', "Red then"]
@@ -1700,6 +1700,221 @@ def test_task_question(e):
     # Words in the middle of a sentence are no question. Neither is one after the file is there.
     text = e.task("start", "Write"); e.write(text["versions"][0]["runId"], "mentions")
     wait_for(lambda: "completed" in e.do("task", "show", text["id"]))
+
+
+def fill(e, label, words):
+    """Writes in a field, as a person does."""
+    wait_for(lambda: shows(e, label))
+    click_button(e, label); e.poke("text", words)
+
+
+def asked(e): return tasks(e)[0]["versions"][-1]
+
+
+def test_panel_answer(e):
+    """A question is read and answered in the window, from the block or from its row, and nobody needs a terminal."""
+    e.do("seek", 2)
+    task = e.task("start", "Draw a boat", "--output", "card.png", "--at", 0, "--length", 4, "--track", "front")
+    e.write(task["versions"][0]["runId"], "question")
+    wait_for(lambda: shows(e, "Answer"))
+    click_button(e, "Answer")
+    # The field has the keyboard at once.
+    wait_for(lambda: shows(e, "Your answer")); time.sleep(0.3)
+    e.poke("text", " --blue, like the sea"); time.sleep(0.1)
+    # A failed connection keeps the question and the words.
+    e.write("t3-down", ""); click_button(e, "Send answer")
+    wait_for(lambda: not shows(e, "Send answer")); wait_for(lambda: shows(e, "Send answer"))
+    assert asked(e)["status"] == "waiting"
+    os.unlink(e.dir + "/t3-down"); click_button(e, "Your answer"); e.poke("key", "enter")
+    wait_for(lambda: asked(e)["status"] == "running")
+    assert "--blue, like the sea" in e.sent(task["threadId"], "message") and len(asked(e)["answers"]) == 1
+    wait_for(lambda: not shows(e, "Your answer"))
+    # The second one comes while the panel is open.
+    e.write(asked(e)["runId"], "question"); wait_for(lambda: shows(e, "Your answer")); time.sleep(0.3)
+    click_button(e, "Send answer"); time.sleep(0.2); assert asked(e)["status"] == "waiting"
+    e.poke("text", "Red"); click_button(e, "Send answer")
+    wait_for(lambda: asked(e)["status"] == "running")
+    assert [a["answer"] for a in asked(e)["answers"]] == ["--blue, like the sea", "Red"]
+    # What only T3 Code can answer has a way there, and the task can be stopped instead.
+    e.write(asked(e)["runId"], "waiting"); wait_for(lambda: shows(e, "Open in T3 Code") and shows(e, "Stop this task"))
+    e.write(asked(e)["runId"], "running"); wait_for(lambda: not shows(e, "Open in T3 Code"))
+    paint(e, tasks(e)[0]); wait_for(lambda: shows(e, "Place at playhead"))
+    assert not shows(e, "Terminal input") and alike(pixel(e.still(2), 300, 200), (0, 255, 255))
+
+
+def test_panel_model(e):
+    """Without a model the window offers those that T3 Code has. The chosen one is for this try, or for everything from now on."""
+    config = configured(e); e.do("close"); e.window.wait(10); e.window.stdout.close(); e.open()
+    e.write("t3-no-model", ""); e.do("seek", 0)
+    ask_for(e, "A boat"); click_button(e, "Only in the library for now"); click_button(e, "Create asset")
+    wait_for(lambda: tasks(e) and asked(e)["status"] == "failed")
+    assert len(e.state()["project"]["clips"]) == 2
+    wait_for(lambda: shows(e, "Details")); click_button(e, "Details")
+    wait_for(lambda: shows(e, "Change model")); click_button(e, "Change model")
+    wait_for(lambda: shows(e, "gpt-6-sol") and shows(e, "claude-opus-5-5"))
+    click_button(e, "gpt-6-sol"); click_button(e, "Try again")
+    wait_for(lambda: asked(e)["status"] == "running")
+    first = tasks(e)[0]
+    assert e.sent(first["threadId"], "model") == "codex gpt-6-sol" and len(first["versions"]) == 1 and not os.path.exists(config + "/task-model")
+    # Another one for the next try, and for all new assets.
+    e.write(asked(e)["runId"], "failed"); wait_for(lambda: shows(e, "Try again"))
+    click_button(e, "Change model"); wait_for(lambda: shows(e, "claude-opus-5-5")); click_button(e, "claude-opus-5-5")
+    click_button(e, "Use it for all new assets too"); time.sleep(0.2); click_button(e, "Try again")
+    wait_for(lambda: asked(e)["status"] == "running")
+    assert e.sent(tasks(e)[0]["threadId"], "model") == "claudeAgent claude-opus-5-5" and tasks(e)[0]["threadId"] != first["threadId"]
+    click_button(e, "‹ Library"); before = tasks(e)[0]["id"]
+    ask_for(e, "A lake"); click_button(e, "Create asset")
+    wait_for(lambda: len(tasks(e)) == 2 and all(t["versions"][0]["status"] == "running" for t in tasks(e)))
+    lake = next(t for t in tasks(e) if t["id"] != before)
+    assert e.sent(lake["threadId"], "model") == "claudeAgent claude-opus-5-5"
+    # One that isn't in the list can be written. A wrong one says which there are, in the panel.
+    ask_for(e, "A hill"); click_button(e, "Change model"); fill(e, "Provider and model", "codex wrong"); e.poke("key", "enter")
+    time.sleep(0.3); click_button(e, "Create asset")
+    wait_for(lambda: any("gpt-6-sol and 3 more." in t["versions"][0].get("error", "") for t in tasks(e)))
+    assert "orchestrator" not in json.dumps(tasks(e))
+    # Nothing answers: the window says why.
+    e.write("t3-down", ""); ask_for(e, "A sea"); assert shows(e, "Change model")
+
+
+def test_panel_stop(e):
+    """A task that's stuck can be stopped and begun again. What the first agent still writes arrives nowhere."""
+    e.do("seek", 1); task = e.task("start", "Draw", "--output", "card.png", "--at", 0, "--length", 3, "--track", "front")
+    old = e.sent(task["threadId"], "path")
+    e.poke("key", "l", "cmd"); wait_for(lambda: shows(e, "Details")); click_button(e, "Details")
+    wait_for(lambda: shows(e, "Stop this task")); click_button(e, "Stop this task")
+    wait_for(lambda: shows(e, "Try again")); assert asked(e)["status"] == "failed" and "Stopped here" in asked(e)["error"]
+    paint(e, task, "red"); time.sleep(1.2); assert asked(e)["status"] == "failed"
+    click_button(e, "Try again"); wait_for(lambda: asked(e)["status"] == "running")
+    now = tasks(e)[0]
+    assert now["threadId"] != task["threadId"] and len(now["versions"]) == 1 and e.sent(now["threadId"], "path") != old
+    paint(e, now); wait_for(lambda: not e.state()["placeholders"])
+    assert alike(pixel(e.still(1), 300, 200), (0, 255, 255)) and sorted(os.listdir(f"{e.dir}/library/{now['id']}/v1")) == ["card.png"]
+    assert "isn't running" in e.refuse("task", "stop", now["id"])
+    # The command does the same.
+    e.task("iterate", now["id"], "Bigger"); e.do("task", "stop", now["id"]); assert asked(e)["status"] == "failed"
+
+
+def test_panel_change(e):
+    """An asset gets another version from the window, its blocks change over if somebody wants that, and old ones stay."""
+    e.do("seek", 1); task = e.task("start", "Draw", "--output", "card.png", "--at", 0, "--length", 3, "--track", "front")
+    paint(e, task); wait_for(lambda: not e.state()["placeholders"])
+    e.poke("key", "l", "cmd"); wait_for(lambda: shows(e, "Details")); click_button(e, "Details")
+    fill(e, "What should be different?", "Make it yellow"); click_button(e, "Make version 2")
+    wait_for(lambda: len(tasks(e)[0]["versions"]) == 2 and asked(e)["status"] == "running")
+    assert e.clip("card")["next"].endswith("/v2/card.png") and e.sent(task["threadId"], "message").endswith("Make it yellow")
+    paint(e, tasks(e)[0], "yellow"); wait_for(lambda: "/v2/" in e.clip("card")["src"])
+    # The third is for the library alone.
+    wait_for(lambda: shows(e, "✓ Blocks that show it change over")); click_button(e, "✓ Blocks that show it change over")
+    fill(e, "What should be different?", "Make it blue"); click_button(e, "Make version 3")
+    wait_for(lambda: len(tasks(e)[0]["versions"]) == 3 and asked(e)["status"] == "running")
+    paint(e, tasks(e)[0], "blue"); wait_for(lambda: asked(e)["status"] == "completed"); time.sleep(0.8)
+    assert "/v2/" in e.clip("card")["src"] and "next" not in e.clip("card")
+    # Any version can be looked at and placed.
+    click_button(e, "v1"); wait_for(lambda: shows(e, "Look at it")); click_button(e, "Look at it"); wait_for(lambda: (preview(e) or {}).get("ready"))
+    assert "/v1/" in preview(e)["src"]
+    click_button(e, "Place at playhead"); wait_for(lambda: len(e.state()["project"]["clips"]) == 3)
+    assert "/v1/" in e.state()["project"]["clips"][-1]["src"]
+
+
+def test_panel_text(e):
+    """A written answer can be read in the library, and a file comes in without Finder."""
+    text = e.task("start", "Write"); e.write(text["versions"][0]["runId"], "completed")
+    wait_for(lambda: "Done." in open(f"{e.dir}/{text['versions'][0]['src']}").read() if os.path.exists(f"{e.dir}/{text['versions'][0]['src']}") else False)
+    outside = tempfile.mkdtemp(prefix="bl-in-", dir=CACHES)
+    subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "color=cyan:size=64x36", "-frames:v", "1", outside + "/my card.png"], check=True)
+    e.poke("key", "l", "cmd"); make_folder(e, "Stills"); click_button(e, "▸  Stills")
+    e.poke("pick", outside + "/my card.png")
+    wait_for(lambda: any(a["src"] == "library/my card.png" for a in json.loads(e.do("library", "--json"))))
+    wait_for(lambda: next(a for a in json.loads(e.do("library", "--json")) if a["src"] == "library/my card.png").get("folder") == "Stills")
+    e.poke("pick", outside + "/missing.png"); time.sleep(0.8)
+    assert len(json.loads(e.do("library", "--json"))) == 2
+    click_button(e, "Library / Stills"); wait_for(lambda: shows(e, "Details")); click_button(e, "Details"); wait_for(lambda: shows(e, "‹ Library"))
+
+
+def test_inspector(e):
+    """Everything about a block, a track and the video can be changed without a command, and undone."""
+    e.poke("key", "i", "cmd"); wait_for(lambda: shows(e, "Portrait 1080 × 1920"))
+    click_button(e, "Square 1080 × 1080"); p = e.state()["project"]; assert (p["width"], p["height"]) == (1080, 1080)
+    click_button(e, "60"); assert e.state()["project"]["fps"] == 60
+    fill_over(e, "Width", "640"); fill_over(e, "Height", "360"); e.poke("key", "enter")
+    p = e.state()["project"]; assert (p["width"], p["height"]) == (640, 360), p
+    e.do("undo"); assert e.state()["project"]["height"] == 1080; e.do("redo")
+    # A block: typed, one step more, and what's typed counts when somebody goes elsewhere.
+    e.do("select", "title"); wait_for(lambda: shows(e, "Opacity"))
+    scroll_to(e, "Opacity"); fill_over(e, "Opacity", "0.5"); e.poke("key", "enter"); assert e.clip("title")["opacity"] == 0.5
+    click_button(e, "Opacity up"); assert e.clip("title")["opacity"] == 0.6
+    fill_over(e, "Scale", "0.5"); click_button(e, "X up"); c = e.clip("title"); assert c["scale"] == 0.5 and c["x"] == 10, c
+    fill_over(e, "Scale", "0.9"); e.poke("key", "escape"); assert e.clip("title")["scale"] == 0.5
+    fill_over(e, "Scale", "lots"); e.poke("key", "enter"); assert e.clip("title")["scale"] == 0.5
+    # An effect with its knobs.
+    scroll_to(e, "Add an effect"); click_button(e, "Add an effect"); scroll_to(e, "Add Blur"); click_button(e, "Add Blur")
+    assert e.clip("title")["effects"][0]["kind"] == "blur"
+    scroll_to(e, "radius", up=True); fill_over(e, "radius", "4"); e.poke("key", "enter"); assert e.clip("title")["effects"][0]["set"]["radius"] == 4
+    scroll_to(e, "Remove Blur", up=True); click_button(e, "Remove Blur"); assert "effects" not in e.clip("title") or not e.clip("title")["effects"]
+    # A track.
+    e.do("select", "T1"); wait_for(lambda: shows(e, "Mute this track")); click_button(e, "Mute this track")
+    assert e.state()["project"]["tracks"][0]["muted"]
+    fill_over(e, "Name", "Titles"); e.poke("key", "enter"); wait_for(lambda: e.state()["selected"] == "Titles")
+
+
+def test_inspector_controls(e):
+    """The controls of a script are fields and buttons, and a mistake can be read as a whole."""
+    e.write("clips/title.blood", """namespace title
+pub fn draw(mut p: bl.Pen) {
+    let words = p.words("Words", "Hello")
+    let size = p.number("Size", 40.0, 20.0, 200.0)
+    let on = p.toggle("Blue", false)
+    p.fill(if on { bl.rgb(0x0000ff) } else { p.color("Accent", 0xff0000) })
+    p.text(words, x: 20.0, y: 20.0, size: size)
+}
+""")
+    e.do("check"); e.do("select", "title"); e.poke("key", "i", "cmd")
+    wait_for(lambda: shows(e, "Accent green"))
+    click_button(e, "Accent green"); e.do("check"); assert alike(pixel(e.still(1), 600, 300), (0x33, 0xdd, 0x88))
+    fill_over(e, "Words", "Hi = there"); e.poke("key", "enter"); fill_over(e, "Size", "60"); e.poke("key", "enter"); click_button(e, "Blue: off")
+    c = e.clip("title"); assert c["controls"] == {"Accent": "#33dd88", "Words": "Hi = there", "Size": "60", "Blue": "1"}, c
+    wait_for(lambda: shows(e, "Blue: on")); assert alike(pixel(e.still(1), 600, 300), (0, 0, 255))
+
+
+def test_inspector_change(e):
+    """Any block can be handed to an agent. It changes over when that's done, and undo takes it back."""
+    e.do("select", "title"); e.poke("key", "i", "cmd"); wait_for(lambda: shows(e, "How should this block change?"))
+    scroll_to(e, "Ask an agent"); click_button(e, "How should this block change?"); e.poke("text", "Make it green"); click_button(e, "Ask an agent")
+    wait_for(lambda: tasks(e) and asked(e)["status"] == "running")
+    t = tasks(e)[0]; said = e.sent(t["threadId"], "message")
+    assert f"Begin with {e.dir}/clips/title.blood" in said and "Make it green" in said and "scripts.md" in said
+    assert e.clip("title")["src"] == "clips/title.blood" and e.clip("title")["next"] == t["versions"][0]["src"]
+    with open(e.sent(t["threadId"], "path"), "w") as f: f.write(SCRIPT.replace("0xff0000", "0x00ff00").replace("namespace title", "namespace title"))
+    e.write(t["versions"][0]["runId"], "completed")
+    wait_for(lambda: "next" not in e.clip("title") and e.clip("title")["src"].startswith("library/")); e.do("check")
+    assert alike(pixel(e.still(1), 600, 300), (0, 255, 0)), pixel(e.still(1), 600, 300)
+    e.do("undo"); assert e.clip("title")["src"] == "clips/title.blood"
+
+
+def test_export_button(e):
+    """The bar exports, shows how far it is, stops it, and plays the movie afterwards."""
+    e.do("trim", "title", "--length", 2); click_button(e, "Export the movie")
+    wait_for(lambda: shows(e, "Stop the export")); click_button(e, "Stop the export"); wait_for(lambda: shows(e, "Export the movie"))
+    assert not shows(e, "Watch the exported movie")
+    click_button(e, "Export the movie"); wait_for(lambda: shows(e, "Watch the exported movie"), 60)
+    click_button(e, "Watch the exported movie"); wait_for(lambda: (preview(e) or {}).get("ready")); is_near("the movie", preview(e)["length"], 2, 0.1)
+
+
+def scroll_to(e, label, up=False):
+    """Turns the wheel over the inspector until something is in sight."""
+    x, y = 1440 - 132, 300
+    for _ in range(60):
+        if shows(e, label):
+            top = e.where(label)[1]
+            if 130 < top < 500: return
+            up = top < 130
+        e.poke("wheel", x, y, 0, -90 if up else 90); time.sleep(0.03)
+    raise AssertionError(f"{label} can't be scrolled to")
+
+
+def fill_over(e, label, words):
+    """Puts other words into a field."""
+    click_button(e, label); e.poke("key", "a", "cmd"); e.poke("text", words)
 
 
 def test_task_question_copied(e):

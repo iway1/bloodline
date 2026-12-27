@@ -33,7 +33,9 @@ elif args[1] in ("start", "send"):
         # What T3 Code says, word for word.
         if not model and (project / "t3-no-model").exists():
             sys.exit("Pass modelSelection: the project has no default model. orchestrator_capabilities lists providers and models.")
-        if model == "wrong": sys.exit(f"Model wrong is not advertised by provider {option('--provider')}. Advertised models: claude-opus-5-5, claude-sonnet-5-5.")
+        if model in ("wrong", "?"):
+            if option("--provider") == "codex": sys.exit(f"Model {model} is not advertised by provider codex. Advertised models: gpt-6-luna, gpt-6-sol and 3 more; orchestrator_capabilities with search finds them.")
+            sys.exit(f"Model {model} is not advertised by provider {option('--provider')}. Advertised models: claude-opus-5-5, claude-sonnet-5-5.")
         thread = "mcp:" + str(uuid.uuid4())
         n = 1
         thread_file(thread, "home").write_text(home)

@@ -435,6 +435,24 @@ uint64_t bl_picked(uint8_t *out, size_t cap) { @autoreleasepool {
     NSArray *a = @[picked]; picked = nil;
     return give(a, out, cap);
 } }
+/// Files for the library, also while the editor goes on.
+static NSOpenPanel *shelf; static NSArray *chosen;
+void bl_pick_files(void) { @autoreleasepool {
+    if (shelf) { [shelf makeKeyAndOrderFront:nil]; return; }
+    shelf = [NSOpenPanel openPanel];
+    shelf.message = @"Pick files for this video’s library."; shelf.prompt = @"Import"; shelf.allowsMultipleSelection = YES;
+    [shelf beginWithCompletionHandler:^(NSModalResponse r) { if (r == NSModalResponseOK) chosen = [shelf.URLs valueForKey:@"path"]; shelf = nil; }];
+} }
+uint64_t bl_picked_files(uint8_t *out, size_t cap) { @autoreleasepool {
+    if (!chosen) return 0;
+    NSArray *a = chosen; chosen = nil;
+    return give(a, out, cap);
+} }
+/// A thread in T3 Code, for the few things that only its window can do.
+void bl_open_link(Bytes url, size_t n) { @autoreleasepool {
+    NSURL *u = [NSURL URLWithString:text(url, n)];
+    if ([u.scheme isEqual:@"https"]) [NSWorkspace.sharedWorkspace openURL:u];
+} }
 /// Says something to somebody who has no terminal open.
 void bl_tell(Bytes words, size_t n) { @autoreleasepool {
     [NSApplication sharedApplication]; [NSApp setActivationPolicy:NSApplicationActivationPolicyRegular]; [NSApp activate];
