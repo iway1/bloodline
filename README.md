@@ -68,7 +68,8 @@ Agents work in any tab without taking yours away. Only the few tabs used last ke
 | Left, Right | one frame, or ten with Shift |
 | S | split at the playhead |
 | ⌘L, ⌘I, ⌘J | library, inspector, terminal |
-| Backspace | delete, and close the gap with Shift |
+| Drag from an empty place of the timeline | a box that selects every block it touches |
+| Backspace | delete what's selected, and close the gaps with Shift |
 | ⌘Z, ⌘D | undo, duplicate |
 
 ## Share between tabs

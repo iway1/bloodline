@@ -422,6 +422,73 @@ def test_drag_cancelled(e):
     assert e.clip("title")["start"] > 0.5, "it doesn't move with the pointer"
     e.poke("key", "escape"); e.poke("up", x0 + 260, y); is_near("start", e.clip("title")["start"], 0)
 
+def three_blocks(e):
+    """title on T1 from 0 to 4, near beside it from 5 to 6, and up on a track in front from 1 to 2."""
+    e.do("add", "clips/title.blood", "--at", 5, "--length", 1, "--track", "T1", "--id", "near")
+    e.do("add", "clips/title.blood", "--at", 1, "--length", 1, "--track", "front", "--id", "up")
+    e.do("select", "")
+def ids(e): return sorted(c["id"] for c in e.state()["project"]["clips"])
+
+def test_box_deletes(e):
+    """A box from an empty place chooses what it touches, on any track, and Backspace deletes that as one step."""
+    three_blocks(e); was = e.state()["project"]; z = e.state()["zoom"]
+    x0, x1, y = e.place("title"); up = e.place("up")
+    # From below the tracks to the block in front. The one beside them isn't touched.
+    e.drag(x1 + 0.5 * z, y + 60, up[0] + 10 - x1 - 0.5 * z, up[2] - y - 60)
+    s = e.state(); assert sorted(s["selection"]) == ["title", "up"] and s["selected"] == "", s["selection"]
+    assert s["project"] == was, "drawing a box changes the video"
+    assert "selected: " in e.do("state"); e.where("text:2 clips selected. Backspace deletes them together.")
+    e.poke("key", "back"); assert ids(e) == ["near"] and e.state()["selection"] == []
+    e.poke("key", "z", "cmd"); assert e.state()["project"] == was, "one step back doesn't bring all of it back"
+    e.poke("key", "z", "cmd", "shift"); assert ids(e) == ["near"]
+    e.poke("key", "z", "cmd"); time.sleep(0.4); assert e.file()["clips"] == was["clips"]
+
+def test_box_closes_gaps(e):
+    """Shift and Backspace also moves up what comes after each of them, on its own track."""
+    e.do("remove", "title")
+    for k in range(4): e.do("add", "clips/title.blood", "--at", k, "--length", 1, "--track", "T1", "--id", f"c{k}")
+    was = e.state()["project"]; z = e.state()["zoom"]; x0, _, y = e.place("c1")
+    e.drag(x0 + 0.5 * z, y + 60, z, -60); assert e.state()["selection"] == ["c1", "c2"], e.state()["selection"]
+    e.poke("key", "back", "shift"); assert ids(e) == ["c0", "c3"]; is_near("start", e.clip("c3")["start"], 1, 0.001)
+    e.poke("key", "z", "cmd"); assert e.state()["project"] == was
+
+def test_box_choice(e):
+    """A box over one block chooses it like a click. A press on nothing, Escape and other blocks do what they always did."""
+    three_blocks(e); was = e.state()["project"]; z = e.state()["zoom"]
+    x0, x1, y = e.place("near")
+    def box(let_go=True): e.drag(x1 + 20, y + 60, x0 + 30 - x1 - 20, -60, let_go)
+    box(); assert e.state()["selected"] == "near", e.state()["selection"]
+    e.poke("down", x1 + 20, y); e.poke("up", x1 + 20, y); assert e.state()["selection"] == [], "a press on nothing keeps the choice"
+    # Escape brings back what was chosen before, and the rest of the drag does nothing.
+    e.do("select", "title", "up"); box(let_go=False); assert e.state()["selection"] == ["near"]
+    e.poke("key", "escape"); e.poke("move", x0 - 200, y); e.poke("up", x0 - 200, y); assert e.state()["selection"] == ["title", "up"]
+    # A box over nothing chooses nothing.
+    e.drag(x1 + 20, y, 40, 30); assert e.state()["selection"] == []; e.poke("key", "back"); assert e.state()["project"] == was
+    # Whoever takes one block of several has that one, and moves only that.
+    e.do("select", "title", "near"); e.drag((x0 + x1) / 2, y, z, 0)
+    assert e.state()["selection"] == ["near"]; is_near("start", e.clip("near")["start"], 6, 0.04); is_near("the other", e.clip("title")["start"], 0)
+    e.do("select", "title", "near"); t0, t1, _ = e.place("title"); e.drag(t1 - 3, y, (t0 - t1) / 4, 0)
+    assert e.state()["selection"] == ["title"]; is_near("length", e.clip("title")["length"], 3, 0.06); is_near("the other", e.clip("near")["length"], 1)
+
+def test_box_scrolls(e):
+    """The box begins at a place of the timeline, so it grows when somebody scrolls while they draw it."""
+    three_blocks(e); e.do("add", "clips/title.blood", "--at", 30, "--length", 2, "--track", "T1", "--id", "far")
+    for _ in range(4): e.poke("key", "=", "cmd")
+    e.poke("wheel", 600, 700, -9000, 0); s = e.state(); assert s["left"] == 0 and 32 * s["zoom"] > 1300, "it's all in sight already"
+    x0, x1, y = e.place("title"); e.drag(400, y + 60, 100, -60, let_go=False); assert e.state()["selection"] == ["title"]
+    e.poke("wheel", 500, y, 28 * s["zoom"], 0); assert sorted(e.state()["selection"]) == ["far", "near", "title"], e.state()["selection"]
+    e.poke("up", 500, y); e.poke("key", "back"); assert ids(e) == ["up"]
+
+def test_select_several(e):
+    """An agent can choose and remove several as well, and other people's edits leave the choice alone."""
+    three_blocks(e); was = e.state()["project"]
+    assert "nope" in e.refuse("select", "title", "nope"); e.do("select", "title", "near", "title"); assert e.state()["selection"] == ["title", "near"]
+    e.do("set", "up", "opacity=0.5"); e.refuse("do", "add clips/title.blood --at 9", "move nope --at 1"); assert e.state()["selection"] == ["title", "near"]
+    e.do("remove", "near"); time.sleep(0.1); assert e.state()["selected"] == "title", "what's gone stays chosen"
+    e.do("undo", 2); assert e.state()["project"] == was
+    e.refuse("remove", "title", "nope"); assert e.state()["project"] == was, "a mistake removes some of them"
+    e.do("remove", "title", "near"); assert ids(e) == ["up"]; e.do("undo"); assert e.state()["project"] == was, "it's more than one step"
+
 def test_keys(e):
     e.do("select", "title"); e.do("seek", 1)
     e.poke("key", "right"); is_near("playhead", e.state()["playhead"], 1 + 1 / 30, 0.001)

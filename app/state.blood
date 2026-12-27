@@ -5,6 +5,8 @@ namespace bloodline
 pub enum Msg {
     /// A block is dragged: moved, or made longer or shorter if it was taken by an end.
     Block { id: str, ev: ui.DragEvent }
+    /// A box is drawn from an empty place between the blocks, and chooses what it touches. A press alone chooses nothing.
+    Band { ev: ui.DragEvent }
     Monitor { ev: ui.DragEvent }
     /// The playhead is dragged along the ruler.
     Scrub { ev: ui.DragEvent }
@@ -68,6 +70,10 @@ pub enum Part { All, Start, End }
 /// A block in somebody's hand.
 pub struct Held { id: str, part: Part, start: f64, length: f64, track: str, row: u64, moved: bool = false, snap: Option<f64> = .None, stuck: str = "" }
 
+/// The box that somebody is drawing. It begins at a moment and a height of the tracks, so it stays there when they scroll.
+/// Its other corner is where the pointer is in the window. `pick` and `many` are what was chosen before.
+pub struct Band { t: f64, y: f32, to_x: f32, to_y: f32, moved: bool = false, pick: str, many: Vec<str> }
+
 @derive(Copy)
 pub struct Flash { ns: u64, code: bool }
 
@@ -85,6 +91,9 @@ pub struct Ui {
     playing: bool = false
     /// The clip or the track that's chosen.
     pick: str = ""
+    /// Several clips that are chosen together. Then `pick` is empty, and what's about one block has none.
+    many: Vec<str> = []
+    band: Option<Band> = .None
     /// Points for each second, and the second at the left end.
     zoom: f64 = 90.0
     left: f64 = 0.0
@@ -202,6 +211,7 @@ pub fn Ui.on(mut u: Ui, move m: Msg) {
     defer { if grip is .Some(k) { if k is .End | .Cancel { u.e.holding = false; u.e.tag = "" } } }
     match move m {
         .Block { id, ev } => u.drag(id, ev)
+        .Band { ev } => u.draw_band(ev)
         .Monitor { ev } => {
             if ev.kind is .Cancel { return }
             let part = (ev.x - ev.rect.x - 5.0) / std.num.max<f32>(ev.rect.w - 10.0, 1.0)
@@ -233,6 +243,7 @@ pub fn Ui.on(mut u: Ui, move m: Msg) {
                 for t in u.e.p.tracks { all += row_h(u.e.p, t.id) + GAP }
                 u.down = std.num.clamp<f32>(u.down + dy, 0.0, std.num.max<f32>(all + 20.0 - u.lanes_h(), 0.0))
             }
+            if u.band is .Some(b) { if b.moved { u.many = u.inside(b) } }
         }
         .Reveal { src } => u.wishes.push(.Reveal { src: src.clone() })
         .Retry { task } => u.wishes.push(.Retry { task: task.clone() })
@@ -282,7 +293,7 @@ pub fn Ui.on(mut u: Ui, move m: Msg) {
             if u.preview is .Some(q) { let t = part.to_f64() * q.long; u.preview_to(t) }
         }
         .PreviewStep { by } => u.preview_step(by)
-        .Choose { id } => { if u.pick != id { u.look_at.change = "" }; u.pick = id.clone() }
+        .Choose { id } => { if u.pick != id { u.look_at.change = "" }; u.choose(id) }
         .Tab { i } => u.wishes.push(.Tab { i })
         .CloseTab { i } => u.wishes.push(.CloseTab { i })
         .Do { what } => u.act(what)
@@ -342,6 +353,14 @@ pub fn Ui.act(mut u: Ui, what: Act) {
             for id in all { u.wishes.push(.CopyBlock { id: id.clone(), split: true }) }
         }
         .Delete | .CloseGap => {
+            if u.many.len() > 0 {
+                let ids = u.many.clone()
+                let why: Option<str> = try { u.e.remove(ids, what is .CloseGap, u.now)?; .None } catch { Oops { said } => .Some(said.clone()) }
+                if why.is_some() { u.done(why); return }
+                u.choose("")
+                u.tell("Deleted ${ids.len()} clips. Command-Z brings them back.", false)
+                return
+            }
             if !u.e.p.clip(u.pick).is_some() {
                 if u.e.p.track(u.pick) is .Some(i) {
                     let p = u.e.p.clone()
@@ -353,7 +372,7 @@ pub fn Ui.act(mut u: Ui, what: Act) {
                 return
             }
             let id = u.pick.clone()
-            let why: Option<str> = try { if what is .Delete { u.e.remove(id, u.now)? } else { u.e.close_gap(id, u.now)? }; .None } catch { Oops { said } => .Some(said.clone()) }
+            let why: Option<str> = try { u.e.remove([id], what is .CloseGap, u.now)?; .None } catch { Oops { said } => .Some(said.clone()) }
             u.done(why)
             u.pick = ""
         }
@@ -368,7 +387,9 @@ pub fn Ui.act(mut u: Ui, what: Act) {
         .Nothing => {
             // Escape while a block is in somebody's hand puts it back.
             if u.held is .Some(h) { if h.moved { let _ = u.e.back() }; u.held = .None; u.e.holding = false; return }
-            u.pick = ""
+            // A box goes away, and what was chosen before it is chosen again.
+            if u.band.is_some() { u.drop_band(); return }
+            u.choose("")
         }
         .Snap => u.snap = !u.snap
         // They share the right side of the window.
@@ -449,12 +470,95 @@ priv fn Ui.zoom_by(mut u: Ui, by: f64) {
     u.left = std.num.max<f64>(t - hold / u.zoom, 0.0)
 }
 
+// ── What's chosen ────────────────────────────────────────────────────────────────────────────
+
+/// Chooses one block or one track, or nothing.
+pub fn Ui.choose(mut u: Ui, id: str) { u.pick = id.clone(); u.many = [] }
+
+/// Chooses these clips together. One alone is chosen like any other.
+pub fn Ui.choose_all(mut u: Ui, ids: Vec<str>) {
+    if ids.len() == 1 { u.choose(ids[0]); return }
+    u.pick = ""
+    u.many = ids.clone()
+}
+
+/// Everything that's chosen.
+pub fn Ui.chosen(u: Ui) -> Vec<str> { if u.pick.len() > 0 { [u.pick.clone()] } else { u.many.clone() } }
+pub fn Ui.is_chosen(u: Ui, id: str) -> bool {
+    if u.pick == id { return true }
+    for x in u.many { if x == id { return true } }
+    false
+}
+
+/// What's gone can't stay chosen.
+pub fn Ui.forget_gone(mut u: Ui) {
+    if u.pick.len() > 0 && !u.e.p.clip(u.pick).is_some() && !u.e.p.track(u.pick).is_some() { u.pick = "" }
+    let left: Vec<str> = []
+    for id in u.many { if u.e.p.clip(id).is_some() { left.push(id.clone()) } }
+    if left.len() == u.many.len() { return }
+    // While the box is drawn, even a single one belongs to it.
+    if u.band.is_some() { u.many = move left } else { u.choose_all(left) }
+}
+
+priv fn Ui.draw_band(mut u: Ui, ev: ui.DragEvent) {
+    // Whatever is out of sight stays out of it.
+    let x = std.num.clamp<f32>(ev.x - ev.rect.x, 0.0, u.lanes_w())
+    let y = std.num.clamp<f32>(ev.y - ev.rect.y, 0.0, u.lanes_h())
+    if ev.kind is .Start {
+        u.band = .Some(Band { t: u.left + x.to_f64() / u.zoom, y: y + u.down, to_x: x, to_y: y, pick: u.pick.clone(), many: u.many.clone() })
+        return
+    }
+    if ev.kind is .Cancel { u.drop_band(); return }
+    let .Some(band) = u.band else { return }
+    let b = band.clone()
+    if b.moved || ev.dx.abs() >= 3.0 || ev.dy.abs() >= 3.0 {
+        b.moved = true
+        b.to_x = x
+        b.to_y = y
+        u.pick = ""
+        u.many = u.inside(b)
+    }
+    if ev.kind is .End {
+        u.band = .None
+        if b.moved { let all = u.many.clone(); u.choose_all(all) } else { u.choose("") }
+        return
+    }
+    u.band = .Some(move b)
+}
+
+/// The box goes away, and what was chosen before is chosen again.
+priv fn Ui.drop_band(mut u: Ui) {
+    let .Some(band) = u.band else { return }
+    let b = band.clone()
+    u.band = .None
+    if !b.moved { return }
+    u.pick = b.pick.clone()
+    u.many = b.many.clone()
+    u.forget_gone()
+}
+
+/// The clips that a box touches.
+priv fn Ui.inside(u: Ui, b: Band) -> Vec<str> {
+    let t = u.left + b.to_x.to_f64() / u.zoom
+    let y = b.to_y + u.down
+    let (t0, t1) = (std.num.min<f64>(b.t, t), std.num.max<f64>(b.t, t))
+    let (y0, y1) = (std.num.min<f32>(b.y, y), std.num.max<f32>(b.y, y))
+    let all: Vec<str> = []
+    for c in u.e.p.clips {
+        let top = 6.0 + row_y(u.e.p, c.track)
+        // A very short one is still drawn a few points wide.
+        let end = c.start + std.num.max<f64>(c.length, 3.0 / u.zoom)
+        if c.start < t1 && end > t0 && top < y1 && top + row_h(u.e.p, c.track) > y0 { all.push(c.id.clone()) }
+    }
+    all
+}
+
 // ── Dragging a block ─────────────────────────────────────────────────────────────────────────
 
 priv fn Ui.drag(mut u: Ui, id: str, ev: ui.DragEvent) {
     let .Some(i) = u.e.p.clip(id) else { return }
     if ev.kind is .Start {
-        u.pick = id.clone()
+        u.choose(id)
         let c = u.e.p.clips[i]
         let x0 = u.x_of(c.start)
         let x1 = u.x_of(c.start + c.length)

@@ -87,9 +87,9 @@ pub fn Ui.outside(mut u: Ui) {
 /// Does a command that came from an agent or a terminal. Whatever the person at this window has chosen stays chosen, or
 /// their next key would go to a block that somebody else just made. Only `select` is meant to change that.
 pub fn Ui.command_from_outside(mut u: Ui, w: Words) -> str needs { Mac, std.sys.Fs } fails { Oops } {
-    let pick = u.pick.clone()
+    let (pick, many) = (u.pick.clone(), u.many.clone())
     let said = u.command(w)?
-    if w.at(0) != "select" { u.pick = move pick }
+    if w.at(0) != "select" { u.pick = move pick; u.many = move many }
     u.outside()
     said
 }
@@ -285,7 +285,7 @@ pub fn edit(home: Home, others: Session, shared: bool, quiet: bool, hidden: bool
 
         for i in 0..tabs.len() { tabs[i].u.shots = shots.len() }
         // Another tab, unless something is in somebody's hand.
-        if goal != 0u32 && !tabs[front].u.e.holding {
+        if goal != 0u32 && !tabs[front].u.e.holding && !tabs[front].u.band.is_some() {
             if tab_at(tabs, goal) is .Some(to) {
                 if to != front {
                     let why: Option<str> = try { go_to(mut tabs, mut desks, front, to)?; .None } catch { bloodshot.Error { detail, .. } => .Some(detail.clone()) }
@@ -434,7 +434,8 @@ pub fn Ui.paste_shots(mut u: Ui, shots: [Clip], from: f64) needs { Mac, std.sys.
         p.clips.push(move c)
     }
     u.e.commit(move p, "", u.now)?
-    u.pick = u.e.p.clips[u.e.p.clips.len() - 1].id.clone()
+    let last = u.e.p.clips[u.e.p.clips.len() - 1].id.clone()
+    u.choose(last)
     u.tell("Pasted ${shots.len()} on a new track.", false)
 }
 
@@ -528,7 +529,7 @@ priv fn Tab.grant(mut t: Tab, move x: Wish, hidden: bool) needs { std.sys.Fs, st
             if !hidden { Mac.reveal(folder, 0u32) }
         }
         .CopyBlock { id, split } => {
-            try { t.u.pick = t.u.copy_block(id, if split { t.u.at } else { -1.0 }, "", split)? } catch { Oops { said } => t.u.tell(said, true) }
+            try { let two = t.u.copy_block(id, if split { t.u.at } else { -1.0 }, "", split)?; t.u.choose(two) } catch { Oops { said } => t.u.tell(said, true) }
         }
         .BloodAction { src, what } => {
             try {

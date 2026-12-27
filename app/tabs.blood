@@ -212,7 +212,7 @@ pub fn Tab.tend(mut t: Tab, mut desks: Vec<Desk>, hidden: bool, mut ask: [u8], m
         news = true
         if t.desk is .Some(k) { desks[k].meet(mut t.u.e); t.u.scripts = desks[k].states(t.u.e.p) }
         if t.u.at > t.u.e.p.long() { t.u.at = std.num.max<f64>(t.u.e.p.long(), 0.0) }
-        if t.u.pick.len() > 0 && !t.u.e.p.clip(t.u.pick).is_some() && !t.u.e.p.track(t.u.pick).is_some() { t.u.pick = "" }
+        t.u.forget_gone()
     }
     if t.u.e.rev != t.u.saved && !t.u.e.holding && t.u.now - t.last_change > 120000000 {
         let why: Option<str> = try { t.u.save()?; .None } catch { Oops { said } => .Some(said.clone()) }

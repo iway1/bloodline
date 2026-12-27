@@ -95,7 +95,7 @@ priv fn split_line(line: str) -> Vec<str> fails { Oops } {
 /// Several edits that belong together. They're one step of undo, and if one of them can't be done, none is.
 priv fn Ui.do_all(mut u: Ui, w: Words) -> str needs { Mac, std.sys.Fs } fails { Oops } {
     if w.all.len() < 2 { fail oops("Give do its edits, each in quotes: bloodline do \"move title --at 3\" \"trim cat --length 2\"") }
-    let (was, undo, redo, pick) = (u.e.p.clone(), u.e.undo.clone(), u.e.redo.clone(), u.pick.clone())
+    let (was, undo, redo, pick, many) = (u.e.p.clone(), u.e.undo.clone(), u.e.redo.clone(), u.pick.clone(), u.many.clone())
     let o: str = ""
     let why: Option<str> = .None
     for i in 1..w.all.len() {
@@ -118,7 +118,7 @@ priv fn Ui.do_all(mut u: Ui, w: Words) -> str needs { Mac, std.sys.Fs } fails { 
     u.e.tag = ""
     // Whoever looks at the revision has to look again.
     if changed { u.e.rev += 1 }
-    if why is .Some(s) { u.pick = move pick; u.e.touched.clear(); fail oops(s) }
+    if why is .Some(s) { u.pick = move pick; u.many = move many; u.e.touched.clear(); fail oops(s) }
     u.e.commit(move done, "", u.now)?
     o
 }
@@ -181,7 +181,7 @@ pub fn Ui.command(mut u: Ui, w: Words) -> str needs { Mac, std.sys.Fs } fails { 
         if w.named.contains("live") && w.option("live") != "yes" { fail oops("Use --live on its own to follow the asset.") }
         let (path, asset) = placement(u.dir, src, w.named.contains("live"))?
         let id = u.e.add(path, asset, track, start, length, from, w.option("id"), u.now)?
-        u.pick = id.clone()
+        u.choose(id)
         return u.where_is(id)
     }
     if verb == "allow" { u.allow(); return "The films in this project may run now." }
@@ -212,7 +212,9 @@ pub fn Ui.command(mut u: Ui, w: Words) -> str needs { Mac, std.sys.Fs } fails { 
     }
     if verb == "remove" || verb == "delete" {
         let _ = w.need(1, "the name of a clip")?
-        for i in 1..w.all.len() { if w.option("close").len() > 0 { u.e.close_gap(w.all[i], u.now)? } else { u.e.remove(w.all[i], u.now)? } }
+        let ids: Vec<str> = []
+        for i in 1..w.all.len() { ids.push(w.all[i].clone()) }
+        u.e.remove(ids, w.option("close").len() > 0, u.now)?
         return "Removed."
     }
     if verb == "set" {
@@ -271,7 +273,19 @@ pub fn Ui.command(mut u: Ui, w: Words) -> str needs { Mac, std.sys.Fs } fails { 
         for _ in 0..n { if if verb == "undo" { u.e.back() } else { u.e.again() } { did += 1 } }
         return if did == 0 { "There's nothing to $verb." } else { "Took $did ${if did == 1 { "step" } else { "steps" }} ${if verb == "undo" { "back" } else { "forward" }}." }
     }
-    if verb == "select" { u.pick = w.at(1); return "" }
+    if verb == "select" {
+        if w.all.len() < 3 { u.choose(w.at(1)); return "" }
+        let ids: Vec<str> = []
+        for i in 1..w.all.len() {
+            let id = w.all[i].clone()
+            if !u.e.p.clip(id).is_some() { fail oops("There's no clip called $id. Several can only be selected together if they're all clips.") }
+            let twice = false
+            for x in ids { if x == id { twice = true } }
+            if !twice { ids.push(move id) }
+        }
+        u.choose_all(ids)
+        return ""
+    }
     if verb == "seek" { u.at = u.e.p.frame_at(std.num.clamp<f64>(read_time(w.need(1, "a time")?, u.at, fps)?, 0.0, u.e.p.long())); u.wishes.push(.Seek); return clock(u.at, fps) }
     if verb == "play" { if w.all.len() > 1 { u.at = u.e.p.frame_at(read_time(w.at(1), u.at, fps)?) }; u.playing = false; u.act(.Play); return "Playing from ${short(u.at)}." }
     if verb == "pause" { u.playing = false; u.wishes.push(.Seek); return "Paused at ${short(u.at)}." }
@@ -492,7 +506,7 @@ pub fn Ui.state(u: Ui, json: bool) -> str {
     if json {
         let fresh: str = ""
         for id in u.flashes.keys_view() { if u.flashes.lookup(id) is .Some(f) { if u.now - f.ns < 3000000000 { fresh.push("${if fresh.len() > 0 { ", " } else { "" }}${std.json.encode<str>(id)}") } } }
-        let o: str = "{\n\"token\": \"${u.token()}\", \"open\": ${u.open}, \"front\": ${u.open && u.behind.len() == 0}, \"playhead\": ${short(u.at)}, \"playing\": ${u.playing}, \"selected\": ${std.json.encode<str>(u.pick)}, \"length\": ${short(u.e.p.long())},\n\"frames\": { \"shown\": ${u.shown}, \"missed\": ${u.missed}, \"slowest_ms\": ${short(u.slowest)} }, \"flashing\": [$fresh], \"zoom\": ${u.zoom}, \"left\": ${u.left}, \"down\": ${u.down},\n\"scripts\": ["
+        let o: str = "{\n\"token\": \"${u.token()}\", \"open\": ${u.open}, \"front\": ${u.open && u.behind.len() == 0}, \"playhead\": ${short(u.at)}, \"playing\": ${u.playing}, \"selected\": ${std.json.encode<str>(u.pick)}, \"selection\": ${std.json.encode<Vec<str>>(u.chosen())}, \"length\": ${short(u.e.p.long())},\n\"frames\": { \"shown\": ${u.shown}, \"missed\": ${u.missed}, \"slowest_ms\": ${short(u.slowest)} }, \"flashing\": [$fresh], \"zoom\": ${u.zoom}, \"left\": ${u.left}, \"down\": ${u.down},\n\"scripts\": ["
         for i in 0..u.scripts.len() {
             let s = u.scripts[i]
             let note = if u.loading(s.src) { "loading" } else { s.note.clone() }
@@ -505,7 +519,7 @@ pub fn Ui.state(u: Ui, json: bool) -> str {
     }
     let p = u.e.p
     let o: str = "${u.name}: ${p.width}x${p.height}, ${p.fps} fps, ${short(p.long())} seconds, ${p.clips.len()} clips\n"
-    if u.open { o.push("The editor is open${if u.behind.len() > 0 { ", in a tab behind ${u.behind}" } else { "" }}${if u.playing { " and playing" } else { "" }}. Playhead at ${short(u.at)}${if u.pick.len() > 0 { ", selected: ${u.pick}" } else { "" }}.\n") }
+    if u.open { o.push("The editor is open${if u.behind.len() > 0 { ", in a tab behind ${u.behind}" } else { "" }}${if u.playing { " and playing" } else { "" }}. Playhead at ${short(u.at)}${if u.chosen().len() > 0 { ", selected: ${std.text.join(u.chosen(), ", ")}" } else { "" }}.\n") }
     else { o.push("The editor isn't open.\n") }
     for t in p.tracks {
         o.push("\n${t.id}${track_details(t)}\n")
@@ -710,7 +724,9 @@ help, also on the project that's open, so it can start assets, file them, edit t
   copy <clip>... --to <project> [--at 6]    the cuts, in this order, one after the other on a new track of another project, with their files
   replace <clip> <src or file>  another video or picture for a visual block, or another sound for a sound. The cut and all settings stay, and
                                 so does the in-point if it fits. --from 3 begins there. An asset that's still loading changes over when it's ready.
-  remove <clip>... [--close]    --close moves up what comes after it
+  remove <clip>... [--close]    all of them or none, as one step back. --close moves up what comes after each.
+                                In the editor, drag a box from an empty place of the timeline over several blocks and press Backspace,
+                                or Shift-Backspace to close their gaps too.
   set game volume=-6           set the clip named game to -6 dB. Range -60 to 24, original level 0.
                                 Select a sound or video block and use Clip volume above the timeline.
                                 Minus and plus change 1 dB per click. Reset restores 0 dB. Click the speaker to mute or unmute.
@@ -727,7 +743,7 @@ help, also on the project that's open, so it can start assets, file them, edit t
 
   The speaker slider beside the clock sets playback volume for all tabs and Library previews. Drag left to silence.
   It starts at 100% each session and leaves the mix, levels and exported audio unchanged.
-  seek 2.5, play [2.5], pause, select <clip>, undo [n], redo [n]     (with the editor open)
+  seek 2.5, play [2.5], pause, select <clip>..., undo [n], redo [n]     (with the editor open)
   shot [file.png]               a picture of the editor's window
 
 Values of a clip: start length from (where in the file it begins) speed x y scale turn opacity fade_in fade_out volume pitch muted id src track next (the version to change over to, or next= for none).
