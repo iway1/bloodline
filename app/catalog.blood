@@ -14,7 +14,22 @@ pub struct Asset {
     label: str = ""
     error: str = ""
     retry: bool = false
+    /// The first line of what was asked for.
+    request: str = ""
+    /// While it's loading: `starting`, `running` or `waiting`, and for how many seconds.
+    state: str = ""
+    age: u64 = 0
 }
+/// What its row says about it.
+pub fn Asset.says(a: Asset) -> str {
+    if a.status == "ready" { return "Ready" }
+    if a.status == "loading" { return if a.state == "waiting" { "Answer it in T3 Code" } else { "Generating ${minutes(a.age)}" } }
+    if a.status == "missing" { return "Its file is gone" }
+    "Failed"
+}
+
+/// What somebody writes under New asset. It stays until it's asked for, even if the form is closed.
+pub struct Order { open: bool = false, want_focus: bool = false, words: str = "", end: str = "png" }
 
 /// Stands in for a file that a task hasn't delivered.
 @derive(std.Json, Eq)
@@ -38,7 +53,8 @@ pub fn Ghost.says(g: Ghost) -> str {
     if g.status == "waiting" { return "Waiting for an answer in T3 Code" }
     "Generating ${g.took()}"
 }
-pub fn Ghost.took(g: Ghost) -> str { "${g.age / 60}:${if g.age % 60 < 10 { "0" } else { "" }}${g.age % 60}" }
+pub fn Ghost.took(g: Ghost) -> str { minutes(g.age) }
+priv fn minutes(age: u64) -> str { "${age / 60}:${if age % 60 < 10 { "0" } else { "" }}${age % 60}" }
 
 /// What a command needs to know about the task that it started.
 @derive(std.Json)
@@ -134,6 +150,42 @@ pub fn Placing.go(p: Placing, clip: str) -> str needs { Mac } fails { Oops } { a
 pub fn Placing.drop(p: Placing) needs { Mac } { let _ = ask_library(p.dir, Request { root: "", action: "drop", id: p.task.clone(), json: true }) catch { _ => "" } }
 
 pub fn retry_task(dir: str, root: str, id: str) needs { Mac } fails { Oops } { let _ = ask_library(dir, Request { root: root.clone(), action: "retry", id: id.clone(), json: true })? }
+
+/// Starts a task for what somebody asked for in the window, and answers its filename. It's what `task start` does. The
+/// agent also hears what it can't know from the words: the size of the video, or how a script is written.
+pub fn Ui.order_asset(u: Ui, root: str, words: str, end: str) -> str needs { Mac } fails { Oops } {
+    let name: str = "${name_for(words)}.$end"
+    let more = match kind_of(name) {
+        .Script => "\n\nThis is a Bloodline script. Read $root/skills/bloodline/scripts.md first: it lists everything that a script can draw with. The video is ${u.e.p.width}x${u.e.p.height} at ${u.e.p.fps} fps."
+        .Picture | .Video => "\n\nThis is for a video of ${u.e.p.width}x${u.e.p.height} at ${u.e.p.fps} fps. Fit that unless the request says otherwise."
+        _ => ""
+    }
+    let _ = ask_library(u.dir, Request { root: root.clone(), action: "start", prompt: "${words.trim()}$more", output: name.clone(), json: true })?
+    name
+}
+
+/// `red-logo-white` for "Make a red logo on white". Words with other letters than a to z are left out.
+priv fn name_for(words: str) -> str {
+    let o: str = ""
+    let n: u64 = 0
+    let word = std.bytes.Bytes.with_capacity(32)
+    let plain = true
+    let all = lower(words)
+    for i in 0..all.len() + 1 {
+        let c = if i < all.len() { all.byte(i) } else { 32u8 }
+        if (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') { word.push_byte(c); continue }
+        if c >= 128u8 { plain = false; continue }
+        if c == 39u8 { continue }
+        let w = word.to_str() ?? ""
+        let skip = !plain || w.len() == 0 || o.len() + w.len() > 40
+        for x in ["a", "an", "the", "of", "on", "in", "with", "and", "for", "to", "me", "my", "please", "make", "create", "generate", "draw"] { if w == x { skip = true } }
+        if !skip { if n > 0 { o.push("-") }; o.push(w); n += 1 }
+        if n == 4 { break }
+        word = std.bytes.Bytes.with_capacity(32)
+        plain = true
+    }
+    if n == 0 { "asset" } else { o }
+}
 
 /// Waits until none of these tasks is at work any more, or one needs an answer. Then it says what came of them, and
 /// how that fits the blocks that show it.

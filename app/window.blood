@@ -464,11 +464,13 @@ priv fn asset_list(mut v: ui.View<Msg>, u: Ui) {
     let st = v.style(ui.Style { bg: .Some(hue(SURFACE)), pad: ui.Insets.xy(12.0, 8.0) })
     v.col("assets", ui.Box { w: .Fixed { pt: 300.0 }, h: .Fill, gap: 6.0, style: st }) { mut v =>
         v.row("heading", ui.Box { w: .Fill, h: .Fixed { pt: 32.0 }, align: .Center }) { mut v =>
-            say(mut v, "name", "Project library", 14.0, TEXT, ui.FACE_BOLD)
+            say(mut v, "name", "Library", 14.0, TEXT, ui.FACE_BOLD)
             v.spacer("gap", .Fill, .Fill)
+            press(mut v, "make", "New asset", "plus", "New asset", u.order.open, .Order)
             press(mut v, "finder", "Open library folder", "folder", "Finder", false, .Folder)
         }
         let small = v.style(ui.Style { radius: 5.0, bg: .Some(faint(0xffffff, 0.07)), hover_bg: .Some(faint(0xffffff, 0.15)), font: ui.Font.sized(11.5, ui.FACE_MEDIUM), color: .Some(hue(TEXT)) })
+        if u.order.open { order_form(mut v, u) }
         if u.e.p.clip(u.pick) is .Some(i) {
             let c = u.e.p.clips[i]
             if c.asset.len() > 0 && !u.loading(c.src) {
@@ -480,8 +482,8 @@ priv fn asset_list(mut v: ui.View<Msg>, u: Ui) {
                 }
             }
         }
-        if u.assets.len() == 0 {
-            say(mut v, "empty", "Add files in Finder or start a task.", 12.5, QUIET, ui.FACE_REGULAR)
+        if u.assets.len() == 0 && !u.order.open {
+            say(mut v, "empty", "Press New asset, or add files in Finder.", 12.5, QUIET, ui.FACE_REGULAR)
         }
         v.scroll("versions", ui.Box { w: .Fill, h: .Fill, gap: 5.0 }) { mut v =>
             for i in 0..u.assets.len() {
@@ -490,7 +492,11 @@ priv fn asset_list(mut v: ui.View<Msg>, u: Ui) {
                 let ready = a.status == "ready"
                 let row = v.style(ui.Style { radius: 7.0, bg: .Some(hue(RAISED)), pad: ui.Insets.xy(9.0, 6.0), clip_children: true })
                 let editable = a.source.len() > 0 && ready
-                v.col_ix(i, ui.Box { w: .Fill, h: .Fixed { pt: if editable { 86.0 } else { 58.0 } }, gap: 4.0, style: row }) { mut v =>
+                // What isn't there yet says what was asked for, and what failed says why.
+                let asked = !ready && a.request.len() > 0
+                let why = !ready && !loading && a.error.len() > 0
+                let tall: f32 = (if editable { 86.0 } else { 58.0 }) + (if asked { 20.0 } else { 0.0 }) + (if why { 36.0 } else { 0.0 })
+                v.col_ix(i, ui.Box { w: .Fill, h: .Fixed { pt: tall }, gap: 4.0, style: row }) { mut v =>
                     v.stack("title", ui.Box { w: .Fill, h: .Fixed { pt: 18.0 } }) { mut v =>
                         if ready {
                             let clear = v.style(ui.Style { font: ui.Font.sized(0.0, 0u8), hover_bg: .Some(faint(0xffffff, 0.08)) })
@@ -503,8 +509,10 @@ priv fn asset_list(mut v: ui.View<Msg>, u: Ui) {
                             say(mut v, "file", file_name(a.src), 12.5, TEXT, ui.FACE_MEDIUM)
                         }
                     }
+                    if asked { v.text_box("request", a.request, .Fill, .Fixed { pt: 16.0 }, v.style(ui.Style { font: ui.Font.sized(11.5, ui.FACE_REGULAR), color: .Some(hue(QUIET)) })) }
+                    if why { v.text_box("why", a.error, .Fill, .Fixed { pt: 32.0 }, v.style(ui.Style { font: ui.Font.sized(11.5, ui.FACE_REGULAR), color: .Some(hue(ALARM)) })) }
                     v.row("actions", ui.Box { w: .Fill, h: .Fixed { pt: 24.0 }, align: .Center, gap: 6.0 }) { mut v =>
-                        say(mut v, "status", if loading { "Loading…" } else if ready { "Ready" } else if a.error.len() > 0 { a.error } else { a.status }, 11.5, if loading { 0xffd23e } else if ready { FRESH } else { ALARM }, ui.FACE_MEDIUM)
+                        say(mut v, "status", a.says(), 11.5, if loading { 0xffd23e } else if ready { FRESH } else { ALARM }, ui.FACE_MEDIUM)
                         v.spacer("gap", .Fill, .Fill)
                         if a.retry { v.button_box("retry", "Retry task", .Fixed { pt: 76.0 }, .Fill, small, .Retry { task: a.id.clone() }) }
                         if (ready || loading) && !(kind_of(a.src) is .Unknown) {
@@ -528,6 +536,40 @@ priv fn asset_list(mut v: ui.View<Msg>, u: Ui) {
                     }
                 }
             }
+        }
+    }
+}
+
+/// What a new asset can be. An agent has to know which file it should write.
+priv const KINDS: [(str, str); 4] = [("Picture", "png"), ("Video", "mp4"), ("Sound", "mp3"), ("Script", "blood")]
+
+/// Somebody says here what they want, and an agent makes it in the background.
+priv fn order_form(mut v: ui.View<Msg>, u: Ui) {
+    v.col("order", ui.Box { w: .Fill, h: .Hug, gap: 8.0, style: v.style(ui.Style { radius: 7.0, bg: .Some(hue(RAISED)), pad: ui.Insets.xy(9.0, 9.0) }) }) { mut v =>
+        let st = v.style(ui.Style { radius: 5.0, bg: .Some(hue(GROUND)), border_w: 1.0, border: .Some(hue(LINES)), pad: ui.Insets.xy(8.0, 0.0), font: ui.Font.sized(12.5, ui.FACE_REGULAR), color: .Some(hue(TEXT)) })
+        v.field("words", "What should it be?", u.order.words, ui.FieldSpec { h: .Fixed { pt: 30.0 }, style: st }, { move s => .OrderWords { words: move s } })
+        v.on_key(.Enter, ui.Mods {}, .Do { what: .SendOrder })
+        v.on_key(.Escape, ui.Mods {}, .Do { what: .Order })
+        // The field is one line. All of a longer request can be read here.
+        if u.order.words.len() > 38 {
+            v.col("rest", ui.Box { w: .Fill, h: .Hug, max_h: 90.0, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
+                v.text_box("all", u.order.words, .Fill, .Hug, v.style(ui.Style { font: ui.Font.sized(12.0, ui.FACE_REGULAR), color: .Some(hue(QUIET)) }))
+            }
+        }
+        v.row("kinds", ui.Box { w: .Fill, h: .Fixed { pt: 26.0 }, gap: 5.0 }) { mut v =>
+            for (name, end) in KINDS {
+                let on = u.order.end == end
+                let look = v.style(ui.Style { radius: 5.0, bg: .Some(if on { faint(BLOOD, 0.28) } else { faint(0xffffff, 0.07) }), hover_bg: .Some(if on { faint(BLOOD, 0.36) } else { faint(0xffffff, 0.15) }), text_align: .Some(.Center), font: ui.Font.sized(11.5, ui.FACE_MEDIUM), color: .Some(hue(if on { TEXT } else { QUIET })) })
+                v.button_box(end, name, .Fill, .Fill, look, .OrderKind { end: end.clone() })
+                v.describe(if on { ui.SELECTED } else { 0u8 }, "")
+            }
+        }
+        v.row("go", ui.Box { w: .Fill, h: .Fixed { pt: 26.0 }, gap: 6.0, align: .Center }) { mut v =>
+            v.spacer("gap", .Fill, .Fill)
+            let plain = v.style(ui.Style { radius: 5.0, bg: .Some(faint(0xffffff, 0.07)), hover_bg: .Some(faint(0xffffff, 0.15)), text_align: .Some(.Center), font: ui.Font.sized(11.5, ui.FACE_MEDIUM), color: .Some(hue(TEXT)) })
+            let main = v.style(ui.Style { radius: 5.0, bg: .Some(hue(BLOOD)), hover_bg: .Some(hue(0xf56b65)), text_align: .Some(.Center), font: ui.Font.sized(11.5, ui.FACE_BOLD), color: .Some(hue(0xffffff)) })
+            v.button_box("no", "Cancel", .Fixed { pt: 58.0 }, .Fill, plain, .Do { what: .Order })
+            v.button_box("yes", "Create asset", .Fixed { pt: 100.0 }, .Fill, main, .Do { what: .SendOrder })
         }
     }
 }
