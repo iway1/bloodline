@@ -38,6 +38,7 @@ priv const FOR_AGENTS: str = r##"# A Bloodline video
 This folder is a video. `project.json` is its timeline, `clips/` has the blocks that are Blood scripts, and `media/` the footage and sound.
 
 - Edit a script in `clips/` and save it. An open editor shows the new version at once.
+- For simple bulk edits to the front tab, `bloodline new-task "edits" --json` starts a dedicated Haiku 5.5 T3 thread. Keep that video open. See the Bloodline skill for supported changes.
 - `bloodline library --json` lists this video's assets. `bloodline task start "instructions" --output name.mp4 --label Reaction --at 3 --length 2.5` starts a T3 task and puts its placeholder on the timeline at once. Go on editing around it, and don't wait. `task wait <id>` says when it's done and how long the file is. `task iterate <id> "changes" --swap` makes another version for the same blocks. If a task asks something, `task answer <id> "answer"` answers it. If no model is chosen, `task model` shows and sets one. For a background task, use the asset tools and output folder in the task message. Task starts and revisions read ~/.bloodline/AGENTS.md and library/AGENTS.md.
 - For a library script, `bloodline library source <src>` gives the shared file. `add <src>` pins it and `add <src> --live` follows edits. To edit only one block run `bloodline override <clip>` and edit the returned file.
 - Change the timeline with the `bloodline` command, for example `bloodline move title --at 3`, and the size of the video with `bloodline set video width=1080 height=1920`. Never open or edit `project.json` directly. `bloodline state --json` shows what's in it.
@@ -142,6 +143,15 @@ priv fn run(args: [str], here: str) -> (bool, str) needs { std.sys.Fs, std.sys.C
         let at = home_of(find_project(w.option("project"), here) catch { _ => here.clone() })
         return (true, task_setting(at.dir, at.root, here, w)?)
     }
+    if verb == "new-task" {
+        let dir = if w.named.contains("project") { find_project(w.option("project"), here)? } else {
+            let buf = Vec.filled<u8>(4096, 0u8)
+            let n = Mac.send(window_door(), "front-dir", mut buf)
+            if n <= 1i64 || buf[0] != '0' { fail oops("Open the video in Bloodline first.") }
+            std.text.from_utf8_slice(buf[1..n.to_u64()]) ?? ""
+        }
+        return new_task(home_of(dir), w)?
+    }
     let home = home_of(find_project(w.option("project"), here)?)
     if verb == "library" && w.at(1) == "check" {
         if w.all.len() != 3 { fail oops("Give a Blood asset path to check.") }
@@ -199,6 +209,7 @@ priv fn run(args: [str], here: str) -> (bool, str) needs { std.sys.Fs, std.sys.C
         return (answer[0] == '0', text)
     }
 
+    if verb == "task-state" || verb == "task-apply" { fail oops("Keep the project open for New Task.") }
     // Nobody has it open.
     let u = load(home, std.sys.Clock.now())?
     let w2 = words_of(sent)

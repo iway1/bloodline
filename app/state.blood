@@ -51,7 +51,7 @@ pub enum Msg {
 }
 
 @derive(Copy, Eq)
-pub enum Act { QueueShot, PasteShots, ClearShots, Play, First, Last, Back, On, BackMore, OnMore, Quieter, Louder, ResetVolume, MuteClip, Split, Delete, CloseGap, Twice, Undo, Redo, In, Out, Fit, New, Export, Nothing, Snap, Allow, LocalAssets, GlobalAssets, Catalog, Folder, Terminal, NewTab, CopyTab, EndTab, NextTab, TabBefore, Order, SendOrder, NewFolder, SaveFolder, RemoveFolder, PreviewPlay, PreviewEnd, Inspector, Effects, Measure, ChangeBlock, Import, StopExport, Watch, PlaceOrder }
+pub enum Act { QueueShot, PasteShots, ClearShots, Play, First, Last, Back, On, BackMore, OnMore, Quieter, Louder, ResetVolume, MuteClip, Split, Delete, CloseGap, Twice, Undo, Redo, In, Out, Fit, New, Export, Nothing, Snap, Allow, LocalAssets, GlobalAssets, Catalog, Folder, Terminal, NewTab, CopyTab, EndTab, NextTab, TabBefore, NewTask, CancelTask, Order, SendOrder, NewFolder, SaveFolder, RemoveFolder, PreviewPlay, PreviewEnd, Inspector, Effects, Measure, ChangeBlock, Import, StopExport, Watch, PlaceOrder }
 
 /// What the window asks of the part that can reach files and other programs.
 pub enum Wish { SwapMedia { id: str, src: str, from: Option<f64> }, OpenOwner { dir: str, src: str }, PreviewGlobal { src: str }, QueueShot, PasteShots, ClearShots, Promote { src: str }, Organize { remove: bool }, Allow, New, Export, Seek, Folder, CopyBlock { id: str, split: bool }, BloodAction { src: str, what: str }, Reveal { src: str }, UseAsset { src: str, replace: bool }, Retry { task: str }, Order { words: str, end: str }, Tab { i: u64 }, CloseTab { i: u64 }, OpenTab, CopyTab, Look, Asset { what: Sheet }, Usual { model: str }, Run { words: Vec<str> }, ChangeBlock { id: str, words: str }, Import, StopExport }
@@ -357,8 +357,27 @@ pub fn Ui.act(mut u: Ui, what: Act) {
         .NewFolder => { u.naming = !u.naming; u.folder_focus = u.naming; u.folder_name = ""; u.order.open = false }
         .SaveFolder => u.wishes.push(.Organize { remove: false })
         .RemoveFolder => u.wishes.push(.Organize { remove: true })
-        .Order => { u.naming = false; u.moving = ""; u.detail = Detail {}; u.models.open = false; u.order.open = !u.order.open; u.order.want_focus = u.order.open; u.wishes.push(.Look) }
+        .CancelTask => u.order.open = false
+        .NewTask => {
+            u.naming = false; u.moving = ""; u.detail = Detail {}; u.models.open = false
+            if !u.order.quick { let draft = u.order.words.clone(); u.order.words = u.order.draft.clone(); u.order.draft = draft }
+            u.order.quick = true; u.order.open = true; u.order.want_focus = true
+        }
+        .Order => {
+            if u.order.quick {
+                let draft = u.order.words.clone(); u.order.words = u.order.draft.clone(); u.order.draft = draft
+                u.order.quick = false; u.order.open = false
+            }
+            u.naming = false; u.moving = ""; u.detail = Detail {}; u.models.open = false; u.order.open = !u.order.open; u.order.want_focus = u.order.open; u.wishes.push(.Look) }
         .SendOrder => {
+            if u.order.quick {
+                if !u.order.open { return }
+                if u.order.words.trim().len() == 0 { u.tell("Describe the edits first.", true); return }
+                u.errands.push(Errand { kind: "quick", about: "", args: ["new-task", " ${u.order.words.replace("\n", " ")}"] })
+                u.order.words = ""; u.order.open = false
+                u.tell("Starting Haiku 5.5…", false)
+                return
+            }
             if u.order.words.trim().len() == 0 { u.tell("Say what the asset should be first.", true); u.order.want_focus = true; return }
             u.wishes.push(.Order { words: u.order.words.clone(), end: u.order.end.clone() })
         }
