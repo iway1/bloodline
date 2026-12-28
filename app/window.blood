@@ -310,7 +310,8 @@ priv fn tools(mut v: ui.View<Msg>, u: Ui) {
                 }
             }
             v.row("news", ui.Box { w: .Fill, h: .Fill, align: .Center, pad: ui.Insets.xy(14.0, 0.0) }) { mut v =>
-                if u.said.len() > 0 && u.now - u.said_ns < 9000000000 { say(mut v, "said", u.said, 12.5, if u.bad { ALARM } else { QUIET }, ui.FACE_REGULAR) }
+                if u.said.len() > 0 && u.now - u.said_ns < 9000000000 && (u.bad || u.many.len() == 0) { say(mut v, "said", u.said, 12.5, if u.bad { ALARM } else { QUIET }, ui.FACE_REGULAR) }
+                else if u.many.len() > 0 { say(mut v, "many", "${u.many.len()} ${if u.many.len() == 1 { "clip" } else { "clips" }} selected. Backspace deletes ${if u.many.len() == 1 { "it" } else { "them together" }}.", 12.5, TEXT, ui.FACE_REGULAR) }
                 // An agent that only sees the screen finds the way from here.
                 else { say(mut v, "hint", HINT, 12.0, 0x7d848d, ui.FACE_REGULAR) }
             }
@@ -321,7 +322,7 @@ priv fn tools(mut v: ui.View<Msg>, u: Ui) {
     let _ = st
 }
 
-priv const HINT: str = "Drag a block to move it, or its ends to trim it. Try  bloodline help  in Terminal."
+priv const HINT: str = "Drag a block to move it, its ends to trim it, or a box around several to select them. Try  bloodline help  in Terminal."
 
 /// Does a film wait for somebody's OK?
 priv fn asks(u: Ui) -> bool { for x in u.scripts { if x.said == ASKS { return true } }; false }
@@ -408,6 +409,7 @@ priv fn lanes(mut v: ui.View<Msg>, u: Ui) {
         }
         let st = v.style(ui.Style { font: ui.Font.sized(0.0, 0u8), bg: .Some(faint(0xffffff, 0.0)), hover_bg: .Some(faint(0xffffff, 0.0)), pressed_bg: .Some(faint(0xffffff, 0.0)) })
         v.button_box("ground", "Choose nothing", .Fill, .Fill, st, .Do { what: .Nothing })
+        v.on_drag { ev => .Some(.Band { ev }) }
         if ui.ExternalSlot.new(2u32) is .Some(slot) { v.image("board", ui.Size { w: wide, h: u.lanes_h() }, ui.ImageId.external(slot)) }
         for c in u.e.p.clips { block(mut v, u, c) }
         let x = u.x_of(u.at).to_f32()
@@ -415,6 +417,7 @@ priv fn lanes(mut v: ui.View<Msg>, u: Ui) {
             if held.moved { if held.snap is .Some(t) { line(mut v, "snap", u.x_of(t).to_f32(), 0xffd23e, 1.0) } }
         }
         line(mut v, "playhead", x, BLOOD, 1.5)
+        if u.band is .Some(b) { if b.moved { band(mut v, u, b) } }
     }
 }
 
@@ -423,6 +426,19 @@ priv fn line(mut v: ui.View<Msg>, key: str, x: f32, color: u32, wide: f32) {
     v.row(key, ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: std.num.max<f32>(x - wide * 0.5, 0.0) } }) { mut v =>
         v.decorative()
         v.rect("line", ui.Box { w: .Fixed { pt: wide }, h: .Fill, style: v.style(ui.Style { bg: .Some(hue(color)) }) })
+    }
+}
+
+/// The box that chooses blocks, as far as it's in sight.
+priv fn band(mut v: ui.View<Msg>, u: Ui, b: Band) {
+    let (w, h) = (u.lanes_w(), u.lanes_h())
+    let x = std.num.clamp<f64>(u.x_of(b.t), 0.0, w.to_f64()).to_f32()
+    let y = std.num.clamp<f32>(b.y - u.down, 0.0, h)
+    let (left, top) = (std.num.min<f32>(x, b.to_x), std.num.min<f32>(y, b.to_y))
+    v.stack("band", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left, top } }) { mut v =>
+        v.decorative()
+        let st = v.style(ui.Style { bg: .Some(faint(MOVED, 0.16)), border_w: 1.0, border: .Some(faint(MOVED, 0.9)), radius: 2.0 })
+        v.rect("box", ui.Box { w: .Fixed { pt: std.num.max<f32>((x - b.to_x).abs(), 1.0) }, h: .Fixed { pt: std.num.max<f32>((y - b.to_y).abs(), 1.0) }, style: st })
     }
 }
 
@@ -458,7 +474,7 @@ priv fn block(mut v: ui.View<Msg>, u: Ui, c: Clip) {
     let loading = u.loading(c.src)
     if ghost is .Some(g) { if g.failed() { state = .Wrong; said = g.error.clone() } }
     let wrong = state is .Wrong && !loading
-    let on = u.pick == c.id
+    let on = u.is_chosen(c.id)
     v.stack_bytes(std.bytes.of_str(c.id), ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left, top } }) { mut v =>
         v.stack("b", ui.Box { w: .Fixed { pt: wide }, h: .Fixed { pt: tall }, style: v.style(ui.Style { clip_children: true, radius: 7.0 }) }) { mut v =>
             let edge = if wrong { ALARM } else if on { 0xffffff } else { tint(c.src) }

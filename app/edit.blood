@@ -228,25 +228,23 @@ pub fn Edit.duplicate(mut e: Edit, id: str, at: f64, track: str, fork: str, now:
     name
 }
 
-pub fn Edit.remove(mut e: Edit, id: str, now: u64) fails { Oops } {
-    let i = e.need(id)?
+/// Takes clips out, all of them or none, as one step back. With `close`, what comes after each one on its track moves up,
+/// so that no gap stays.
+pub fn Edit.remove(mut e: Edit, ids: Vec<str>, close: bool, now: u64) fails { Oops } {
+    for id in ids { let _ = e.need(id)? }
     let p = e.p.clone()
-    let was = p.clips[i].track.clone()
-    try { let _ = p.clips.remove(i)? } catch { _ => () }
-    tidy(mut p, was)
-    e.commit(move p, "", now)?
-}
-
-/// Everything after a clip on its track moves up to it, so that no gap stays.
-pub fn Edit.close_gap(mut e: Edit, id: str, now: u64) fails { Oops } {
-    let i = e.need(id)?
-    let p = e.p.clone()
-    let (track, start, length) = (p.clips[i].track.clone(), p.clips[i].start, p.clips[i].length)
-    try { let _ = p.clips.remove(i)? } catch { _ => () }
-    for n in 0..p.clips.len() {
-        if p.clips[n].track == track && p.clips[n].start > start { let t = p.frame_at(p.clips[n].start - length); p.clips[n].start = t }
+    for id in ids {
+        // Somebody may have named it twice.
+        let .Some(i) = p.clip(id) else { continue }
+        let (track, start, length) = (p.clips[i].track.clone(), p.clips[i].start, p.clips[i].length)
+        try { let _ = p.clips.remove(i)? } catch { _ => () }
+        if close {
+            for n in 0..p.clips.len() {
+                if p.clips[n].track == track && p.clips[n].start > start { let t = p.frame_at(p.clips[n].start - length); p.clips[n].start = t }
+            }
+        }
+        tidy(mut p, track)
     }
-    tidy(mut p, track)
     e.commit(move p, "", now)?
 }
 
